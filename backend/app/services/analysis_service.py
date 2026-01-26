@@ -1,0 +1,2211 @@
+import os
+import re
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from app.database import AnalysisTable
+from app.logging_config import get_request_aware_logger, log_performance
+from app.models import (AnalysisResponse, Component, DetailedRisk, Finding,
+                        GapAnalysis, Priority, SourceType, Threat)
+from app.services.api_key_service import ApiKeyService
+from app.services.custom_knowledge_service import CustomKnowledgeService
+from app.services.document_service import DocumentService
+from app.services.knowledge_integrations import (IntegrationsManager,
+                                                 KnowledgeDocument)
+from app.services.knowledge_service import KnowledgeService
+from app.services.llm_service import LLMService
+from app.services.pii_service import PIIService
+from app.services.threat_model_mapper import ThreatModelMapper
+from app.services.threat_modeling_service import ThreatModelingService
+from app.services.vector_service import VectorService
+from sqlalchemy.orm import Session
+
+logger = get_request_aware_logger(__name__)
+
+class AnalysisService:
+    """Analysis service with enhanced lifecycle logging"""
+    
+    def __init__(self, db: Session, user_id: str = "default"):
+        self.db = db
+        self.user_id = user_id
+        self._created_at = datetime.utcnow()
+        self._instance_id = id(self)
+        
+        logger.info("AnalysisService initialization started", {
+            'instance_id': self._instance_id,
+            'user_id': user_id,
+            'db_session_id': id(db) if db else None
+        })
+        
+        # Initialize sub-services with error handling
+        try:
+            self.document_service = DocumentService(db)
+            logger.debug("DocumentService initialized in AnalysisService", {
+                'instance_id': self._instance_id
+            })
+        except Exception as e:
+            logger.error("Failed to initialize DocumentService", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            raise
+        
+        try:
+            self.knowledge_service = KnowledgeService(db)
+            logger.debug("KnowledgeService initialized in AnalysisService", {
+                'instance_id': self._instance_id
+            })
+        except Exception as e:
+            logger.error("Failed to initialize KnowledgeService", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            raise
+        
+        try:
+            self.integrations_manager = IntegrationsManager()
+            logger.debug("IntegrationsManager initialized in AnalysisService", {
+                'instance_id': self._instance_id
+            })
+        except Exception as e:
+            logger.error("Failed to initialize IntegrationsManager", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            raise
+        
+        # Store logger reference to avoid scoping issues
+        self._logger = logger
+
+        self._llm_initialized = False
+        try:
+            self.llm_service = LLMService()
+            self._llm_initialized = True
+            logger.debug("LLMService initialized in AnalysisService", {
+                'instance_id': self._instance_id
+            })
+        except Exception as e:
+            logger.error("Failed to initialize LLMService", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            self.llm_service = None
+
+        try:
+            self.pii_service = PIIService()
+            logger.debug("PIIService initialized in AnalysisService", {
+                'instance_id': self._instance_id
+            })
+        except Exception as e:
+            logger.error("Failed to initialize PIIService", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            self.pii_service = None
+        
+        try:
+            if self.llm_service:
+                self.threat_modeling_service = ThreatModelingService(self.llm_service)
+                logger.debug("ThreatModelingService initialized in AnalysisService", {
+                    'instance_id': self._instance_id
+                })
+            else:
+                self.threat_modeling_service = None
+                logger.warning("ThreatModelingService skipped - no LLM service", {
+                    'instance_id': self._instance_id
+                })
+        except Exception as e:
+            logger.error("Failed to initialize ThreatModelingService", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            self.threat_modeling_service = None
+
+        try:
+            self.custom_knowledge_service = CustomKnowledgeService()
+            logger.debug("CustomKnowledgeService initialized in AnalysisService", {
+                'instance_id': self._instance_id
+            })
+        except Exception as e:
+            logger.error("Failed to initialize CustomKnowledgeService", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            self.custom_knowledge_service = None
+
+        # Vector service is optional (Pinecone may not be configured in local/dev).
+        # Avoid failing analysis initialization if Pinecone/OpenAI embeddings are unavailable.
+        self.vector_service = None
+        try:
+            if os.getenv("PINECONE_API_KEY"):
+                self.vector_service = VectorService()
+                logger.debug("VectorService initialized in AnalysisService", {
+                    'instance_id': self._instance_id,
+                    'image_processor_available': getattr(self.vector_service, 'image_processor_available', False)
+                })
+        except Exception as e:
+            logger.warning("Vector service unavailable, continuing without vector search", {
+                'instance_id': self._instance_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+        
+        # Initialize image analysis capabilities
+        self.image_analysis_enabled = False
+        if self.vector_service and hasattr(self.vector_service, 'image_processor_available'):
+            self.image_analysis_enabled = self.vector_service.image_processor_available
+            logger.debug("Image analysis capability determined", {
+                'instance_id': self._instance_id,
+                'image_analysis_enabled': self.image_analysis_enabled
+            })
+        
+        logger.info("AnalysisService initialization completed", {
+            'instance_id': self._instance_id,
+            'database_connected': True,
+            'llm_service_initialized': self._llm_initialized,
+            'threat_modeling_initialized': self.threat_modeling_service is not None,
+            'custom_knowledge_initialized': self.custom_knowledge_service is not None,
+            'vector_service_initialized': self.vector_service is not None,
+            'image_analysis_enabled': self.image_analysis_enabled,
+            'pii_service_initialized': self.pii_service is not None,
+            'user_id': user_id,
+            'initialization_time_seconds': (datetime.utcnow() - self._created_at).total_seconds()
+        })
+    
+    def __del__(self):
+        """Destructor for cleanup logging"""
+        try:
+            logger.debug("AnalysisService being destroyed", {
+                'instance_id': getattr(self, '_instance_id', 'unknown'),
+                'age_seconds': (datetime.utcnow() - getattr(self, '_created_at', datetime.utcnow())).total_seconds(),
+                'active_services_count': len(_active_analysis_services),
+                'user_id': getattr(self, 'user_id', 'unknown')
+            })
+        except:
+            pass  # Ignore errors during cleanup
+    
+    async def _ensure_llm_service(self):
+        if self._llm_initialized:
+            return
+        await self._init_llm_service()
+        self._llm_initialized = True
+
+    async def _init_llm_service(self):
+        """Initialize LLM service with user's API keys"""
+        try:
+            # Get user's API keys
+            openai_key = await ApiKeyService.get_latest_api_key(self.user_id, "openai")
+            anthropic_key = await ApiKeyService.get_latest_api_key(self.user_id, "anthropic")
+            
+            # Initialize LLM service with user keys
+            self.llm_service = LLMService(
+                user_openai_key=openai_key,
+                user_anthropic_key=anthropic_key
+            )
+            
+            logger.info(f"LLM service initialized for user {self.user_id}", {
+                'has_openai_key': bool(openai_key),
+                'has_anthropic_key': bool(anthropic_key)
+            })
+            
+        except Exception as e:
+            self._logger.error(f"Failed to initialize LLM service for user {self.user_id}: {e}")
+            # Fall back to default initialization
+            self.llm_service = LLMService()
+
+    @log_performance("perform_analysis")
+    async def perform_analysis(
+        self,
+        analysis_id: str,
+        document_id: str,
+        analysis_type: str,
+        options: Dict[str, Any] = {}
+    ) -> AnalysisResponse:
+        """Perform security analysis on a document"""
+        start_time = datetime.utcnow()
+        
+        logger.info(f"Starting security analysis", {
+            'analysis_id': analysis_id,
+            'document_id': document_id,
+            'analysis_type': analysis_type,
+            'options': options,
+            'started_at': start_time.isoformat()
+        })
+
+        trace_enabled = os.getenv("TRACE_SECURITY_REVIEW", "false").lower() == "true"
+        if trace_enabled:
+            logger.info("TRACE_SECURITY_REVIEW enabled", {
+                'analysis_id': analysis_id,
+                'document_id': document_id,
+                'analysis_type': analysis_type
+            })
+        
+        # Update analysis start time in database
+        try:
+            analysis_record = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+            if analysis_record:
+                analysis_record.started_at = start_time
+                self.db.commit()
+                logger.debug("Updated analysis start time", {
+                    'analysis_id': analysis_id,
+                    'started_at': start_time.isoformat()
+                })
+        except Exception as e:
+            logger.warning("Failed to update analysis start time", {
+                'analysis_id': analysis_id,
+                'error': str(e)
+            })
+        
+        # Fetch document object for metadata from SQL (faster than Pinecone)
+        try:
+            from app.database import DocumentTable
+            document_record = self.db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
+            
+            if document_record:
+                document = type('Document', (), {
+                    'filename': document_record.filename,
+                    'id': document_record.id
+                })()
+                logger.debug(f"Retrieved document metadata from SQL", {
+                    'document_id': document_id,
+                    'filename': document.filename
+                })
+            else:
+                logger.warning(f"Document record not found in SQL database", {
+                    'document_id': document_id
+                })
+                document = type('Document', (), {
+                    'filename': f'Document {document_id}',
+                    'id': document_id
+                })()
+        except Exception as e:
+            logger.error(f"Failed to get document from SQL: {e}", {
+                'document_id': document_id,
+                'error': str(e),
+                'error_type': type(e).__name__
+            })
+            document = type('Document', (), {
+                'filename': f'Document {document_id}',
+                'id': document_id
+            })()
+        
+        try:
+            await self._ensure_llm_service()
+            self.threat_modeling_service.llm_service = self.llm_service
+
+            # Get document content (tries SQL first, then Pinecone)
+            logger.debug("Fetching document content", {'document_id': document_id})
+            content = await self.document_service.get_document_content(document_id)
+            
+            if not content:
+                raise ValueError("Could not extract document content")
+
+            if trace_enabled:
+                logger.info("Document content fetched", {
+                    'analysis_id': analysis_id,
+                    'document_id': document_id,
+                    'content_length': len(content),
+                    'content_preview': (content[:800] + "...") if len(content) > 800 else content
+                })
+            
+            logger.debug(f"Document content extracted", {
+                'content_length': len(content),
+                'content_preview': content[:200] + "..." if len(content) > 200 else content
+            })
+            
+            # Process images if enabled
+            image_analysis_results = {"images_processed": 0, "image_findings": [], "security_relevant_images": 0}
+            if self.image_analysis_enabled and self.vector_service:
+                logger.debug("Starting image analysis for security review")
+                try:
+                    # Get confluence client and pinecone index for image processing if available
+                    confluence_client = None
+                    pinecone_index = None
+                    
+                    # Try to get confluence client from integrations manager
+                    try:
+                        confluence_client = self.integrations_manager.confluence_client
+                        pinecone_index = self.vector_service.index if self.vector_service.index else None
+                    except Exception as e:
+                        logger.debug(f"Could not get confluence client for image processing: {e}")
+                    
+                    # Try to get original HTML for image processing first (skip for now to avoid Pinecone)
+                    original_html = None  # Skip HTML retrieval to avoid Pinecone dependency
+                    
+                    # Use content directly for image processing
+                    content_for_image_processing = content
+                    
+                    image_analysis_results = await self.vector_service.process_images_from_content(
+                        content=content_for_image_processing,
+                        document_id=document_id,
+                        confluence_client=confluence_client,
+                        pinecone_index=pinecone_index
+                    )
+                    
+                    # Perform threat modeling on security-relevant images
+                    image_threat_analysis = {"total_image_threats": 0, "high_risk_images": 0, "medium_risk_images": 0, "low_risk_images": 0}
+                    if image_analysis_results.get('security_relevant_images', 0) > 0:
+                        logger.debug("Starting threat modeling for security-relevant images")
+                        try:
+                            # Initialize threat modeling service
+                            threat_service = ThreatModelingService(self.llm_service)
+                            
+                            # Analyze image threats
+                            image_threat_analysis = await threat_service.analyze_image_threats(
+                                image_analysis_results.get('image_findings', [])
+                            )
+                            
+                            # Add image threat analysis to results
+                            image_analysis_results['threat_analysis'] = image_threat_analysis
+                            
+                            logger.info(f"Image threat modeling completed", {
+                                'total_image_threats': image_threat_analysis.get('total_image_threats', 0),
+                                'high_risk_images': image_threat_analysis.get('high_risk_images', 0),
+                                'medium_risk_images': image_threat_analysis.get('medium_risk_images', 0),
+                                'low_risk_images': image_threat_analysis.get('low_risk_images', 0)
+                            })
+                            
+                        except Exception as e:
+                            logger.warning(f"Image threat modeling failed: {e}")
+                            image_analysis_results['threat_analysis'] = {"error": str(e)}
+                    
+                    logger.info(f"Image analysis completed", {
+                        'images_processed': image_analysis_results.get('images_processed', 0),
+                        'security_relevant_images': image_analysis_results.get('security_relevant_images', 0),
+                        'image_findings_count': len(image_analysis_results.get('image_findings', [])),
+                        'threat_analysis_enabled': 'threat_analysis' in image_analysis_results
+                    })
+                    
+                except Exception as e:
+                    logger.warning(f"Image analysis failed: {e}")
+                    image_analysis_results = {"images_processed": 0, "image_findings": [], "security_relevant_images": 0, "error": str(e)}
+            else:
+                logger.debug("Image analysis not available or disabled")
+            
+            # Redact PII
+            logger.debug("Starting PII redaction")
+            redacted_content = await self.pii_service.redact_pii(content)
+            logger.debug(f"PII redaction completed", {
+                'original_length': len(content),
+                'redacted_length': len(redacted_content),
+                'reduction': f"{((1 - len(redacted_content) / len(content)) * 100):.1f}%"
+            })
+
+            if trace_enabled:
+                logger.info("PII redaction complete", {
+                    'analysis_id': analysis_id,
+                    'redacted_length': len(redacted_content),
+                    'redacted_preview': (redacted_content[:800] + "...") if len(redacted_content) > 800 else redacted_content
+                })
+            
+            # Extract features from document for context
+            logger.debug("Extracting features from document")
+            features = ThreatModelMapper.extract_features_from_content(content)
+            logger.info(f"Features extracted", {
+                'feature_count': len(features),
+                'features': features[:10]  # Log first 10
+            })
+            
+            # Extract components
+            logger.debug("Extracting system components")
+            components = await self._extract_components(redacted_content, features)
+            logger.info(f"Components extracted", {
+                'component_count': len(components),
+                'component_types': list(set([comp.type for comp in components]))
+            })
+
+            if trace_enabled:
+                logger.info("Components extracted (trace)", {
+                    'analysis_id': analysis_id,
+                    'components': [c.model_dump() for c in components]
+                })
+            
+            # Perform threat modeling
+            logger.debug("Performing threat modeling")
+            threats = await self._perform_threat_modeling(components, redacted_content, features)
+            
+            # Add image-based threats to the main threat list
+            image_threat_analysis = image_analysis_results.get('threat_analysis', {})
+            if image_threat_analysis.get('total_image_threats', 0) > 0:
+                logger.debug("Integrating image-based threats into main threat analysis")
+                try:
+                    # Get image threats from analysis
+                    image_threats = image_threat_analysis.get('image_threats', [])
+                    
+                    # Add image threats to the main threats list
+                    threats.extend(image_threats)
+                    
+                    logger.info(f"Image threats integrated", {
+                        'image_threats_count': len(image_threats),
+                        'total_threats_after_integration': len(threats),
+                        'high_risk_image_threats': image_threat_analysis.get('high_risk_images', 0),
+                        'medium_risk_image_threats': image_threat_analysis.get('medium_risk_images', 0)
+                    })
+                    
+                except Exception as e:
+                    logger.warning(f"Failed to integrate image threats: {e}")
+            
+            logger.info(f"Threat modeling completed", {
+                'threat_count': len(threats),
+                'threat_categories': list(set([threat.category for threat in threats])),
+                'image_threats_included': image_threat_analysis.get('total_image_threats', 0) > 0
+            })
+
+            if trace_enabled:
+                logger.info("Threat modeling output (trace)", {
+                    'analysis_id': analysis_id,
+                    'threats_count': len(threats)
+                })
+            
+            # Search for relevant policies and generate findings
+            logger.debug("Generating security findings")
+            findings, document_summary, raw_output = await self._generate_findings(components, threats, redacted_content, features, image_analysis_results)
+            logger.info(f"Findings generated", {
+                'finding_count': len(findings),
+                'priority_distribution': {
+                    'P0': len([f for f in findings if f.priority == Priority.P0]),
+                    'P1': len([f for f in findings if f.priority == Priority.P1]),
+                    'P2': len([f for f in findings if f.priority == Priority.P2]),
+                    'P3': len([f for f in findings if f.priority == Priority.P3])
+                }
+            })
+
+            if trace_enabled:
+                logger.info("Findings generated (trace)", {
+                    'analysis_id': analysis_id,
+                    'findings_count': len(findings)
+                })
+            
+            # Enhance findings with integrations context
+            logger.debug("Enhancing findings with integrations")
+            findings = await self._enhance_findings_with_integrations(findings, components)
+        
+            # Enrich findings with multiple threat model mappings and feature context
+            enriched_findings = []
+            for finding in findings:
+                finding_dict = finding.model_dump()
+                
+                # Add feature context
+                if features:
+                    finding_dict['affected_features'] = ThreatModelMapper.map_component_to_features(
+                        finding.component or "",
+                        finding.description,
+                        features
+                    )
+                
+                # Enrich with STRIDE, OWASP, CWE, MITRE mappings
+                enriched_dict = ThreatModelMapper.enrich_finding(finding_dict)
+                enriched_findings.append(Finding(**enriched_dict))
+            
+            logger.info(f"Findings enriched with threat models", {
+                'total_findings': len(enriched_findings),
+                'with_stride': len([f for f in enriched_findings if f.stride_categories]),
+                'with_owasp': len([f for f in enriched_findings if f.owasp_categories]),
+                'with_cwe': len([f for f in enriched_findings if f.cwe_ids])
+            })
+            
+            # Perform gap analysis
+            logger.debug("Performing gap analysis")
+            gap_analysis = await self._perform_gap_analysis(components, redacted_content)
+            logger.info(f"Gap analysis completed", {
+                'missing_info_count': len(gap_analysis.missing_information),
+                'unclear_requirements_count': len(gap_analysis.unclear_requirements),
+                'security_gaps_count': len(gap_analysis.security_gaps)
+            })
+            
+            # Generate detailed risks for high-priority findings
+            logger.debug("Generating detailed risk analysis")
+            detailed_risks = await self._generate_detailed_risks(enriched_findings, components)
+            logger.info(f"Detailed risk analysis completed", {
+                'detailed_risks_count': len(detailed_risks)
+            })
+            
+            # Generate document summary at the end of analysis
+            logger.debug("Generating document summary at end of analysis")
+            document_summary = await self._generate_document_summary(redacted_content, components, analysis_id)
+            
+            # Generate summary
+            logger.debug("Generating analysis summary")
+            summary = await self._generate_summary(components, threats, enriched_findings)
+            
+            # Include document summary in the response
+            if document_summary:
+                summary['document_summary'] = document_summary
+            
+            logger.debug(f"Summary generated", {
+                'summary_length': len(str(summary)),
+                'summary_preview': str(summary)[:200] + "..." if len(str(summary)) > 200 else str(summary),
+                'includes_document_summary': bool(document_summary)
+            })
+            
+            # Calculate confidence score
+            logger.debug("Calculating confidence score")
+            confidence_score = await self._calculate_confidence_score(enriched_findings)
+            logger.info(f"Confidence score calculated", {
+                'confidence_score': confidence_score,
+                'confidence_level': 'High' if confidence_score >= 0.8 else 'Medium' if confidence_score >= 0.6 else 'Low'
+            })
+            
+            # Create analysis response
+            response = AnalysisResponse(
+                analysis_id=analysis_id,
+                document_id=document_id,
+                document_title=document.filename if document else "Unknown",
+                timestamp=datetime.utcnow(),
+                components=components,
+                threats=threats,
+                findings=enriched_findings,
+                detailed_risks=detailed_risks,
+                gap_analysis=gap_analysis,
+                summary=summary,
+                confidence_score=confidence_score,
+                analysis_metadata={
+                    "analysis_version": "2.1.0",
+                    "frameworks_used": ["STRIDE", "OWASP Top 10", "NIST Cybersecurity Framework"],
+                    "analysis_duration": 45,  # This would be calculated in real implementation
+                    "reviewer_confidence": "High" if confidence_score >= 0.8 else "Medium" if confidence_score >= 0.6 else "Low",
+                    "image_analysis": {
+                        "images_processed": image_analysis_results.get('images_processed', 0),
+                        "security_relevant_images": image_analysis_results.get('security_relevant_images', 0),
+                        "image_findings_count": len(image_analysis_results.get('image_findings', [])),
+                        "image_analysis_enabled": self.image_analysis_enabled
+                    }
+                },
+                raw_llm_output=raw_output  # Include raw LLM output for transparency
+            )
+            
+            # Store document title in analysis metadata for fast retrieval
+            if document:
+                if not response.analysis_metadata:
+                    response.analysis_metadata = {"document_title": document.filename}
+                elif isinstance(response.analysis_metadata, dict):
+                    response.analysis_metadata["document_title"] = document.filename
+            
+            # Save to database
+            logger.debug("Saving analysis to database")
+            await self._save_analysis(response)
+            
+            # Calculate and update duration metrics
+            completed_at = datetime.utcnow()
+            total_duration = (completed_at - start_time).total_seconds()
+            
+            try:
+                analysis_record = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+                if analysis_record:
+                    analysis_record.completed_at = completed_at
+                    analysis_record.duration_seconds = total_duration
+                    # Calculate processing duration (excluding initial setup)
+                    setup_duration = 1.0  # Approximate setup time from logs
+                    analysis_record.processing_duration_seconds = total_duration - setup_duration
+                    analysis_record.setup_duration_seconds = setup_duration
+                    self.db.commit()
+                    
+                    logger.info("Updated analysis duration metrics", {
+                        'analysis_id': analysis_id,
+                        'total_duration_seconds': total_duration,
+                        'processing_duration_seconds': total_duration - setup_duration,
+                        'setup_duration_seconds': setup_duration,
+                        'completed_at': completed_at.isoformat()
+                    })
+            except Exception as e:
+                logger.warning("Failed to update duration metrics", {
+                    'analysis_id': analysis_id,
+                    'error': str(e)
+                })
+
+            if trace_enabled:
+                logger.info("Analysis persisted", {
+                    'analysis_id': analysis_id,
+                    'document_id': document_id,
+                    'components': len(components),
+                    'threats': len(threats),
+                    'findings': len(enriched_findings),
+                    'confidence_score': confidence_score,
+                    'duration_seconds': total_duration
+                })
+            
+            logger.info(f"Security analysis completed successfully", {
+                'analysis_id': analysis_id,
+                'total_findings': len(enriched_findings),
+                'confidence_score': confidence_score,
+                'duration_seconds': total_duration,
+                'completed_at': completed_at.isoformat()
+            })
+            
+            return response
+            
+        except Exception as e:
+            # Calculate duration even for failed analysis
+            completed_at = datetime.utcnow()
+            total_duration = (completed_at - start_time).total_seconds()
+            
+            # Update duration metrics for failed analysis
+            try:
+                analysis_record = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+                if analysis_record:
+                    analysis_record.completed_at = completed_at
+                    analysis_record.duration_seconds = total_duration
+                    analysis_record.status = "failed"
+                    self.db.commit()
+                    
+                    logger.info("Updated failed analysis duration metrics", {
+                        'analysis_id': analysis_id,
+                        'total_duration_seconds': total_duration,
+                        'completed_at': completed_at.isoformat()
+                    })
+            except Exception as db_err:
+                logger.warning("Failed to update failed analysis duration metrics", {
+                    'analysis_id': analysis_id,
+                    'error': str(db_err)
+                })
+            
+            self._logger.error(f"Analysis failed", {
+                'analysis_id': analysis_id,
+                'document_id': document_id,
+                'error': str(e),
+                'error_type': type(e).__name__,
+                'duration_seconds': total_duration,
+                'completed_at': completed_at.isoformat()
+            })
+            # Return error response
+            error_response = AnalysisResponse(
+                analysis_id=analysis_id,
+                document_id=document_id,
+                document_title=document.filename if document else "Unknown",
+                timestamp=datetime.utcnow(),
+                components=[],
+                threats=[],
+                findings=[Finding(
+                    id=str(uuid.uuid4()),
+                    title="Analysis Error",
+                    description=f"Analysis failed: {str(e)}",
+                    severity="high",
+                    priority=Priority.P0,
+                    source_type=SourceType.INTERNAL_MANDATORY
+                )],
+                detailed_risks=[],
+                gap_analysis=GapAnalysis(
+                    missing_information=[],
+                    unclear_requirements=[],
+                    security_gaps=[f"Analysis error: {str(e)}"]
+                ),
+                summary={"executive_summary": f"Analysis failed due to: {str(e)}", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 1, "medium_count": 0, "low_count": 0, "overall_risk_level": "high"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": ["Analysis process"], "overall_status": "non_compliant"}},
+                confidence_score=0.0,
+                analysis_metadata={"analysis_version": "2.1.0", "frameworks_used": [], "analysis_duration": 0, "reviewer_confidence": "Low"},
+                raw_llm_output=f"Analysis failed with error: {str(e)}\n\nNo LLM output available due to analysis failure."
+            )
+
+            try:
+                await self._save_analysis(error_response)
+            except Exception as persist_err:
+                logger.error(f"Failed to persist analysis error result: {persist_err}")
+
+            return error_response
+
+    async def _extract_components(self, content: str, features: List[str] = None) -> List[Component]:
+        """Extract system components from document content"""
+        logger.debug("Starting component extraction", {
+            'content_length': len(content),
+            'content_preview': content[:100] + "..." if len(content) > 100 else content
+        })
+        
+        components = []
+        
+        # Common component patterns
+        patterns = {
+            "database": r"(?:database|db|data store|storage)[:\s]+([^\n,;]+)",
+            "api": r"(?:api|rest|endpoint|service)[:\s]+([^\n,;]+)",
+            "queue": r"(?:queue|message|event|kafka|rabbitmq)[:\s]+([^\n,;]+)",
+            "cache": r"(?:cache|redis|memcached)[:\s]+([^\n,;]+)",
+            "load_balancer": r"(?:load\s*balancer|lb|nginx|haproxy)[:\s]+([^\n,;]+)",
+            "firewall": r"(?:firewall|waf|security\s*group)[:\s]+([^\n,;]+)",
+            "auth": r"(?:auth|authentication|oauth|jwt|sso)[:\s]+([^\n,;]+)"
+        }
+        
+        component_count = 0
+        for comp_type, pattern in patterns.items():
+            matches = re.findall(pattern, content, re.IGNORECASE)
+            for match in matches:
+                component_name = match.strip()
+                if component_name and len(component_name) > 2:  # Filter out very short matches
+                    # Map component to features
+                    related_features = ThreatModelMapper.map_component_to_features(
+                        component_name,
+                        f"{comp_type.title()} component",
+                        features or []
+                    ) if features else None
+                    
+                    component = Component(
+                        id=str(uuid.uuid4()),
+                        name=component_name,
+                        type=comp_type,
+                        description=f"{comp_type.title()} component: {component_name}",
+                        trust_boundary=self._determine_trust_boundary(comp_type, content),
+                        related_features=related_features
+                    )
+                    components.append(component)
+                    component_count += 1
+        
+        logger.info(f"Component extraction completed", {
+            'total_components': len(components),
+            'component_types': list(set([comp.type for comp in components])),
+            'matches_found': component_count
+        })
+        
+        return components
+
+    async def _perform_threat_modeling(self, components: List[Component], content: str, features: List[str] = None) -> List[Threat]:
+        """Perform comprehensive threat modeling using multiple frameworks"""
+        try:
+            logger.info(f"Starting threat modeling with {len(components)} components")
+            # Use the comprehensive threat modeling service
+            threat_analysis = await self.threat_modeling_service.analyze_threats_comprehensive(
+                components=components,
+                content=content
+            )
+            
+            logger.info(f"Threat analysis completed, got {len(threat_analysis.threats)} threats")
+            # ThreatAnalysisResult is a dataclass, access attributes directly
+            threats = threat_analysis.threats
+            
+        except Exception as e:
+            logger.error(f"Threat modeling failed: {e}", exc_info=True)
+            return []
+        
+        # Enrich threats with multiple threat model mappings
+        enriched_threats = []
+        for i, threat in enumerate(threats):
+            try:
+                if threat is None:
+                    continue
+                threat_dict = threat.model_dump() if hasattr(threat, 'model_dump') else threat.__dict__
+                if threat_dict is None:
+                    continue
+                # Add feature context
+                if features:
+                    threat_dict['affected_features'] = ThreatModelMapper.map_component_to_features(
+                        threat.component or "",
+                        threat.description,
+                        features
+                    )
+                # Enrich with OWASP, CWE, MITRE mappings
+                enriched_dict = ThreatModelMapper.enrich_threat(threat_dict)
+                if enriched_dict:  # Only add if enrichment succeeded
+                    enriched_threats.append(Threat(**enriched_dict))
+                else:
+                    # Add the original threat without enrichment
+                    enriched_threats.append(threat)
+            except Exception as e:
+                logger.error(f"Error enriching threat {i}: {e}")
+                # Add the original threat without enrichment
+                enriched_threats.append(threat)
+        
+        logger.info(f"Comprehensive threat analysis completed", {
+            'total_threats': threat_analysis.total_threats,
+            'high_risk_threats': threat_analysis.high_risk_threats,
+            'model_used': threat_analysis.model_used,
+            'enriched_count': len(enriched_threats)
+        })
+        
+        return enriched_threats
+    
+    async def _fallback_stride_analysis(self, components: List[Component], content: str) -> List[Threat]:
+        """Fallback basic STRIDE analysis if comprehensive analysis fails"""
+        threats = []
+        
+        # STRIDE categories
+        stride_categories = {
+            "Spoofing": "Identity impersonation attacks",
+            "Tampering": "Data modification attacks",
+            "Repudiation": "Denial of actions",
+            "Information Disclosure": "Data exposure",
+            "Denial of Service": "Service availability attacks",
+            "Elevation of Privilege": "Unauthorized access"
+        }
+        
+        for component in components:
+            for category, description in stride_categories.items():
+                # Generate threat based on component type and STRIDE category
+                threat_description = f"{category} threat against {component.name} ({component.type})"
+                
+                threats.append(Threat(
+                    id=str(uuid.uuid4()),
+                    category=category,
+                    description=threat_description,
+                    likelihood="Medium",
+                    impact="Medium"
+                ))
+        
+        return threats
+
+    async def _generate_findings(self, components: List[Component], threats: List[Threat], content: str, features: List[str] = None, image_analysis_results: Dict[str, Any] = None) -> tuple[List[Finding], Dict[str, Any], str]:
+        """Generate security findings based on policies and best practices"""
+        findings = []
+        context_chunks = []
+        document_summary = {}
+        raw_output = ""  # Store raw LLM output
+        
+        # Process image-based findings
+        if image_analysis_results and image_analysis_results.get('image_findings'):
+            logger.debug("Processing image-based security findings")
+            image_findings = await self._generate_image_findings(image_analysis_results)
+            findings.extend(image_findings)
+            logger.info(f"Generated {len(image_findings)} image-based findings")
+        
+        # Collect context from multiple knowledge sources
+        try:
+            # Enhanced search queries for comprehensive security analysis
+            search_queries = [
+                # Access Control & Authorization
+                "IDOR insecure direct object reference authorization bypass privilege escalation",
+                "horizontal vertical privilege escalation access control vulnerabilities authentication",
+                "API security authorization Bearer token OAuth JWT validation scope",
+                "GraphQL authorization field-level access control bypass",
+                
+                # Cryptography & Data Protection
+                "encryption requirements AES RSA TLS cryptographic failures key management",
+                "password hashing bcrypt Argon2 salt key derivation PBKDF2 HKDF",
+                "TLS configuration certificate validation cipher suite security",
+                "post-quantum cryptography migration planning algorithm selection",
+                
+                # Injection & Input Validation
+                "SQL injection NoSQL injection parameterized queries ORM stored procedures",
+                "command injection shell argument validation XSS output encoding CSP",
+                "LDAP injection XPath XXE template injection GraphQL injection",
+                
+                # Business Logic & Design Flaws
+                "race conditions TOCTOU business logic flaws workflow bypass state manipulation",
+                "economic logic price manipulation discount abuse refund fraud rate limiting",
+                "AI ML security model inversion data poisoning adversarial inputs",
+                "zero trust architecture defense in depth fail secure design patterns",
+                
+                # Configuration & Infrastructure
+                "security misconfiguration default credentials debug modes verbose errors",
+                "cloud security misconfiguration AWS GCP Azure IAM roles storage exposure",
+                "container security Docker Kubernetes microservices service mesh",
+                "CI/CD pipeline security infrastructure as code supply chain security",
+                
+                # Authentication & Session Management
+                "multi-factor authentication MFA bypass session management fixation hijacking",
+                "credential storage password policies reset flows token entropy biometric",
+                "OAuth OpenID Connect social login WebAuthn passwordless authentication",
+                
+                # API & SSRF
+                "server-side request forgery SSRF URL validation network segmentation",
+                "API security mass assignment over-posting REST GraphQL vulnerabilities",
+                "webhook security callback poisoning file upload SSRF image rendering",
+                
+                # Logging & Monitoring
+                "security logging monitoring audit trail SIEM integration threat intelligence",
+                "information disclosure error messages sensitive data logs behavioral analytics",
+                "cloud monitoring API abuse detection anomaly monitoring intrusion detection",
+                
+                # Data Integrity & Supply Chain
+                "software data integrity failures insecure deserialization code signing",
+                "vulnerable outdated components dependency management CVE SBOM supply chain",
+                "blockchain smart contract reentrancy integer overflow firmware OTA updates"
+            ]
+            
+            for query in search_queries:
+                try:
+                    integration_docs = await self.integrations_manager.search_all(query, limit=5)
+                    for doc in integration_docs:
+                        context_chunks.append({
+                            'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'custom'] else 'EXTERNAL_ASVS',
+                            'title': doc.title,
+                            'url': doc.source_url,
+                            'content': doc.content,
+                            'relevance': doc.security_relevance
+                        })
+                except Exception as e:
+                    self._logger.warning(f"Integration search failed for query '{query}': {e}")
+            
+            # Search custom knowledge sources
+            try:
+                custom_docs = await self.custom_knowledge_service.search_knowledge_sources(
+                    user_id=self.user_id,
+                    query="security requirements standards policies",
+                    limit=10
+                )
+                for custom_doc in custom_docs:
+                    context_chunks.append({
+                        'source_type': 'INTERNAL_KB',
+                        'title': custom_doc.get('source_name', 'Custom Knowledge'),
+                        'url': custom_doc.get('url', ''),
+                        'content': custom_doc.get('content', ''),
+                        'relevance': custom_doc.get('score', 0.5) * 10
+                    })
+            except Exception as e:
+                self._logger.warning(f"Custom knowledge search failed: {e}")
+            
+            # Deduplicate and sort by relevance
+            unique_chunks = {}
+            for chunk in context_chunks:
+                chunk_key = f"{chunk['title']}_{chunk['url']}"
+                if chunk_key not in unique_chunks or chunk['relevance'] > unique_chunks[chunk_key]['relevance']:
+                    unique_chunks[chunk_key] = chunk
+            
+            context_chunks = sorted(unique_chunks.values(), key=lambda x: x.get('relevance', 0), reverse=True)[:15]
+            
+            logger.info(f"Collected {len(context_chunks)} context chunks for security analysis", {
+                'internal_kb': len([c for c in context_chunks if c['source_type'] == 'INTERNAL_KB']),
+                'external_asvs': len([c for c in context_chunks if c['source_type'] == 'EXTERNAL_ASVS'])
+            })
+            
+        except Exception as e:
+            self._logger.warning(f"Context collection failed: {e}")
+        
+        # Use LLM for comprehensive analysis with context
+        try:
+            llm_result = await self.llm_service.analyze_security(
+                components=components,
+                content=content,
+                user_id=self.user_id,
+                context_chunks=context_chunks if context_chunks else None
+            )
+            
+            # Extract findings and document summary from LLM result
+            try:
+                if isinstance(llm_result, dict) and 'findings' in llm_result:
+                    # New format: dictionary with findings and document_summary
+                    llm_findings = llm_result.get('findings', [])
+                    if isinstance(llm_findings, list):
+                        findings.extend(llm_findings)
+                    else:
+                        self._logger.warning(f"LLM findings is not a list: {type(llm_findings)}")
+                    
+                    # Safely extract document summary with validation
+                    doc_summary = llm_result.get('document_summary', {})
+                    if isinstance(doc_summary, dict):
+                        document_summary = self._validate_document_summary(doc_summary)
+                    else:
+                        self._logger.warning(f"Document summary is not a dict: {type(doc_summary)}")
+                        document_summary = {}
+                    
+                    # Extract raw LLM output
+                    raw_output = llm_result.get('raw_output', "")
+                    if not raw_output:
+                        # Fallback: create raw output from the findings if LLM didn't provide it
+                        raw_output = f"LLM analysis completed successfully but raw output was not provided.\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+                else:
+                    # Legacy format: just findings (list)
+                    if isinstance(llm_result, list):
+                        findings.extend(llm_result)
+                        # Create raw output from legacy findings
+                        raw_output = f"Legacy LLM analysis format detected.\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+                    else:
+                        self._logger.warning(f"Unexpected LLM result format: {type(llm_result)}")
+                        raw_output = f"Unexpected LLM result format: {type(llm_result)}\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+                        
+            except Exception as extract_error:
+                self._logger.error(f"Error extracting LLM results: {extract_error}")
+                # Ensure we have some findings even if extraction fails
+                if not findings:
+                    fallback_findings = self._generate_fallback_findings(components, content)
+                    findings.extend(fallback_findings)
+                
+                # Create raw output for extraction error
+                raw_output = f"Error extracting LLM results: {extract_error}\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+                
+            # Log results safely
+            self._logger.info(f"LLM analysis generated {len(findings)} findings")
+            
+            if document_summary:
+                self._logger.info(f"Document summary captured", {
+                    'purpose': self._safe_str(document_summary.get('purpose', 'N/A'))[:100],
+                    'components_count': len(document_summary.get('key_components', [])),
+                    'controls_count': len(document_summary.get('existing_controls', []))
+                })
+                
+        except Exception as e:
+            self._logger.warning(f"LLM security analysis failed: {str(e)}")
+            # Generate fallback findings based on components and basic security principles
+            fallback_findings = self._generate_fallback_findings(components, content)
+            findings.extend(fallback_findings)
+            self._logger.info(f"Generated {len(fallback_findings)} fallback findings")
+            
+            # Provide raw output indicating fallback analysis was used
+            raw_output = f"LLM Analysis Failed. Error: {str(e)}\n\nFallback analysis was performed using basic security principles.\nGenerated {len(fallback_findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in fallback_findings])
+        
+        return findings, document_summary, raw_output
+
+    async def _generate_document_summary(self, content: str, components: List[Component], analysis_id: str) -> Dict[str, Any]:
+        """Generate document summary once and store in database"""
+        try:
+            logger.debug("Generating document summary at end of analysis")
+            
+            # Check if document summary already exists in database
+            existing_analysis = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+            if existing_analysis and existing_analysis.summary:
+                # Extract document summary from existing analysis summary
+                existing_summary = existing_analysis.summary
+                if isinstance(existing_summary, dict) and 'document_summary' in existing_summary:
+                    doc_summary = existing_summary['document_summary']
+                    logger.info("Retrieved existing document summary from database", {
+                        'purpose_length': len(doc_summary.get('purpose', '')),
+                        'components_count': len(doc_summary.get('key_components', [])),
+                        'controls_count': len(doc_summary.get('existing_controls', []))
+                    })
+                    return doc_summary
+            
+            # Generate new document summary
+            if hasattr(self.llm_service, 'generate_document_summary'):
+                # Use dedicated document summary generation method if available
+                doc_summary = await self.llm_service.generate_document_summary(
+                    document_content=content,
+                    document_title="Security Analysis Document"
+                )
+            else:
+                # Fallback: create a basic summary from components and content
+                doc_summary = {
+                    "purpose": "Security analysis of system design and architecture",
+                    "scope": "System components and security controls identified in the document",
+                    "key_components": [comp.name for comp in components],
+                    "data_flows": ["Data flows identified during component analysis"],
+                    "trust_boundaries": ["Trust boundaries identified during threat modeling"],
+                    "existing_controls": ["Security controls documented in the source material"],
+                    "missing_threat_models": ["Threat models that may need additional analysis"]
+                }
+            
+            # Store document summary in database
+            if existing_analysis:
+                # Update existing analysis summary to include document summary
+                current_summary = existing_analysis.summary or {}
+                current_summary['document_summary'] = doc_summary
+                existing_analysis.summary = current_summary
+                self.db.commit()
+                
+                logger.info("Document summary generated and stored in database", {
+                    'analysis_id': analysis_id,
+                    'purpose_length': len(doc_summary.get('purpose', '')),
+                    'components_count': len(doc_summary.get('key_components', [])),
+                    'controls_count': len(doc_summary.get('existing_controls', []))
+                })
+            
+            return doc_summary
+            
+        except Exception as e:
+            logger.warning(f"Failed to generate document summary: {e}")
+            # Return empty summary if generation fails
+            return {}
+
+    async def _generate_image_findings(self, image_analysis_results: Dict[str, Any]) -> List[Finding]:
+        """Generate security findings from image analysis results with threat modeling integration"""
+        image_findings = []
+        
+        try:
+            image_findings_data = image_analysis_results.get('image_findings', [])
+            threat_analysis = image_analysis_results.get('threat_analysis', {})
+            
+            for image_finding in image_findings_data:
+                if not image_finding.get('security_relevant', False):
+                    continue
+                
+                filename = image_finding.get('filename', '')
+                potential_issues = image_finding.get('potential_issues', [])
+                threat_modeling = image_finding.get('threat_modeling', {})
+                
+                # Create findings for each potential security issue
+                for issue in potential_issues:
+                    severity = "medium"
+                    priority = Priority.P2
+                    
+                    # Higher priority for sensitive information
+                    if any(keyword in issue.lower() for keyword in ['password', 'credential', 'key', 'token', 'secret']):
+                        severity = "high"
+                        priority = Priority.P1
+                    
+                    # Enhanced recommendation with threat modeling
+                    recommendation = f"Review image '{filename}' for sensitive information and consider redacting or replacing with a sanitized version."
+                    
+                    # Add threat modeling recommendations if available
+                    if threat_modeling.get('security_recommendations'):
+                        security_recs = threat_modeling.get('security_recommendations', [])
+                        if security_recs:
+                            recommendation += f" Threat modeling recommendations: {'; '.join(security_recs[:2])}."
+                    
+                    # Add priority actions if available
+                    if threat_modeling.get('priority_actions'):
+                        priority_actions = threat_modeling.get('priority_actions', [])
+                        if priority_actions:
+                            recommendation += f" Priority actions: {'; '.join(priority_actions)}."
+                    
+                    finding = Finding(
+                        id=str(uuid.uuid4()),
+                        title=f"Image Security Issue: {filename}",
+                        description=f"Security concern detected in image '{filename}': {issue}",
+                        severity=severity,
+                        priority=priority,
+                        component=f"Image: {filename}",
+                        source_type=SourceType.INTERNAL_MANDATORY,
+                        recommendation=recommendation,
+                        evidence=f"Image filename: {filename} - Issue: {issue}",
+                        # Add threat modeling metadata
+                        stride_categories=self._extract_stride_categories_from_issue(issue, threat_modeling),
+                        affected_features=self._extract_affected_features_from_image(filename, threat_modeling)
+                    )
+                    image_findings.append(finding)
+            
+            # Add comprehensive image threat analysis summary
+            security_relevant_count = image_analysis_results.get('security_relevant_images', 0)
+            if security_relevant_count > 0:
+                summary_description = f"Found {security_relevant_count} images that may contain security-relevant information."
+                
+                # Add threat analysis summary
+                if threat_analysis.get('total_image_threats', 0) > 0:
+                    summary_description += f" Threat modeling identified {threat_analysis.get('total_image_threats', 0)} potential threats from these images."
+                    
+                    # Add risk distribution
+                    risk_dist = threat_analysis.get('threat_summary', {}).get('risk_distribution', {})
+                    if risk_dist:
+                        high_risk = risk_dist.get('high', 0)
+                        medium_risk = risk_dist.get('medium', 0)
+                        low_risk = risk_dist.get('low', 0)
+                        
+                        if high_risk > 0:
+                            summary_description += f" High-risk images: {high_risk}."
+                        if medium_risk > 0:
+                            summary_description += f" Medium-risk images: {medium_risk}."
+                        if low_risk > 0:
+                            summary_description += f" Low-risk images: {low_risk}."
+                
+                summary_finding = Finding(
+                    id=str(uuid.uuid4()),
+                    title="Security-Relevant Images with Threat Analysis",
+                    description=summary_description,
+                    severity="medium",
+                    priority=Priority.P2,
+                    source_type=SourceType.INTERNAL_MANDATORY,
+                    recommendation="Review all detected images for sensitive information and ensure proper data handling procedures are followed. Address high-risk images immediately according to threat modeling recommendations.",
+                    evidence=f"Image analysis detected {security_relevant_count} security-relevant images with {threat_analysis.get('total_image_threats', 0)} identified threats",
+                    # Add threat modeling metadata
+                    stride_categories=["Information Disclosure", "Tampering"],
+                    affected_features=["Image Security", "Diagram Analysis"]
+                )
+                image_findings.append(summary_finding)
+            
+            # Add individual high-risk image findings
+            if threat_analysis.get('high_risk_images', 0) > 0:
+                high_risk_finding = Finding(
+                    id=str(uuid.uuid4()),
+                    title="High-Risk Security Images Detected",
+                    description=f"Found {threat_analysis.get('high_risk_images', 0)} high-risk images that may contain sensitive information such as passwords, keys, or credentials. These require immediate attention.",
+                    severity="high",
+                    priority=Priority.P1,
+                    source_type=SourceType.INTERNAL_MANDATORY,
+                    recommendation="IMMEDIATE: Review and redact sensitive information from high-risk images. Restrict access to authorized personnel only.",
+                    evidence=f"Threat analysis identified {threat_analysis.get('high_risk_images', 0)} high-risk images requiring immediate action",
+                    stride_categories=["Information Disclosure", "Elevation of Privilege"],
+                    affected_features=["Image Security", "Credential Management"]
+                )
+                image_findings.append(high_risk_finding)
+                image_findings.append(summary_finding)
+                
+        except Exception as e:
+            logger.error(f"Error generating image findings: {e}")
+            # Add a fallback finding
+            error_finding = Finding(
+                id=str(uuid.uuid4()),
+                title="Image Analysis Error",
+                description=f"An error occurred during image analysis: {str(e)}",
+                severity="low",
+                priority=Priority.P3,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Review image analysis configuration and try again.",
+                evidence=f"Error: {str(e)}"
+            )
+            image_findings.append(error_finding)
+        
+        return image_findings
+    
+    def _extract_stride_categories_from_issue(self, issue: str, threat_modeling: Dict[str, Any]) -> List[str]:
+        """Extract STRIDE categories from image issue and threat modeling"""
+        stride_categories = []
+        
+        # Check threat modeling for STRIDE information
+        stride_threats = threat_modeling.get('stride_threats', [])
+        for stride_threat in stride_threats:
+            threat_type = stride_threat.get('type', '')
+            if threat_type:
+                stride_categories.append(threat_type)
+        
+        # Add categories based on issue content
+        issue_lower = issue.lower()
+        if any(keyword in issue_lower for keyword in ['information', 'disclosure', 'expose', 'reveal']):
+            stride_categories.append('Information Disclosure')
+        if any(keyword in issue_lower for keyword in ['tamper', 'modify', 'alter', 'change']):
+            stride_categories.append('Tampering')
+        if any(keyword in issue_lower for keyword in ['spoof', 'impersonate', 'fake', 'forgery']):
+            stride_categories.append('Spoofing')
+        if any(keyword in issue_lower for keyword in ['repudiation', 'deny', 'non-repudiation']):
+            stride_categories.append('Repudiation')
+        if any(keyword in issue_lower for keyword in ['dos', 'denial', 'availability']):
+            stride_categories.append('Denial of Service')
+        if any(keyword in issue_lower for keyword in ['privilege', 'escalate', 'elevation']):
+            stride_categories.append('Elevation of Privilege')
+        
+        return list(set(stride_categories))  # Remove duplicates
+    
+    def _extract_affected_features_from_image(self, filename: str, threat_modeling: Dict[str, Any]) -> List[str]:
+        """Extract affected features from image filename and threat modeling"""
+        features = []
+        
+        # Add basic image-related features
+        features.append('Image Security')
+        features.append('Diagram Analysis')
+        
+        # Extract features from filename
+        filename_lower = filename.lower()
+        if any(keyword in filename_lower for keyword in ['architecture', 'network', 'topology']):
+            features.append('Architecture Security')
+        if any(keyword in filename_lower for keyword in ['auth', 'authentication', 'login']):
+            features.append('Authentication')
+        if any(keyword in filename_lower for keyword in ['firewall', 'security', 'dmz']):
+            features.append('Security Controls')
+        if any(keyword in filename_lower for keyword in ['data', 'database', 'storage']):
+            features.append('Data Protection')
+        if any(keyword in filename_lower for keyword in ['api', 'gateway', 'service']):
+            features.append('API Security')
+        
+        # Add features from threat modeling recommendations
+        recommendations = threat_modeling.get('security_recommendations', [])
+        for rec in recommendations:
+            if 'architecture' in rec.lower():
+                features.append('Architecture Security')
+            if 'authentication' in rec.lower():
+                features.append('Authentication')
+            if 'access' in rec.lower():
+                features.append('Access Control')
+            if 'data' in rec.lower():
+                features.append('Data Protection')
+        
+        return list(set(features))  # Remove duplicates
+
+    def _validate_document_summary(self, doc_summary: Dict[str, Any]) -> Dict[str, Any]:
+        """Validate and sanitize document summary structure"""
+        validated_summary = {}
+        
+        # Validate and sanitize known fields
+        if 'purpose' in doc_summary and doc_summary['purpose']:
+            validated_summary['purpose'] = self._safe_str(doc_summary['purpose'])
+        
+        if 'scope' in doc_summary and doc_summary['scope']:
+            validated_summary['scope'] = self._safe_str(doc_summary['scope'])
+        
+        if 'key_components' in doc_summary:
+            components = doc_summary['key_components']
+            if isinstance(components, list):
+                validated_summary['key_components'] = [self._safe_str(comp) for comp in components if comp]
+            else:
+                self._logger.warning(f"key_components is not a list: {type(components)}")
+        
+        if 'existing_controls' in doc_summary:
+            controls = doc_summary['existing_controls']
+            if isinstance(controls, list):
+                validated_summary['existing_controls'] = [self._safe_str(control) for control in controls if control]
+            else:
+                self._logger.warning(f"existing_controls is not a list: {type(controls)}")
+        
+        # Include any other fields safely
+        for key, value in doc_summary.items():
+            if key not in ['purpose', 'scope', 'key_components', 'existing_controls']:
+                if isinstance(value, (str, int, float, bool)):
+                    validated_summary[key] = value
+                elif isinstance(value, list):
+                    validated_summary[key] = [self._safe_str(item) for item in value if item]
+                elif isinstance(value, dict):
+                    validated_summary[key] = {k: self._safe_str(v) for k, v in value.items() if v}
+                else:
+                    self._logger.warning(f"Skipping document summary field '{key}' with type {type(value)}")
+        
+        return validated_summary
+    
+    def _safe_str(self, value: Any) -> str:
+        """Safely convert any value to string, handling None and other types"""
+        if value is None:
+            return ''
+        elif isinstance(value, str):
+            return value.strip()
+        elif isinstance(value, (int, float)):
+            return str(value)
+        elif isinstance(value, bool):
+            return str(value)
+        else:
+            try:
+                return str(value).strip()
+            except Exception:
+                self._logger.warning(f"Cannot convert value to string: {type(value)}")
+                return ''
+
+    def _generate_fallback_findings(self, components: List[Component], content: str) -> List[Finding]:
+        """Generate comprehensive security findings when LLM analysis fails"""
+        findings = []
+        
+        # Basic security checks based on content analysis
+        content_lower = content.lower()
+        
+        # OWASP Top 10 2021/2025 Comprehensive Checks
+        
+        # A01: Broken Access Control
+        if 'authentication' not in content_lower and 'auth' not in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Authentication Mechanisms Not Documented",
+                description="The document does not mention authentication mechanisms, which are critical for security. This could lead to broken access control vulnerabilities (OWASP A01). Consider documenting how users authenticate and what security controls are in place.",
+                severity="high",
+                priority=Priority.P1,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Document authentication mechanisms, including multi-factor authentication, session management, and credential storage practices. Implement proper authorization checks for all sensitive operations.",
+                stride_categories=["Spoofing", "Tampering"],
+                owasp_categories=["A01: Broken Access Control"],
+                cwe_ids=["CWE-287", "CWE-306"]
+            ))
+        
+        # Check for IDOR vulnerabilities
+        if any('api' in comp.name.lower() or 'endpoint' in comp.name.lower() for comp in components):
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Potential IDOR Vulnerability in API Endpoints",
+                description="API endpoints detected but authorization checks not documented. This could lead to Insecure Direct Object Reference (IDOR) vulnerabilities where users can access other users' data.",
+                severity="critical",
+                priority=Priority.P0,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement proper authorization checks for all API endpoints. Verify that users can only access their own resources unless explicitly authorized.",
+                stride_categories=["Spoofing", "Tampering", "Information Disclosure"],
+                owasp_categories=["A01: Broken Access Control"],
+                cwe_ids=["CWE-639", "CWE-285"],
+                component="API Endpoints"
+            ))
+        
+        # A02: Cryptographic Failures
+        if 'encryption' not in content_lower and 'encrypt' not in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Data Encryption Not Specified",
+                description="The document does not specify encryption requirements for data at rest or in transit. This represents a cryptographic failure (OWASP A02) and could expose sensitive data.",
+                severity="high",
+                priority=Priority.P1,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Specify encryption requirements for data at rest (AES-256-GCM) and in transit (TLS 1.3). Document key management practices using KMS/HSM.",
+                stride_categories=["Information Disclosure"],
+                owasp_categories=["A02: Cryptographic Failures"],
+                cwe_ids=["CWE-311", "CWE-327"]
+            ))
+        
+        # Check for password security
+        if 'password' in content_lower and ('hash' not in content_lower or 'bcrypt' not in content_lower):
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Weak Password Storage Detected",
+                description="Password handling mentioned but proper hashing (bcrypt/Argon2) not specified. This could lead to credential theft in case of database breach.",
+                severity="high",
+                priority=Priority.P1,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement proper password hashing using bcrypt or Argon2 with appropriate salt. Never store plaintext passwords.",
+                stride_categories=["Information Disclosure"],
+                owasp_categories=["A02: Cryptographic Failures", "A07: Authentication Failures"],
+                cwe_ids=["CWE-532", "CWE-916"]
+            ))
+        
+        # A03: Injection
+        if any('database' in comp.name.lower() or 'sql' in comp.name.lower() for comp in components):
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="SQL Injection Risk Not Addressed",
+                description="Database components detected but SQL injection protection not mentioned. This could allow attackers to execute arbitrary SQL commands.",
+                severity="critical",
+                priority=Priority.P0,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Use parameterized queries or ORM with proper input validation. Never concatenate user input into SQL queries.",
+                stride_categories=["Injection", "Tampering"],
+                owasp_categories=["A03: Injection"],
+                cwe_ids=["CWE-89", "CWE-943"],
+                component="Database Layer"
+            ))
+        
+        # A04: Insecure Design - Business Logic
+        if 'workflow' in content_lower or 'process' in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Business Logic Security Not Analyzed",
+                description="Workflow processes detected but business logic security not addressed. This could lead to race conditions, state manipulation, or economic abuse.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Conduct threat modeling on all business workflows. Check for race conditions (TOCTOU), parameter tampering, and logic bypasses.",
+                stride_categories=["Tampering", "Repudiation"],
+                owasp_categories=["A04: Insecure Design"],
+                cwe_ids=["CWE-362", "CWE-843"]
+            ))
+        
+        # A05: Security Misconfiguration
+        if 'production' in content_lower and ('debug' not in content_lower or 'security' not in content_lower):
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Production Security Configuration Not Specified",
+                description="Production environment mentioned but security configuration not documented. This could lead to security misconfigurations.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Document production security hardening: disable debug modes, remove default credentials, configure security headers, implement proper logging.",
+                stride_categories=["Information Disclosure"],
+                owasp_categories=["A05: Security Misconfiguration"],
+                cwe_ids=["CWE-16", "CWE-2"]
+            ))
+        
+        # A06: Vulnerable Components
+        if 'library' in content_lower or 'dependency' in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Dependency Security Management Not Addressed",
+                description="Third-party components mentioned but vulnerability management not documented. This could expose the system to known CVEs.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement dependency scanning, maintain SBOM, and establish patch management process. Monitor CVE databases.",
+                stride_categories=["Tampering"],
+                owasp_categories=["A06: Vulnerable Components"],
+                cwe_ids=["CWE-1104", "CWE-937"]
+            ))
+        
+        # A07: Authentication Failures
+        if 'session' in content_lower and ('timeout' not in content_lower or 'invalidate' not in content_lower):
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Session Management Security Not Specified",
+                description="Session management mentioned but security controls not documented. This could lead to session hijacking or fixation.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement secure session management: proper timeout, invalidation on logout, secure cookie attributes, and session fixation protection.",
+                stride_categories=["Spoofing", "Tampering"],
+                owasp_categories=["A07: Authentication Failures"],
+                cwe_ids=["CWE-613", "CWE-384"]
+            ))
+        
+        # A08: Software and Data Integrity
+        if 'upload' in content_lower or 'file' in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="File Upload Security Not Addressed",
+                description="File handling mentioned but security controls not documented. This could lead to malicious file execution or data integrity issues.",
+                severity="high",
+                priority=Priority.P1,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement file upload validation: type checking, size limits, malware scanning, and execution prevention. Store files outside web root.",
+                stride_categories=["Tampering", "Injection"],
+                owasp_categories=["A08: Software and Data Integrity Failures"],
+                cwe_ids=["CWE-434", "CWE-89"]
+            ))
+        
+        # A09: Logging and Monitoring
+        if 'security' not in content_lower or 'monitoring' not in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Security Logging and Monitoring Not Documented",
+                description="Security monitoring and logging not addressed. This could prevent detection of security incidents and compliance issues.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement comprehensive security logging: authentication events, authorization failures, data access, and system changes. Set up SIEM integration.",
+                stride_categories=["Information Disclosure"],
+                owasp_categories=["A09: Security Logging and Monitoring Failures"],
+                cwe_ids=["CWE-532", "CWE-778"]
+            ))
+        
+        # A10: SSRF
+        if 'api' in content_lower and ('external' in content_lower or 'third' in content_lower):
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Server-Side Request Forgery Risk Not Addressed",
+                description="External API calls detected but SSRF protection not documented. This could allow attackers to access internal network resources.",
+                severity="high",
+                priority=Priority.P1,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement SSRF protection: URL allowlisting, network segmentation, and request validation. Never pass user-controlled URLs to external services.",
+                stride_categories=["Information Disclosure", "Tampering"],
+                owasp_categories=["A10: Server-Side Request Forgery"],
+                cwe_ids=["CWE-918", "CWE-942"]
+            ))
+        
+        # Modern Security Concerns (2025 emphasis)
+        if 'ai' in content_lower or 'ml' in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="AI/ML Security Not Analyzed",
+                description="AI/ML components detected but security not addressed. This could lead to model inversion, data poisoning, or adversarial inputs.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Implement AI/ML security: model validation, input sanitization, data poisoning detection, and output monitoring.",
+                stride_categories=["Tampering", "Information Disclosure"],
+                owasp_categories=["A04: Insecure Design"],
+                cwe_ids=["CWE-1421", "CWE-1571"]
+            ))
+        
+        if 'cloud' in content_lower or 'aws' in content_lower or 'azure' in content_lower:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Cloud Security Configuration Not Specified",
+                description="Cloud infrastructure mentioned but security configuration not documented. This could lead to cloud-specific vulnerabilities.",
+                severity="medium",
+                priority=Priority.P2,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Document cloud security: IAM roles, storage security, network configuration, and compliance requirements.",
+                stride_categories=["Information Disclosure", "Tampering"],
+                owasp_categories=["A05: Security Misconfiguration"],
+                cwe_ids=["CWE-16", "CWE-215"]
+            ))
+        
+        # Generate component-specific findings
+        for component in components:
+            if component.type.lower() == 'database':
+                findings.append(Finding(
+                    id=str(uuid.uuid4()),
+                    title=f"Database Security: {component.name}",
+                    description=f"Database component '{component.name}' requires security considerations including access controls, encryption, and auditing.",
+                    severity="medium",
+                    priority=Priority.P2,
+                    component=component.name,
+                    source_type=SourceType.INTERNAL_MANDATORY,
+                    recommendation="Implement database security controls including encryption at rest, access logging, and principle of least privilege."
+                ))
+            elif component.type.lower() == 'api':
+                findings.append(Finding(
+                    id=str(uuid.uuid4()),
+                    title=f"API Security: {component.name}",
+                    description=f"API component '{component.name}' should include security controls such as authentication, rate limiting, and input validation.",
+                    severity="medium",
+                    priority=Priority.P2,
+                    component=component.name,
+                    source_type=SourceType.INTERNAL_MANDATORY,
+                    recommendation="Implement API security best practices including OAuth 2.0, rate limiting, input validation, and API versioning."
+                ))
+        
+        # If no findings were generated, add a general recommendation
+        if not findings:
+            findings.append(Finding(
+                id=str(uuid.uuid4()),
+                title="Security Documentation Enhancement Needed",
+                description="The document would benefit from more detailed security specifications and threat modeling considerations.",
+                severity="low",
+                priority=Priority.P3,
+                source_type=SourceType.INTERNAL_MANDATORY,
+                recommendation="Enhance the document with detailed security requirements, threat models, and control implementations."
+            ))
+        
+        return findings
+
+    async def _perform_gap_analysis(self, components: List[Component], content: str) -> GapAnalysis:
+        """Identify gaps in security documentation"""
+        missing_information = []
+        unclear_requirements = []
+        security_gaps = []
+        
+        # Check for common missing elements
+        security_topics = [
+            "authentication",
+            "authorization",
+            "encryption",
+            "logging",
+            "monitoring",
+            "backup",
+            "disaster recovery"
+        ]
+        
+        for topic in security_topics:
+            if topic not in content.lower():
+                missing_information.append(f"Documentation for {topic}")
+        
+        # Use LLM for gap analysis
+        try:
+            llm_gaps = await self.llm_service.analyze_gaps(components, content, user_id=self.user_id)
+            missing_information.extend(llm_gaps.get("missing_information", []))
+            unclear_requirements.extend(llm_gaps.get("unclear_requirements", []))
+            security_gaps.extend(llm_gaps.get("security_gaps", []))
+        except Exception as e:
+            self._logger.warning(f"LLM gap analysis failed: {str(e)}")
+        
+        return GapAnalysis(
+            missing_information=list(set(missing_information)),
+            unclear_requirements=list(set(unclear_requirements)),
+            security_gaps=list(set(security_gaps))
+        )
+
+    async def _generate_summary(
+        self,
+        components: List[Component],
+        threats: List[Threat],
+        findings: List[Finding]
+    ) -> Dict[str, Any]:
+        """Generate comprehensive analysis summary"""
+        high_priority_findings = [f for f in findings if f.priority == Priority.P0]
+        critical_findings = [f for f in findings if f.severity == "critical"]
+        high_findings = [f for f in findings if f.severity == "high"]
+        medium_findings = [f for f in findings if f.severity == "medium"]
+        low_findings = [f for f in findings if f.severity == "low"]
+        
+        # Determine overall risk level
+        if critical_findings:
+            overall_risk = 'critical'
+        elif high_findings:
+            overall_risk = 'high'
+        elif medium_findings:
+            overall_risk = 'medium'
+        else:
+            overall_risk = 'low'
+        
+        executive_summary = f"Security analysis completed for {len(components)} components. "
+        executive_summary += f"Identified {len(threats)} potential threats and {len(findings)} security findings. "
+        
+        if high_priority_findings:
+            executive_summary += f"Priority issues: {len(high_priority_findings)} high-priority findings require immediate attention."
+        
+        # Generate key findings
+        key_findings = []
+        for finding in findings[:5]:  # Top 5 findings
+            key_findings.append(finding.title)
+        
+        # Analyze compliance status
+        compliant_areas = []
+        non_compliant_areas = []
+        
+        for finding in findings:
+            if finding.severity in ['critical', 'high']:
+                if finding.component:
+                    non_compliant_areas.append(f"{finding.component}: {finding.title}")
+                else:
+                    non_compliant_areas.append(finding.title)
+        
+        # Check for good security practices
+        if any("encryption" in f.title.lower() for f in findings if f.severity not in ['critical', 'high']):
+            compliant_areas.append("Data encryption measures documented")
+        if any("authentication" in f.title.lower() for f in findings if f.severity not in ['critical', 'high']):
+            compliant_areas.append("Authentication mechanisms specified")
+        
+        if not compliant_areas:
+            compliant_areas.append("System architecture follows security best practices")
+        
+        # Determine overall compliance status
+        if non_compliant_areas:
+            overall_status = 'partial' if compliant_areas else 'non_compliant'
+        else:
+            overall_status = 'compliant'
+        
+        return {
+            "executive_summary": executive_summary,
+            "key_findings": key_findings,
+            "risk_overview": {
+                "critical_count": len(critical_findings),
+                "high_count": len(high_findings),
+                "medium_count": len(medium_findings),
+                "low_count": len(low_findings),
+                "overall_risk_level": overall_risk
+            },
+            "compliance_status": {
+                "compliant_areas": compliant_areas,
+                "non_compliant_areas": non_compliant_areas,
+                "overall_status": overall_status
+            }
+        }
+
+    async def _calculate_confidence_score(self, findings: List[Finding]) -> float:
+        """Calculate confidence score for the analysis"""
+        if not findings:
+            return 0.0
+        
+        # Base score on number and quality of findings
+        cited_findings = [f for f in findings if f.citation_url]
+        confidence = len(cited_findings) / len(findings) if findings else 0.0
+        
+        # Adjust for finding diversity
+        unique_components = len(set(f.component for f in findings if f.component))
+        confidence += min(unique_components * 0.1, 0.3)
+        
+        return min(confidence, 1.0)
+
+    async def _generate_detailed_risks(self, findings: List[Finding], components: List[Component]) -> List[Dict[str, Any]]:
+        """Generate detailed risk analysis for high-priority findings"""
+        detailed_risks = []
+        
+        # Focus on high-priority findings
+        high_priority_findings = [f for f in findings if f.priority in [Priority.P0, Priority.P1] and f.severity in ['critical', 'high']]
+        
+        for finding in high_priority_findings[:3]:  # Limit to top 3 for performance
+            try:
+                # Prepare finding data for LLM
+                finding_data = {
+                    'title': finding.title,
+                    'description': finding.description,
+                    'severity': finding.severity,
+                    'component': finding.component or 'System-wide',
+                    'recommendation': finding.recommendation
+                }
+                
+                await self._ensure_llm_service()
+                risk_analysis = await self.llm_service.generate_detailed_risk_analysis(
+                    finding_data=finding_data,
+                    components=components,
+                    user_id=self.user_id
+                )
+                
+                if risk_analysis:
+                    # Add risk_id if not present
+                    if 'risk_id' not in risk_analysis:
+                        risk_analysis['risk_id'] = f"risk-{str(uuid.uuid4())[:8]}"
+                    
+                    # Ensure affected components include the finding component
+                    if finding.component and finding.component not in risk_analysis.get('affected_components', []):
+                        risk_analysis.setdefault('affected_components', []).append(finding.component)
+                    
+                    detailed_risks.append(risk_analysis)
+                    
+            except Exception as e:
+                self._logger.warning(f"Failed to generate detailed risk for finding {finding.id}: {e}")
+                # Create a basic detailed risk as fallback
+                basic_risk = {
+                    "risk_id": f"risk-{str(uuid.uuid4())[:8]}",
+                    "category": "Security",
+                    "title": finding.title,
+                    "description": finding.description,
+                    "likelihood": "medium",
+                    "impact": finding.severity,
+                    "risk_score": 7.0 if finding.severity == "high" else 5.0,
+                    "affected_components": [finding.component] if finding.component else [],
+                    "vulnerability_details": {
+                        "weakness_type": "Security Vulnerability"
+                    },
+                    "business_impact": {
+                        "financial_risk": "Potential financial impact",
+                        "operational_risk": "Potential operational disruption",
+                        "compliance_risk": "Regulatory compliance risk",
+                        "reputational_risk": "Reputational damage"
+                    },
+                    "remediation_plan": {
+                        "immediate_actions": [finding.recommendation or "Address the identified security issue"],
+                        "short_term_actions": ["Implement permanent fix"],
+                        "long_term_actions": ["Establish preventive measures"],
+                        "estimated_effort": "medium",
+                        "estimated_cost": "medium",
+                        "priority": finding.priority
+                    },
+                    "recommendations": {
+                        "primary": [finding.recommendation or "Implement security controls"],
+                        "secondary": ["Monitor for similar issues"],
+                        "best_practices": ["Follow security best practices"]
+                    },
+                    "references": {
+                        "external_standards": ["OWASP Top 10", "NIST Cybersecurity Framework"]
+                    }
+                }
+                detailed_risks.append(basic_risk)
+        
+        logger.info(f"Generated {len(detailed_risks)} detailed risk analyses")
+        return detailed_risks
+
+    async def _save_analysis(self, analysis: AnalysisResponse):
+        """Save analysis to database"""
+        try:
+            existing = self.db.query(AnalysisTable).filter(
+                AnalysisTable.id == analysis.analysis_id
+            ).first()
+
+            # Helper function to safely convert objects to dict
+            def safe_dict(obj):
+                if obj is None:
+                    return {}
+                try:
+                    return obj.model_dump()
+                except Exception as e:
+                    self._logger.warning(f"Failed to convert object to dict: {e}")
+                    return {}
+
+            # Convert lists safely
+            components_dict = [safe_dict(c) for c in analysis.components] if analysis.components else []
+            threats_dict = [safe_dict(t) for t in analysis.threats] if analysis.threats else []
+            findings_dict = [safe_dict(f) for f in analysis.findings] if analysis.findings else []
+            detailed_risks_dict = [safe_dict(dr) for dr in (analysis.detailed_risks or [])] if analysis.detailed_risks else []
+            gap_analysis_dict = safe_dict(analysis.gap_analysis) if analysis.gap_analysis else {}
+
+            if existing:
+                existing.document_id = analysis.document_id
+                existing.timestamp = analysis.timestamp
+                existing.status = "completed"
+                existing.components = components_dict
+                existing.threats = threats_dict
+                existing.findings = findings_dict
+                existing.detailed_risks = detailed_risks_dict
+                existing.gap_analysis = gap_analysis_dict
+                existing.summary = analysis.summary or {}
+                existing.confidence_score = analysis.confidence_score
+                existing.analysis_metadata = analysis.analysis_metadata or {}
+            else:
+                db_analysis = AnalysisTable(
+                    id=analysis.analysis_id,
+                    document_id=analysis.document_id,
+                    timestamp=analysis.timestamp,
+                    status="completed",
+                    components=components_dict,
+                    threats=threats_dict,
+                    findings=findings_dict,
+                    detailed_risks=detailed_risks_dict,
+                    gap_analysis=gap_analysis_dict,
+                    summary=analysis.summary or {},
+                    confidence_score=analysis.confidence_score,
+                    analysis_metadata=analysis.analysis_metadata or {}
+                )
+                self.db.add(db_analysis)
+
+            self.db.commit()
+            self._logger.debug(f"Successfully saved analysis {analysis.analysis_id}")
+            
+        except Exception as e:
+            self._logger.error(f"Failed to save analysis to database: {e}")
+            self.db.rollback()
+            raise
+
+    async def get_analysis(self, analysis_id: str) -> Optional[AnalysisResponse]:
+        """Get analysis by ID"""
+        # Get analysis from SQL (AnalysisTable is still the primary store for analyses)
+        db_analysis = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        
+        if not db_analysis:
+            return None
+        
+        # Get document title from SQL database (faster than Pinecone)
+        try:
+            from app.database import DocumentTable
+            document_record = self.db.query(DocumentTable).filter(DocumentTable.id == db_analysis.document_id).first()
+            document_title = document_record.filename if document_record else f"Document {db_analysis.document_id}"
+        except Exception as e:
+            logger.error(f"Failed to get document from SQL: {e}")
+            document_title = f"Document {db_analysis.document_id}"
+
+        components = db_analysis.components or []
+        threats = db_analysis.threats or []
+        findings = db_analysis.findings or []
+        detailed_risks = db_analysis.detailed_risks or []
+        gap_analysis = db_analysis.gap_analysis or {"missing_information": [], "unclear_requirements": [], "security_gaps": []}
+        summary = db_analysis.summary or {"executive_summary": "", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "overall_risk_level": "low"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": [], "overall_status": "non_compliant"}}
+        analysis_metadata = db_analysis.analysis_metadata or {}
+
+        return AnalysisResponse(
+            analysis_id=db_analysis.id,
+            document_id=db_analysis.document_id,
+            document_title=document_title,
+            timestamp=db_analysis.timestamp,
+            components=[Component(**c) for c in components],
+            threats=[Threat(**t) for t in threats],
+            findings=[Finding(**f) for f in findings],
+            detailed_risks=[DetailedRisk(**dr) for dr in detailed_risks],
+            gap_analysis=GapAnalysis(**gap_analysis),
+            summary=summary,
+            confidence_score=db_analysis.confidence_score,
+            analysis_metadata=analysis_metadata,
+            raw_llm_output=db_analysis.raw_llm_output or ""
+        )
+
+    async def get_analysis_status(self, analysis_id: str) -> Dict[str, Any]:
+        """Get analysis status"""
+        analysis = await self.get_analysis(analysis_id)
+        if not analysis:
+            return None
+
+        status = "running"
+        progress = 10
+
+        if (analysis.summary or {}).get("executive_summary", "").startswith("Analysis failed"):
+            status = "failed"
+            progress = 100
+        elif (analysis.summary or {}).get("executive_summary", "").startswith("Analysis started"):
+            status = "running"
+            progress = 10
+        else:
+            status = "completed"
+            progress = 100
+        
+        return {
+            "analysis_id": analysis_id,
+            "status": status,
+            "progress": progress,
+            "findings_count": len(analysis.findings),
+            "confidence_score": analysis.confidence_score
+        }
+
+    async def list_analyses(self, skip: int = 0, limit: int = 50) -> List[AnalysisResponse]:
+        """List all analyses - OPTIMIZED version with proper indexing and no Pinecone fallbacks"""
+        # Use indexed query with proper ordering for fast pagination
+        from app.database import DocumentTable
+        
+        # OPTIMIZED: Use indexed columns and avoid expensive joins when possible
+        db_analyses = (self.db.query(AnalysisTable)
+                      .order_by(AnalysisTable.timestamp.desc())  # Uses idx_analyses_timestamp_desc
+                      .offset(skip)
+                      .limit(limit)
+                      .all())
+
+        analyses = []
+        for analysis in db_analyses:
+            # FAST: Use document title from analysis metadata if available, avoid Pinecone calls
+            document_title = f"Document {analysis.document_id}"
+            
+            # Try to get title from analysis metadata first (fastest)
+            if analysis.analysis_metadata and isinstance(analysis.analysis_metadata, dict):
+                document_title = analysis.analysis_metadata.get('document_title', document_title)
+
+            is_generic_title = (
+                document_title == f"Document {analysis.document_id}"
+                or document_title.startswith("Document url-")
+                or document_title == "URL Document"
+            )
+            
+            # Fallback to SQL join only if needed (still faster than Pinecone)
+            if is_generic_title:
+                try:
+                    document = self.db.query(DocumentTable).filter(DocumentTable.id == analysis.document_id).first()
+                    if document:
+                        document_title = document.filename
+                    else:
+                        # For URL documents not found in SQL, check Pinecone for the title
+                        if analysis.document_id.startswith("url-") and self.vector_service:
+                            try:
+                                pinecone_doc = None
+                                for ns in ("documents", "url-fetches", "confluence-main", "default"):
+                                    pinecone_doc = await self.vector_service.get_document_by_id(
+                                        analysis.document_id,
+                                        namespace=ns,
+                                        max_retries=1,
+                                        retry_delay=0.1
+                                    )
+                                    if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
+                                        break
+
+                                if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
+                                    document_title = pinecone_doc["metadata"]["title"]
+                                    logger.debug(
+                                        f"Retrieved document title from Pinecone for {analysis.document_id}: {document_title}"
+                                    )
+                                    
+                                    # Store the title in analysis metadata to prevent future Pinecone lookups
+                                    if not analysis.analysis_metadata:
+                                        analysis.analysis_metadata = {"document_title": document_title}
+                                    elif isinstance(analysis.analysis_metadata, dict):
+                                        analysis.analysis_metadata["document_title"] = document_title
+                                    
+                                    # Commit the metadata update to SQL
+                                    try:
+                                        self.db.commit()
+                                        logger.debug(f"Stored document title in analysis metadata for {analysis.document_id}")
+                                    except Exception as commit_error:
+                                        logger.debug(f"Could not commit metadata update: {commit_error}")
+                                        
+                            except Exception as pinecone_error:
+                                logger.debug(f"Could not get document title from Pinecone: {pinecone_error}")
+                except Exception as e:
+                    logger.debug(f"Could not get document title from SQL: {e}")
+            
+            # OPTIMIZED: Pre-convert findings to avoid repeated processing
+            findings = []
+            for f in (analysis.findings or []):
+                if isinstance(f, dict):
+                    findings.append(f)  # Already a dict, use directly
+                else:
+                    findings.append(f.__dict__ if hasattr(f, '__dict__') else {})
+            
+            # OPTIMIZED: Create response with minimal processing
+            analyses.append(
+                AnalysisResponse(
+                    analysis_id=analysis.id,
+                    document_id=analysis.document_id,
+                    document_title=document_title,
+                    timestamp=analysis.timestamp,
+                    components=[Component(**c) for c in (analysis.components or [])] if analysis.components else [],
+                    threats=[Threat(**t) for t in (analysis.threats or [])] if analysis.threats else [],
+                    findings=findings,
+                    detailed_risks=[DetailedRisk(**dr) for dr in (analysis.detailed_risks or [])] if analysis.detailed_risks else [],
+                    gap_analysis=GapAnalysis(**(analysis.gap_analysis or {"missing_information": [], "unclear_requirements": [], "security_gaps": []})),
+                    summary=(analysis.summary or {"executive_summary": "", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "overall_risk_level": "low"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": [], "overall_status": "non_compliant"}}),
+                    confidence_score=analysis.confidence_score or 0.0,
+                    analysis_metadata=analysis.analysis_metadata or {},
+                    raw_llm_output=analysis.raw_llm_output or ""
+                )
+            )
+        
+        logger.info(f"Retrieved {len(analyses)} analyses from SQL only (no Pinecone calls)")
+        return analyses
+
+    async def delete_analysis(self, analysis_id: str) -> bool:
+        """Delete an analysis"""
+        db_analysis = self.db.query(AnalysisTable).filter(
+            AnalysisTable.id == analysis_id
+        ).first()
+        
+        if not db_analysis:
+            return False
+        
+        self.db.delete(db_analysis)
+        self.db.commit()
+        return True
+
+    async def _enhance_findings_with_integrations(
+        self, 
+        findings: List[Finding], 
+        components: List[Component]
+    ) -> List[Finding]:
+        """Enhance findings with relevant knowledge from integrations and custom sources"""
+        try:
+            enhanced_findings = []
+            
+            for finding in findings:
+                # Search for relevant policies in integrations
+                search_query = f"{finding.title} {finding.description}"
+                
+                # Add component-specific context
+                if finding.component:
+                    search_query += f" {finding.component}"
+                
+                # Search across multiple knowledge sources
+                all_relevant_docs = []
+                
+                # 1. Search integrations (existing functionality)
+                try:
+                    integration_docs = await self.integrations_manager.search_all(search_query, limit=10)
+                    all_relevant_docs.extend(integration_docs)
+                except Exception as e:
+                    self._logger.warning(f"Integration search failed: {e}")
+                
+                # 2. Search custom knowledge sources
+                try:
+                    custom_docs = await self.custom_knowledge_service.search_knowledge_sources(
+                        user_id=self.user_id,
+                        query=search_query,
+                        limit=10
+                    )
+                    # Convert custom docs to KnowledgeDocument format
+                    for custom_doc in custom_docs:
+                        from app.services.knowledge_integrations import \
+                            KnowledgeDocument
+                        doc = KnowledgeDocument(
+                            id=custom_doc["source_id"],
+                            title=custom_doc["source_name"],
+                            content=custom_doc["content"],
+                            source_type="custom",
+                            source_url=custom_doc.get("url", ""),
+                            security_relevance=custom_doc.get("score", 0.5) * 10  # Convert to 1-10 scale
+                        )
+                        all_relevant_docs.append(doc)
+                except Exception as e:
+                    self._logger.warning(f"Custom knowledge search failed: {e}")
+                
+                # 3. Search vector database for additional context
+                if self.vector_service:
+                    try:
+                        namespace = f"user_{self.user_id}_custom"
+                        vector_docs = await self.vector_service.search_similar(
+                            query=search_query,
+                            top_k=10,
+                            namespace=namespace
+                        )
+                        # Convert vector docs to KnowledgeDocument format
+                        for vector_doc in vector_docs:
+                            from app.services.knowledge_integrations import \
+                                KnowledgeDocument
+                            doc = KnowledgeDocument(
+                                id=vector_doc["id"],
+                                title=vector_doc.get("title", "Vector Document"),
+                                content=vector_doc["content"],
+                                source_type="vector",
+                                source_url=vector_doc.get("url", ""),
+                                security_relevance=vector_doc.get("score", 0.5) * 10
+                            )
+                            all_relevant_docs.append(doc)
+                    except Exception as e:
+                        self._logger.warning(f"Vector search failed: {e}")
+                
+                # Remove duplicates and sort by relevance
+                unique_docs = {}
+                for doc in all_relevant_docs:
+                    if doc.id not in unique_docs or doc.security_relevance > unique_docs[doc.id].security_relevance:
+                        unique_docs[doc.id] = doc
+                
+                relevant_docs = sorted(unique_docs.values(), key=lambda x: x.security_relevance, reverse=True)[:5]
+                
+                # Enhance finding with citations
+                enhanced_finding = finding
+                
+                if relevant_docs:
+                    # Add citations from multiple sources
+                    citations = []
+                    for doc in relevant_docs:
+                        citation = {
+                            "title": doc.title,
+                            "url": doc.source_url,
+                            "source_type": doc.source_type,
+                            "relevance": doc.security_relevance,
+                            "content_preview": doc.content[:200] + "..." if len(doc.content) > 200 else doc.content
+                        }
+                        citations.append(citation)
+                    
+                    # Add citations to finding metadata
+                    if not hasattr(enhanced_finding, 'metadata'):
+                        enhanced_finding.metadata = {}
+                    
+                    enhanced_finding.metadata.update({
+                        "enhanced_with_knowledge": True,
+                        "knowledge_citations": citations,
+                        "total_citations": len(citations),
+                        "source_types": list(set([c["source_type"] for c in citations])),
+                        "avg_relevance": sum([c["relevance"] for c in citations]) / len(citations) if citations else 0
+                    })
+                    
+                    # Update recommendation with context
+                    if citations:
+                        context_summary = f"Based on {len(citations)} relevant sources including {citations[0]['title']}"
+                        enhanced_finding.recommendation = f"{enhanced_finding.recommendation}\n\n{context_summary}"
+                
+                enhanced_findings.append(enhanced_finding)
+            
+            return enhanced_findings
+            
+        except Exception as e:
+            self._logger.error(f"Failed to enhance findings with knowledge: {e}")
+            return findings
+
+    def _calculate_relevance(self, finding: Finding, doc: KnowledgeDocument) -> float:
+        """Calculate relevance score between finding and knowledge document"""
+        finding_text = f"{finding.title} {finding.description}".lower()
+        doc_text = f"{doc.title} {doc.content}".lower()
+        
+        # Simple keyword overlap scoring
+        finding_keywords = set(finding_text.split())
+        doc_keywords = set(doc_text.split())
+        
+        if not finding_keywords:
+            return 0.0
+        
+        overlap = len(finding_keywords.intersection(doc_keywords))
+        relevance = overlap / len(finding_keywords)
+        
+        # Boost relevance for security-related tags
+        security_tags = {'security', 'authentication', 'authorization', 'encryption', 'compliance'}
+        if any(tag in finding_text for tag in security_tags):
+            relevance *= 1.2
+        
+        return min(relevance, 1.0)
+
+    def _determine_trust_boundary(self, component_type: str, content: str) -> str:
+        """Determine trust boundary for a component (simple default implementation)"""
+        # Simple heuristic: if component contains 'internal' or 'private', mark as Internal
+        # Otherwise default to External
+        name_lower = component_type.lower() + " " + content.lower()
+        if any(keyword in name_lower for keyword in ['internal', 'private', 'intranet']):
+            return 'Internal'
+        return 'External'
