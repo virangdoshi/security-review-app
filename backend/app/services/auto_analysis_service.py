@@ -1,0 +1,126 @@
+"""
+Shared auto-analysis service to eliminate code duplication
+"""
+import uuid
+from datetime import datetime
+from typing import Dict, Any, Optional
+
+from app.logging_config import get_request_aware_logger
+from app.models import AnalysisResponse
+try:
+    from app.routers.analysis import _run_analysis_background
+except ImportError:
+    _run_analysis_background = None
+from app.services.analysis_service import AnalysisService
+from sqlalchemy.orm import Session
+
+logger = get_request_aware_logger(__name__)
+
+class AutoAnalysisService:
+    """Shared service for auto-analysis functionality"""
+    
+    @staticmethod
+    async def start_auto_analysis(
+        document_id: str,
+        document_title: str,
+        db_session: Session,
+        analysis_type: str = "security_review",
+        user_id: str = "default"
+    ) -> Dict[str, Any]:
+        """
+        Start auto-analysis for a document using proper async background tasks
+        
+        Args:
+            document_id: ID of the document to analyze
+            document_title: Title of the document
+            db_session: Database session
+            analysis_type: Type of analysis to perform
+            user_id: User ID requesting the analysis
+            
+        Returns:
+            Dictionary with auto_analysis information
+        """
+        try:
+            # Create analysis service and analysis ID
+            analysis_service = AnalysisService(db_session, user_id=user_id)
+            analysis_id = str(uuid.uuid4())
+            
+            # Create placeholder response (same as analysis router)
+            placeholder = AnalysisResponse(
+                analysis_id=analysis_id,
+                document_id=document_id,
+                document_title=document_title,
+                timestamp=datetime.utcnow(),
+                components=[],
+                threats=[],
+                findings=[],
+                detailed_risks=[],
+                gap_analysis={"missing_information": [], "unclear_requirements": [], "security_gaps": []},
+                summary={"executive_summary": "Analysis started...", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "overall_risk_level": "low"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": [], "overall_status": "non_compliant"}},
+                confidence_score=0.0,
+                analysis_metadata={"analysis_version": "2.1.0", "frameworks_used": [], "analysis_duration": 0, "reviewer_confidence": "Low"},
+                raw_llm_output="Analysis started..."
+            )
+            
+            await analysis_service._save_analysis(placeholder)
+            
+            # Schedule background analysis without blocking
+            # This returns immediately while analysis runs in background
+            try:
+                # Normalize analysis type
+                normalized_analysis_type = "security" if analysis_type == "security_review" else analysis_type
+                
+                # Create background task without awaiting it
+                if _run_analysis_background is None:
+                    raise RuntimeError("Background analysis function not available")
+                
+                import asyncio
+                asyncio.create_task(
+                    _run_analysis_background(
+                        analysis_id,
+                        document_id,
+                        normalized_analysis_type,
+                        {},
+                        user_id
+                    )
+                )
+                
+                logger.info(f"Background analysis scheduled for: {document_id}")
+                
+                return {
+                    "started": True,
+                    "analysis_id": analysis_id,
+                    "status": "started",
+                    "message": "Security review started automatically"
+                }
+                
+            except Exception as bg_error:
+                logger.error(f"Failed to schedule background analysis for {document_id}: {bg_error}")
+                
+                # Update analysis status to failed using direct DB update
+                try:
+                    from app.database import AnalysisTable
+                    db_analysis = db_session.query(AnalysisTable).filter(
+                        AnalysisTable.id == analysis_id
+                    ).first()
+                    if db_analysis:
+                        db_analysis.status = "failed"
+                        db_analysis.error_message = str(bg_error)
+                        db_session.commit()
+                except Exception as update_error:
+                    logger.error(f"Failed to update analysis status: {update_error}")
+                    db_session.rollback()
+                
+                return {
+                    "started": False,
+                    "error": str(bg_error),
+                    "message": "Document processed but analysis failed to start"
+                }
+                
+        except Exception as e:
+            logger.error(f"Failed to start auto-analysis for document {document_id}: {e}")
+            return {
+                "started": False,
+                "error": str(e),
+                "message": "Failed to start analysis"
+            }
