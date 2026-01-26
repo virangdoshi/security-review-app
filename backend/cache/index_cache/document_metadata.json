@@ -1,0 +1,322 @@
+{
+  "confluence-66000": {
+    "id": "confluence-66000",
+    "title": "Security Architecture Review Template v2",
+    "content_hash": "6be5e33631370796c5d6e7b90c82da0878c05ad1e7aa592e37d15e311b467dd7",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=66000",
+    "last_modified": "2026-01-24T09:41:40.821842",
+    "size_bytes": 7672,
+    "indexed_at": "2026-01-24T09:41:40.837254",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-98427": {
+    "id": "confluence-98427",
+    "title": "Software Development",
+    "content_hash": "67bf0ddcce2a3ddd1634efc96fb0282d1e4f78339c5c19c1b61af9e656fa3e90",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=98427",
+    "last_modified": "2026-01-24T09:41:40.822513",
+    "size_bytes": 4355,
+    "indexed_at": "2026-01-24T09:41:44.183414",
+    "integration_name": "confluence-main",
+    "tags": [
+      "E3FCEF"
+    ],
+    "security_relevant": false
+  },
+  "confluence-98461": {
+    "id": "confluence-98461",
+    "title": "Template - Product requirements",
+    "content_hash": "3e227a18d153ea131f14c004486ed3aad890a60e4fe600792566cbf47176614f",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=98461",
+    "last_modified": "2026-01-24T09:41:40.823000",
+    "size_bytes": 6911,
+    "indexed_at": "2026-01-24T09:41:45.768656",
+    "integration_name": "confluence-main",
+    "tags": [
+      "deebff",
+      "e6fcff"
+    ],
+    "security_relevant": false
+  },
+  "confluence-98472": {
+    "id": "confluence-98472",
+    "title": "Template - Meeting notes",
+    "content_hash": "fe8392eaf1e849849a18f537b5cc348b690a9c1f4bb9b5449c5d14a39c5a1a2e",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=98472",
+    "last_modified": "2026-01-24T09:41:40.824121",
+    "size_bytes": 3058,
+    "indexed_at": "2026-01-24T09:41:47.716243",
+    "integration_name": "confluence-main",
+    "tags": [
+      "deebff"
+    ],
+    "security_relevant": false
+  },
+  "confluence-98483": {
+    "id": "confluence-98483",
+    "title": "Template - Decision documentation",
+    "content_hash": "ce1c4f52c062f4eaa6a26fdc81ef29ca606a162c8529f02c8df72f9464d0c0b2",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=98483",
+    "last_modified": "2026-01-24T09:41:40.824765",
+    "size_bytes": 5433,
+    "indexed_at": "2026-01-24T09:41:48.619576",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-98502": {
+    "id": "confluence-98502",
+    "title": "OWASP Top 10 Security Risks 2021",
+    "content_hash": "5adca38b099417de6e2f07559b51f16a54e7bba7f6e861aa9fe91c39bd754767",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=98502",
+    "last_modified": "2026-01-24T09:41:40.825626",
+    "size_bytes": 1648,
+    "indexed_at": "2026-01-24T09:41:50.073301",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-98522": {
+    "id": "confluence-98522",
+    "title": "Oldtesst",
+    "content_hash": "9f95b7444f84b4ddcaec4b59ff8cfc1e8183ec52baf1cd371eb10e3131bed159",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=98522",
+    "last_modified": "2026-01-24T09:41:40.825948",
+    "size_bytes": 12308,
+    "indexed_at": "2026-01-24T09:41:50.834261",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-131096": {
+    "id": "confluence-131096",
+    "title": "OWASP AI Security and Privacy Top 10",
+    "content_hash": "2bb02e3e3647d34f81d5b152a71806cb3cb064aea558c3afba40014a4464936c",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=131096",
+    "last_modified": "2026-01-24T09:41:40.826302",
+    "size_bytes": 1735,
+    "indexed_at": "2026-01-24T09:41:53.945753",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-327685": {
+    "id": "confluence-327685",
+    "title": "Security Architecture Review Template",
+    "content_hash": "ea77c31bfeca646e842fe560ec2b5b595ad919c56f6d7569e9824476b7400b10",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=327685",
+    "last_modified": "2026-01-24T09:41:40.826614",
+    "size_bytes": 7618,
+    "indexed_at": "2026-01-24T09:41:54.825922",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-33259521": {
+    "id": "confluence-33259521",
+    "title": "Design Doc: Microservices Architecture Migration",
+    "content_hash": "9810bd2608ce0923c5984f8dca28b956e0732a3113f1c73b9ea2b27526448c3a",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=33259521",
+    "last_modified": "2026-01-24T09:41:40.826954",
+    "size_bytes": 16259,
+    "indexed_at": "2026-01-24T09:41:57.531848",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-33783811": {
+    "id": "confluence-33783811",
+    "title": "TDD - FHIR Integration for Rx Refills",
+    "content_hash": "496c27312b887ae7ea630b8b7413f6b4e94ec115680c8d7d240b73c6b75bd018",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=33783811",
+    "last_modified": "2026-01-24T09:41:40.827264",
+    "size_bytes": 5611,
+    "indexed_at": "2026-01-24T09:42:04.754728",
+    "integration_name": "confluence-main",
+    "tags": [
+      "FHIR",
+      "Interoperability",
+      "Security"
+    ],
+    "security_relevant": true
+  },
+  "confluence-33816580": {
+    "id": "confluence-33816580",
+    "title": "PRD - One-Tap Prescription",
+    "content_hash": "20b820d8d0407bacdfa6d149727ccf7c457435b758dce1ebe5137ba0dcdad8b8",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=33816580",
+    "last_modified": "2026-01-24T09:41:40.827628",
+    "size_bytes": 5631,
+    "indexed_at": "2026-01-24T09:42:06.516513",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-33914883": {
+    "id": "confluence-33914883",
+    "title": "PRD - Round-Up Savings",
+    "content_hash": "fdc25b601b52cabc922fd64ff25b9d2cf97ec53aab8a0e493a1ad24d55d6f81f",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=33914883",
+    "last_modified": "2026-01-24T09:41:40.828037",
+    "size_bytes": 6559,
+    "indexed_at": "2026-01-24T09:42:08.294883",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-34177025": {
+    "id": "confluence-34177025",
+    "title": "Design Doc - Backend Implementation for \"Round-Up\"",
+    "content_hash": "d0158f08aa07e7be5df95371e146ecac137da311b31aa4a90ff710cf8e2a4470",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=34177025",
+    "last_modified": "2026-01-24T09:41:40.829030",
+    "size_bytes": 5362,
+    "indexed_at": "2026-01-24T09:42:10.501000",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-35618817": {
+    "id": "confluence-35618817",
+    "title": "Product Requirements Document (PRD) - Telehealth Video Consultations",
+    "content_hash": "32c739a91c7ddead133335f758647577e34398b0813870130862057f1647f51d",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=35618817",
+    "last_modified": "2026-01-24T09:41:40.829420",
+    "size_bytes": 6587,
+    "indexed_at": "2026-01-24T09:42:12.025651",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-35651587": {
+    "id": "confluence-35651587",
+    "title": "TDD - Lab Result Ingestion & Visualization",
+    "content_hash": "d798592e6b2f947a5f8033be7967e026eadef1cec8a11e8a5fffb6b6e41d30a1",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=35651587",
+    "last_modified": "2026-01-24T09:41:40.830164",
+    "size_bytes": 5809,
+    "indexed_at": "2026-01-24T09:42:14.362540",
+    "integration_name": "confluence-main",
+    "tags": [
+      "HL7",
+      "Backend",
+      "DataViz"
+    ],
+    "security_relevant": true
+  },
+  "confluence-35749889": {
+    "id": "confluence-35749889",
+    "title": "TDD - Telehealth WebRTC Implementation",
+    "content_hash": "5f470a11d178e671f69511a11ec9317d88dfd03c20479e12b39943abcab39b54",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=35749889",
+    "last_modified": "2026-01-24T09:41:40.830709",
+    "size_bytes": 5655,
+    "indexed_at": "2026-01-24T09:42:16.272869",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": true
+  },
+  "confluence-35880961": {
+    "id": "confluence-35880961",
+    "title": "PRD - Lab Results Dashboard",
+    "content_hash": "19fab80970c543a14da74490dfd6815cf010dd4d0c8e304d389c84b40ad15202",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=35880961",
+    "last_modified": "2026-01-24T09:41:40.831202",
+    "size_bytes": 5359,
+    "indexed_at": "2026-01-24T09:42:17.891894",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-36175877": {
+    "id": "confluence-36175877",
+    "title": "TTD - Cloud migration 2",
+    "content_hash": "0b9568ffbbdb35438c623985e9083fd31eb76b3fcce9f38c5598cf04e7968871",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=36175877",
+    "last_modified": "2026-01-24T09:41:40.831953",
+    "size_bytes": 365,
+    "indexed_at": "2026-01-24T09:42:19.642640",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-36175885": {
+    "id": "confluence-36175885",
+    "title": "Product requirements",
+    "content_hash": "b707bf5e33ce04e36fc5898554ec797f5cf9ccf645d33969af4bb59162a4703c",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=36175885",
+    "last_modified": "2026-01-24T09:41:40.832328",
+    "size_bytes": 682,
+    "indexed_at": "2026-01-24T09:42:20.016578",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-36306945": {
+    "id": "confluence-36306945",
+    "title": "TTD - Cloud migration",
+    "content_hash": "e57414c5b6fff31019cc6cfc6afbbeeb39b3d27c1fa5ad29db2a039fb1e1ea68",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=36306945",
+    "last_modified": "2026-01-24T09:41:40.832746",
+    "size_bytes": 365,
+    "indexed_at": "2026-01-24T09:42:20.425255",
+    "integration_name": "confluence-main",
+    "tags": [],
+    "security_relevant": false
+  },
+  "confluence-36634625": {
+    "id": "confluence-36634625",
+    "title": "test",
+    "content_hash": "2c236ca9cef8c400357d993f4b869c606e75c2e50434b1a76fd93bc65d72072a",
+    "source_type": "confluence",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/pages/viewpage.action?pageId=36634625",
+    "last_modified": "2026-01-24T09:41:40.833248",
+    "size_bytes": 14651,
+    "indexed_at": "2026-01-24T09:42:20.905309",
+    "integration_name": "confluence-main",
+    "tags": [
+      "deebff",
+      "e6fcff"
+    ],
+    "security_relevant": false
+  },
+  "url-1934867333926550018": {
+    "id": "url-1934867333926550018",
+    "title": "Design Doc: Microservices Architecture Migration",
+    "content_hash": "92d4f3b85c0cb11eefea6f51f59fb2ea0bb6152ddcf2fb2a753b916e0b4a8d6f",
+    "source_type": "url",
+    "source_url": "https://virangdoshi.atlassian.net/wiki/spaces/SD/pages/33259521/Design+Doc+Microservices+Architecture+Migration",
+    "last_modified": "2026-01-25T02:27:43.716406",
+    "size_bytes": 2003,
+    "indexed_at": "2026-01-25T02:27:43.915101",
+    "integration_name": "documents",
+    "tags": [
+      "external",
+      "url"
+    ],
+    "security_relevant": false
+  }
+}
