@@ -2166,15 +2166,61 @@ class AnalysisService:
         summary = db_analysis.summary or {"executive_summary": "", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "overall_risk_level": "low"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": [], "overall_status": "non_compliant"}}
         analysis_metadata = db_analysis.analysis_metadata or {}
 
+        # Convert findings with error handling for corrupted data
+        processed_findings = []
+        for f in findings:
+            if isinstance(f, dict):
+                try:
+                    processed_findings.append(Finding(**f))
+                except Exception as finding_error:
+                    # Create a minimal Finding object if required fields are missing or corrupted
+                    self._logger.warning(f"Corrupted finding data for analysis {analysis_id}: {finding_error}")
+                    processed_findings.append(Finding(
+                        id=f.get('id', str(uuid.uuid4())),
+                        title=f.get('title', 'Corrupted Finding'),
+                        description=f.get('description', str(f)),
+                        severity=f.get('severity', 'medium'),
+                        priority=f.get('priority', 'P3'),
+                        source_type=f.get('source_type', 'best_practice')
+                    ))
+            else:
+                processed_findings.append(f)
+        
+        # Convert threats with error handling
+        processed_threats = []
+        for t in threats:
+            if isinstance(t, dict):
+                try:
+                    processed_threats.append(Threat(**t))
+                except Exception as threat_error:
+                    self._logger.warning(f"Corrupted threat data for analysis {analysis_id}: {threat_error}")
+                    # Skip corrupted threats
+                    continue
+            else:
+                processed_threats.append(t)
+        
+        # Convert components with error handling
+        processed_components = []
+        for c in components:
+            if isinstance(c, dict):
+                try:
+                    processed_components.append(Component(**c))
+                except Exception as component_error:
+                    self._logger.warning(f"Corrupted component data for analysis {analysis_id}: {component_error}")
+                    # Skip corrupted components
+                    continue
+            else:
+                processed_components.append(c)
+
         return AnalysisResponse(
             analysis_id=db_analysis.id,
             document_id=db_analysis.document_id,
             document_title=document_title,
             timestamp=db_analysis.timestamp,
             status=db_analysis.status,
-            components=[Component(**c) for c in components],
-            threats=[Threat(**t) for t in threats],
-            findings=[Finding(**f) for f in findings],
+            components=processed_components,
+            threats=processed_threats,
+            findings=processed_findings,
             detailed_risks=[DetailedRisk(**dr) for dr in detailed_risks],
             gap_analysis=GapAnalysis(**gap_analysis),
             summary=summary,
