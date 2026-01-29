@@ -42,8 +42,8 @@ async def export_analysis(
 ):
     """Export security analysis to PDF or DOCX with audience customization"""
     try:
-        # Get analysis data using optimized service
-        analysis_service = OptimizedAnalysisService(db)
+        # Get analysis data using enhanced service (now includes one-shot optimization)
+        analysis_service = AnalysisService(db)
         analysis = await analysis_service.get_analysis(request.analysis_id)
         
         if not analysis:
