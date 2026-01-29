@@ -148,6 +148,7 @@ class AnalysisResponse(BaseModel):
     document_id: str
     document_title: str
     timestamp: datetime
+    status: Optional[str] = None  # pending, processing, completed, failed
     components: List[Component]
     threats: List[Threat]
     findings: List[Finding]

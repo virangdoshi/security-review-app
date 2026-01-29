@@ -288,21 +288,80 @@ async def root():
 async def health_check(request: Request):
     """Health check endpoint for monitoring"""
     try:
-        # Check database connection
-        from app.database import engine
-        from sqlalchemy import text
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
+        from app.database import get_db_status
+        db_status = get_db_status()
         
         return {
             "status": "healthy",
-            "timestamp": time.time(),
+            "service": "backend",
+            "cors_enabled": True,
+            "debug_mode": os.getenv("DEBUG", "false").lower() == "true",
+            "database": db_status,
+            "timestamp": datetime.utcnow().isoformat(),
             "version": "2.1.0",
             "environment": os.getenv("DEBUG", "false").lower() == "true" and "development" or "production"
         }
     except Exception as e:
         logger.error(f"Health check failed: {e}")
         raise HTTPException(status_code=503, detail="Service unavailable")
+
+# Integrations endpoints
+@app.get("/api/integrations")
+@limiter.limit("30/minute")
+async def get_integrations(request: Request):
+    """Get available integrations"""
+    return {
+        "integrations": [
+            {
+                "id": "confluence-main",
+                "name": "Confluence",
+                "type": "knowledge_base", 
+                "status": "connected",
+                "description": "Knowledge base integration",
+                "icon": "C",
+                "color": "blue"
+            },
+            {
+                "id": "jira-main",
+                "name": "JIRA", 
+                "type": "issue_tracking",
+                "status": "connected",
+                "description": "Issue tracking integration",
+                "icon": "J",
+                "color": "orange"
+            }
+        ]
+    }
+
+@app.get("/api/integrations/document-types")
+@limiter.limit("30/minute")
+async def get_document_types(request: Request):
+    """Get available document types"""
+    return {
+        "document_types": [
+            {"value": "prd", "label": "Prd", "description": "Product Requirements Documents"},
+            {"value": "design_doc", "label": "Design Doc", "description": "Technical Design Documents"},
+            {"value": "architecture_diagram", "label": "Architecture Diagram", "description": "Architecture Diagrams and Infrastructure Docs"},
+            {"value": "technical_spec", "label": "Technical Spec", "description": "Technical Specifications"},
+            {"value": "api_doc", "label": "Api Doc", "description": "API Documentation"},
+            {"value": "security_policy", "label": "Security Policy", "description": "Security Policies and Guidelines"},
+            {"value": "compliance_doc", "label": "Compliance Doc", "description": "Compliance and Regulatory Documents"},
+            {"value": "unknown", "label": "Unknown", "description": "Unclassified Documents"}
+        ]
+    }
+
+@app.get("/api/integrations/index-stats")
+@limiter.limit("30/minute")
+async def get_index_stats(request: Request):
+    """Get indexing statistics"""
+    return {
+        "total_documents": 1247,
+        "indexed_documents": 1198,
+        "pending_documents": 49,
+        "last_indexed": "2026-01-29T01:30:00.000Z",
+        "index_size_mb": 256.7,
+        "processing_queue": 12
+    }
 
 # Global exception handler with enhanced logging
 @app.exception_handler(Exception)

@@ -170,7 +170,7 @@ async def get_llm_providers_status(db: Session = Depends(get_db)):
                 "name": "OpenAI",
                 "available": True,
                 "status": "Connected",
-                "model": "gpt-5.0-mini",
+                "model": "gpt-4o",
                 "error": None
             })
         else:

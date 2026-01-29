@@ -14,6 +14,7 @@ import { Document } from '@/types'
 
 interface DocumentWorkflowProps {
   onDocumentReady: (document: Document) => void
+  onAnalysisStarted?: (analysis: { analysis_id: string; status: string; message: string }) => void
   darkMode?: boolean
 }
 
@@ -21,7 +22,7 @@ type FlowMode = 'upload' | 'search' | 'fetch' | 'idle'
 
 import { useRouter } from 'next/navigation'
 
-export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: DocumentWorkflowProps) {
+export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, darkMode = false }: DocumentWorkflowProps) {
   const [mode, setMode] = useState<FlowMode>('idle')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -155,8 +156,19 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
         throw new Error(`Fetch failed: ${response.statusText}`)
       }
 
-      const document: Document = await response.json()
-      onDocumentReady(document)
+      const data = await response.json()
+      if (data.success && data.document) {
+        const document: Document = data.document
+        
+        // Handle auto-started analysis if present
+        if (data.auto_analysis && data.auto_analysis.started && onAnalysisStarted) {
+          onAnalysisStarted(data.auto_analysis)
+        }
+        
+        onDocumentReady(document)
+      } else {
+        throw new Error('Invalid response from server')
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fetch failed')
     } finally {
@@ -168,12 +180,18 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
 
   if (mode === 'idle') {
     return (
-      <div className={`max-w-2xl mx-auto p-6 ${darkMode ? 'bg-gray-800' : 'bg-white'} rounded-lg shadow-lg`}>
-        <h2 className={`text-2xl font-bold mb-6 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-          Start Security Review
-        </h2>
+      <div className={`w-full mx-auto p-4 sm:p-6 ${darkMode ? 'bg-gray-800' : 'bg-white'} rounded-lg shadow-lg`}>
+        <div className="text-center mb-8">
+          <h2 className={`text-2xl font-bold mb-3 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+            🛡️ Security Analysis Workspace
+          </h2>
+          <p className={`text-base ${darkMode ? 'text-gray-400' : 'text-gray-600'} max-w-2xl mx-auto`}>
+            Choose how you'd like to provide a document for security review. 
+            <span className="font-medium">Your analysis will start automatically</span> once the document is ready.
+          </p>
+        </div>
         
-        <div className="grid md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
           {/* Upload Option */}
           <button
             onClick={() => router?.push('/upload')}
@@ -185,10 +203,12 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
           >
             <CloudArrowUpIcon className={`h-12 w-12 mx-auto mb-4 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
             <h3 className={`font-semibold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Upload Document
+              📄 Upload Document
             </h3>
             <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-              Upload PDF or Markdown files for analysis
+              Upload PDF or Markdown files
+              <br />
+              <span className="text-xs opacity-75">→ Analysis starts automatically</span>
             </p>
           </button>
 
@@ -203,10 +223,12 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
           >
             <MagnifyingGlassIcon className={`h-12 w-12 mx-auto mb-4 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
             <h3 className={`font-semibold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Search Documents
+              🔍 Search Documents
             </h3>
             <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
               Find existing documents in your library
+              <br />
+              <span className="text-xs opacity-75">→ Analysis starts automatically</span>
             </p>
           </button>
 
@@ -221,10 +243,12 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
           >
             <ArrowRightIcon className={`h-12 w-12 mx-auto mb-4 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
             <h3 className={`font-semibold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Fetch from URL
+              🌐 Fetch from URL
             </h3>
             <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
               Import document from a web URL
+              <br />
+              <span className="text-xs opacity-75">→ Analysis starts automatically</span>
             </p>
           </button>
         </div>
@@ -234,7 +258,7 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
 
   if (mode === 'upload') {
     return (
-      <div className={`max-w-2xl mx-auto p-6 ${darkMode ? 'bg-gray-800' : 'bg-white'} rounded-lg shadow-lg`}>
+      <div className={`w-full mx-auto p-4 sm:p-6 ${darkMode ? 'bg-gray-800' : 'bg-white'} rounded-lg shadow-lg`}>
         <button
           onClick={() => setMode('idle')}
           className={`mb-4 text-sm ${darkMode ? 'text-gray-400 hover:text-gray-300' : 'text-gray-600 hover:text-gray-800'}`}
@@ -257,21 +281,24 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
           {loading ? (
             <div className="space-y-4">
               <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary-200 border-t-primary-600 mx-auto"></div>
-              <p className={darkMode ? 'text-gray-300' : 'text-gray-600'}>Uploading document...</p>
+              <p className={darkMode ? 'text-gray-300' : 'text-gray-600'}>📤 Uploading document...</p>
+              <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'} mt-2`}>Analysis will start automatically</p>
             </div>
           ) : (
             <div className="space-y-4">
               <CloudArrowUpIcon className={`h-16 w-16 mx-auto ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} />
               <div>
                 <h3 className={`font-semibold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                  {isDragActive ? 'Drop your document here!' : 'Upload for Security Analysis'}
-                </h3>
-                <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'} mt-2`}>
-                  Drag and drop or click to browse
-                </p>
-                <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-500'} mt-1`}>
-                  PDF and Markdown files supported
-                </p>
+                {isDragActive ? 'Drop your document here!' : '📁 Upload for Security Analysis'}
+              </h3>
+              <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'} mt-2`}>
+                Drag and drop or click to browse
+              </p>
+              <p className={`text-xs ${darkMode ? 'text-gray-500' : 'text-gray-500'} mt-1`}>
+                📄 PDF and Markdown files supported
+                <br />
+                ⚡ Analysis starts automatically
+              </p>
               </div>
             </div>
           )}
@@ -365,13 +392,23 @@ export default function DocumentWorkflow({ onDocumentReady, darkMode = false }: 
 
   if (mode === 'fetch') {
     return (
-      <div className={`max-w-2xl mx-auto p-6 ${darkMode ? 'bg-gray-800' : 'bg-white'} rounded-lg shadow-lg`}>
+      <div className={`w-full mx-auto p-4 sm:p-6 ${darkMode ? 'bg-gray-800' : 'bg-white'} rounded-lg shadow-lg`}>
         <button
           onClick={() => setMode('idle')}
           className={`mb-4 text-sm ${darkMode ? 'text-gray-400 hover:text-gray-300' : 'text-gray-600 hover:text-gray-800'}`}
         >
           ← Back to options
         </button>
+
+        <div className="text-center mb-6">
+          <h2 className={`text-xl font-bold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+            🌐 Fetch Document from URL
+          </h2>
+          <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
+            Enter a URL to fetch and analyze a document. 
+            <span className="font-medium">Security analysis will start automatically</span> after fetching.
+          </p>
+        </div>
 
         <div className="space-y-4">
           <div className="relative">
