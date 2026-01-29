@@ -1,0 +1,816 @@
+import traceback
+import uuid
+import os
+from datetime import datetime, timedelta
+from typing import List
+
+from app.database import SessionLocal, get_db
+from app.logging_config import get_request_aware_logger
+from app.models import AnalysisRequest, AnalysisResponse, Finding, Priority, SourceType
+from app.rate_limit import limiter
+from app.services.analysis_service import AnalysisService
+from app.services.optimized_analysis_service import OptimizedAnalysisService
+from app.services.document_service import DocumentService
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from sqlalchemy import text
+
+router = APIRouter()
+logger = get_request_aware_logger(__name__)
+
+
+async def _run_analysis_background(
+    analysis_id: str,
+    document_id: str,
+    analysis_type: str,
+    options: dict,
+    user_id: str = "default",
+):
+    """Background task with proper resource management and detailed logging"""
+    import sys
+    bg_logger = get_request_aware_logger(__name__ + ".background")
+    
+    bg_logger.info("=== STARTING BACKGROUND ANALYSIS TASK ===", {
+        "analysis_id": analysis_id,
+        "document_id": document_id,
+        "analysis_type": analysis_type,
+        "user_id": user_id,
+        "options_keys": list(options.keys()) if options else [],
+        "python_version": sys.version,
+        "task_started": datetime.utcnow().isoformat()
+    })
+    
+    # Create new database session for background task
+    db = SessionLocal()
+    try:
+        # Test database connection
+        bg_logger.debug("Testing database connection", {
+            "analysis_id": analysis_id
+        })
+        db.execute(text("SELECT 1"))
+        bg_logger.info("Database connection successful", {
+            "analysis_id": analysis_id
+        })
+        
+        # Choose analysis service based on environment variable
+        use_optimized = os.getenv("USE_OPTIMIZED_ANALYSIS", "true").lower() == "true"
+        
+        bg_logger.info("Creating analysis service", {
+            "analysis_id": analysis_id,
+            "use_optimized": use_optimized
+        })
+        
+        if use_optimized:
+            service = OptimizedAnalysisService(db, user_id=user_id)
+            bg_logger.info("Using OptimizedAnalysisService for faster analysis", {
+                "analysis_id": analysis_id,
+                "service_class": service.__class__.__name__
+            })
+        else:
+            service = AnalysisService(db, user_id=user_id)
+            bg_logger.info("Using standard AnalysisService", {
+                "analysis_id": analysis_id,
+                "service_class": service.__class__.__name__
+            })
+        
+        # Update analysis status to 'processing'
+        bg_logger.info("Updating analysis status to processing", {
+            "analysis_id": analysis_id
+        })
+        
+        try:
+            from app.database import AnalysisTable
+            analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+            if analysis_record:
+                analysis_record.status = "processing"
+                analysis_record.started_at = datetime.utcnow()
+                db.commit()
+                bg_logger.info("Analysis status updated to processing", {
+                    "analysis_id": analysis_id,
+                    "record_found": True
+                })
+            else:
+                bg_logger.warning("Analysis record not found for status update", {
+                    "analysis_id": analysis_id
+                })
+        except Exception as status_err:
+            bg_logger.error("Failed to update analysis status", {
+                "analysis_id": analysis_id,
+                "error": str(status_err),
+                "error_type": type(status_err).__name__
+            })
+        
+        # Perform the actual analysis
+        bg_logger.info("Starting analysis performance", {
+            "analysis_id": analysis_id,
+            "analysis_started": datetime.utcnow().isoformat()
+        })
+        
+        result = await service.perform_analysis(analysis_id, document_id, analysis_type, options)
+        
+        bg_logger.info("=== BACKGROUND ANALYSIS COMPLETED SUCCESSFULLY ===", {
+            "analysis_id": analysis_id,
+            "document_id": document_id,
+            "findings_count": len(result.findings) if result else 0,
+            "components_count": len(result.components) if result else 0,
+            "confidence_score": result.confidence_score if result else 0.0,
+            "completed_at": datetime.utcnow().isoformat()
+        })
+        
+    except Exception as e:
+        bg_logger.error("=== BACKGROUND ANALYSIS FAILED ===", {
+            "analysis_id": analysis_id,
+            "document_id": document_id,
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "stack_trace": traceback.format_exc(),
+            "failed_at": datetime.utcnow().isoformat()
+        })
+        
+        # Update analysis status to failed
+        try:
+            from app.database import AnalysisTable
+            analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+            if analysis_record:
+                old_status = analysis_record.status
+                analysis_record.status = "failed"
+                analysis_record.completed_at = datetime.utcnow()
+                analysis_record.findings = [{"error": str(e), "type": "system_error", "timestamp": datetime.utcnow().isoformat()}]
+                db.commit()
+                
+                bg_logger.info("Analysis status updated to failed", {
+                    "analysis_id": analysis_id,
+                    "old_status": old_status,
+                    "new_status": "failed",
+                    "error_recorded": str(e)[:200] + "..." if len(str(e)) > 200 else str(e)
+                })
+            else:
+                bg_logger.warning("Analysis record not found for status update", {
+                    "analysis_id": analysis_id
+                })
+                
+        except Exception as commit_error:
+            bg_logger.error("Failed to update analysis status", {
+                "analysis_id": analysis_id,
+                "commit_error": str(commit_error),
+                "commit_error_type": type(commit_error).__name__,
+                "original_error": str(e),
+                "stack_trace": traceback.format_exc()
+            })
+            db.rollback()
+            
+    finally:
+        # Always close the database session
+        try:
+            db.close()
+            bg_logger.debug("Database session closed", {
+                "analysis_id": analysis_id
+            })
+        except Exception as close_err:
+            bg_logger.error("Failed to close database session", {
+                "analysis_id": analysis_id,
+                "close_error": str(close_err)
+            })
+
+
+async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
+    """Monitor analysis and mark as failed if it times out"""
+    import asyncio
+    
+    bg_logger = get_request_aware_logger(__name__ + ".timeout_monitor")
+    
+    bg_logger.info("Starting analysis timeout monitoring", {
+        "analysis_id": analysis_id,
+        "timeout_seconds": timeout_seconds
+    })
+    
+    # Wait for the timeout period
+    await asyncio.sleep(timeout_seconds)
+    
+    # Check if analysis is still pending/processing
+    db = SessionLocal()
+    try:
+        from app.database import AnalysisTable
+        analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        
+        if analysis_record and analysis_record.status in ["pending", "processing"]:
+            # Mark as failed due to timeout
+            old_status = analysis_record.status
+            analysis_record.status = "failed"
+            analysis_record.completed_at = datetime.utcnow()
+            analysis_record.findings = [{
+                "error": f"Analysis timed out after {timeout_seconds} seconds",
+                "type": "timeout_error",
+                "timestamp": datetime.utcnow().isoformat()
+            }]
+            analysis_record.duration_seconds = timeout_seconds
+            db.commit()
+            
+            bg_logger.warning("Analysis marked as failed due to timeout", {
+                "analysis_id": analysis_id,
+                "old_status": old_status,
+                "new_status": "failed",
+                "timeout_seconds": timeout_seconds,
+                "failed_at": datetime.utcnow().isoformat()
+            })
+        else:
+            bg_logger.info("Analysis completed before timeout, no action needed", {
+                "analysis_id": analysis_id,
+                "current_status": analysis_record.status if analysis_record else "not_found"
+            })
+            
+    except Exception as e:
+        bg_logger.error("Failed to monitor analysis timeout", {
+            "analysis_id": analysis_id,
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "stack_trace": traceback.format_exc()
+        })
+        db.rollback()
+    finally:
+        db.close()
+        bg_logger.debug("Timeout monitor database session closed", {
+            "analysis_id": analysis_id
+        })
+
+
+async def _mark_stuck_analyses_as_failed():
+    """Mark analyses that have been stuck too long as failed"""
+    bg_logger = get_request_aware_logger(__name__ + ".stuck_analysis_monitor")
+    
+    bg_logger.info("Starting stuck analysis cleanup")
+    
+    db = SessionLocal()
+    try:
+        from app.database import AnalysisTable
+        
+        # Find analyses stuck in pending/processing for more than 10 minutes
+        cutoff_time = datetime.utcnow() - timedelta(minutes=10)
+        
+        stuck_analyses = db.query(AnalysisTable).filter(
+            AnalysisTable.status.in_(["pending", "processing"]),
+            AnalysisTable.timestamp < cutoff_time
+        ).all()
+        
+        bg_logger.info(f"Found {len(stuck_analyses)} stuck analyses", {
+            "cutoff_time": cutoff_time.isoformat(),
+            "stuck_count": len(stuck_analyses)
+        })
+        
+        for analysis in stuck_analyses:
+            old_status = analysis.status
+            analysis.status = "failed"
+            analysis.completed_at = datetime.utcnow()
+            analysis.findings = [{
+                "error": "Analysis was stuck and marked as failed by cleanup process",
+                "type": "stuck_analysis_error", 
+                "timestamp": datetime.utcnow().isoformat(),
+                "original_status": old_status,
+                "stuck_duration_minutes": (datetime.utcnow() - analysis.timestamp).total_seconds() / 60
+            }]
+            analysis.duration_seconds = (datetime.utcnow() - analysis.timestamp).total_seconds()
+            
+            bg_logger.warning("Marked stuck analysis as failed", {
+                "analysis_id": analysis.id,
+                "old_status": old_status,
+                "new_status": "failed",
+                "stuck_duration_minutes": (datetime.utcnow() - analysis.timestamp).total_seconds() / 60
+            })
+        
+        if stuck_analyses:
+            db.commit()
+            bg_logger.info(f"Successfully marked {len(stuck_analyses)} stuck analyses as failed")
+        else:
+            bg_logger.info("No stuck analyses found")
+            
+    except Exception as e:
+        bg_logger.error("Failed to mark stuck analyses as failed", {
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "stack_trace": traceback.format_exc()
+        })
+        db.rollback()
+    finally:
+        db.close()
+
+
+@router.post("/analyze", response_model=AnalysisResponse)
+@limiter.limit("10/minute")
+async def analyze_document(
+    request: Request,
+    analysis_request: AnalysisRequest,
+    background_tasks: BackgroundTasks,
+    db=Depends(get_db)
+):
+    """
+    Analyze a document for security design issues with comprehensive logging
+    """
+    logger.info("Analysis request received", {
+        "document_id": analysis_request.document_id,
+        "analysis_type": analysis_request.analysis_type,
+        "options_provided": bool(analysis_request.options),
+        "options_keys": list(analysis_request.options.keys()) if analysis_request.options else []
+    })
+    
+    try:
+        # Input validation with detailed logging
+        logger.debug("Starting input validation", {
+            "document_id": analysis_request.document_id,
+            "analysis_type": analysis_request.analysis_type
+        })
+        
+        if not analysis_request.document_id or len(analysis_request.document_id.strip()) == 0:
+            logger.warning("Invalid document_id provided", {
+                "document_id": analysis_request.document_id,
+                "length": len(analysis_request.document_id) if analysis_request.document_id else 0,
+                "is_empty": not analysis_request.document_id or len(analysis_request.document_id.strip()) == 0
+            })
+            raise HTTPException(status_code=400, detail="document_id is required and cannot be empty")
+        
+        if len(analysis_request.document_id) > 255:
+            logger.warning("Document ID too long", {
+                "document_id": analysis_request.document_id,
+                "length": len(analysis_request.document_id),
+                "max_allowed": 255
+            })
+            raise HTTPException(status_code=400, detail="document_id cannot exceed 255 characters")
+        
+        if not analysis_request.analysis_type or len(analysis_request.analysis_type.strip()) == 0:
+            logger.warning("Invalid analysis_type provided", {
+                "analysis_type": analysis_request.analysis_type,
+                "length": len(analysis_request.analysis_type) if analysis_request.analysis_type else 0,
+                "is_empty": not analysis_request.analysis_type or len(analysis_request.analysis_type.strip()) == 0
+            })
+            raise HTTPException(status_code=400, detail="analysis_type is required and cannot be empty")
+        
+        # Validate and normalize analysis_type
+        valid_types = ["security", "threat_modeling", "compliance", "comprehensive", "security_review"]
+        if analysis_request.analysis_type not in valid_types:
+            logger.warning("Invalid analysis_type provided", {
+                "analysis_type": analysis_request.analysis_type,
+                "valid_types": valid_types
+            })
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Invalid analysis_type. Must be one of: {', '.join(valid_types)}"
+            )
+        
+        # Normalize 'security_review' to 'security' for backward compatibility
+        normalized_analysis_type = "security" if analysis_request.analysis_type == "security_review" else analysis_request.analysis_type
+        
+        logger.info("Input validation passed", {
+            "normalized_analysis_type": normalized_analysis_type,
+            "original_analysis_type": analysis_request.analysis_type
+        })
+        
+        # Verify document exists with detailed logging
+        logger.debug("Verifying document exists", {
+            "document_id": analysis_request.document_id
+        })
+        
+        doc_service = DocumentService(db)
+        document = await doc_service.get_document(analysis_request.document_id)
+        
+        if not document:
+            logger.warning("Document not found", {
+                "document_id": analysis_request.document_id,
+                "search_attempted": True
+            })
+            raise HTTPException(status_code=404, detail="Document not found")
+        
+        logger.info("Document verified", {
+            "document_id": analysis_request.document_id,
+            "document_title": getattr(document, 'title', 'Unknown'),
+            "document_type": type(document).__name__
+        })
+        
+        # Start analysis with service creation logging
+        logger.debug("Creating AnalysisService", {
+            "user_id": "default"  # TODO: Get from auth
+        })
+        
+        analysis_service = AnalysisService(db, user_id="default")  # TODO: Get from auth
+        analysis_id = str(uuid.uuid4())
+        
+        logger.info("AnalysisService created", {
+            "analysis_id": analysis_id,
+            "service_class": analysis_service.__class__.__name__
+        })
+
+        # Get document title with error handling
+        try:
+            # First try SQL database for document title (faster and more reliable)
+            from app.database import DocumentTable
+            document_record = db.query(DocumentTable).filter(DocumentTable.id == analysis_request.document_id).first()
+            
+            if document_record and document_record.filename:
+                document_title = document_record.filename
+                logger.debug("Retrieved document title from SQL", {
+                    "analysis_id": analysis_id,
+                    "document_title": document_title,
+                    "source": "SQL"
+                })
+            else:
+                # Fallback to Pinecone if SQL doesn't have it
+                document_service = DocumentService(db)
+                document = await document_service.get_document(analysis_request.document_id)
+                document_title = document.filename if document else f"Document {analysis_request.document_id}"
+                
+                logger.debug("Retrieved document title from Pinecone fallback", {
+                    "analysis_id": analysis_id,
+                    "document_title": document_title,
+                    "found_in_pinecone": document is not None
+                })
+            
+        except Exception as title_error:
+            logger.warning("Failed to retrieve document title, using default", {
+                "analysis_id": analysis_id,
+                "error": str(title_error),
+                "error_type": type(title_error).__name__
+            })
+            document_title = f"Document {analysis_request.document_id}"
+        
+        # Create placeholder response with detailed logging
+        logger.debug("Creating placeholder analysis response", {
+            "analysis_id": analysis_id,
+            "document_id": analysis_request.document_id
+        })
+        
+        placeholder = AnalysisResponse(
+            analysis_id=analysis_id,
+            document_id=analysis_request.document_id,
+            document_title=document_title,
+            timestamp=datetime.utcnow(),
+            status="pending",
+            components=[],
+            threats=[],
+            findings=[],
+            detailed_risks=[],
+            gap_analysis={"missing_information": [], "unclear_requirements": [], "security_gaps": []},
+            summary={"executive_summary": "Analysis started...", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "overall_risk_level": "low"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": [], "overall_status": "non_compliant"}},
+            confidence_score=0.0,
+            analysis_metadata={"analysis_version": "2.1.0", "frameworks_used": [], "analysis_duration": 0, "reviewer_confidence": "Low"},
+            raw_llm_output="Analysis started..."
+        )
+        
+        # Check if synchronous analysis is requested
+        use_sync = analysis_request.options and analysis_request.options.get("sync", False)
+        
+        logger.info(f"🔍 Sync check: use_sync={use_sync}, options={analysis_request.options}")
+        
+        if use_sync:
+            logger.info("=== RUNNING SYNCHRONOUS ANALYSIS ===", {
+                "analysis_id": analysis_id,
+                "document_id": analysis_request.document_id,
+                "analysis_type": normalized_analysis_type
+            })
+            
+            try:
+                # Save placeholder first for synchronous analysis too
+                logger.info("Saving placeholder for synchronous analysis...")
+                await analysis_service._save_analysis(placeholder)
+                
+                # Perform analysis synchronously
+                logger.info("Calling perform_analysis...")
+                result = await analysis_service.perform_analysis(
+                    analysis_id, 
+                    analysis_request.document_id, 
+                    normalized_analysis_type, 
+                    analysis_request.options or {}
+                )
+                
+                logger.info("✅ Synchronous analysis completed successfully", {
+                    "analysis_id": analysis_id,
+                    "findings_count": len(result.findings) if result else 0,
+                    "components_count": len(result.components) if result else 0,
+                    "confidence_score": result.confidence_score if result else 0.0
+                })
+                
+                logger.info(f"🎉 Returning synchronous result with {len(result.findings)} findings")
+                return result
+                
+            except Exception as sync_err:
+                logger.error("❌ Synchronous analysis failed", {
+                    "analysis_id": analysis_id,
+                    "error": str(sync_err),
+                    "error_type": type(sync_err).__name__,
+                    "stack_trace": traceback.format_exc()
+                })
+                raise HTTPException(status_code=500, detail=f"Synchronous analysis failed: {str(sync_err)}")
+        
+        logger.info("⏭️ Sync not requested, proceeding with background analysis")
+        
+        # For background analysis, save placeholder first
+        await analysis_service._save_analysis(placeholder)
+        
+        logger.info("Placeholder analysis saved", {
+            "analysis_id": analysis_id,
+            "document_id": analysis_request.document_id
+        })
+        
+        # Run analysis in background with enhanced logging
+        logger.info("=== SCHEDULING BACKGROUND TASK ===", {
+            "analysis_id": analysis_id,
+            "document_id": analysis_request.document_id,
+            "analysis_type": normalized_analysis_type,
+            "background_tasks_count": len(background_tasks.tasks) if hasattr(background_tasks, 'tasks') else 'unknown',
+            "task_function": "_run_analysis_background"
+        })
+        
+        try:
+            background_tasks.add_task(
+                _run_analysis_background,
+                analysis_id,
+                analysis_request.document_id,
+                normalized_analysis_type,
+                analysis_request.options or {},
+                "default"
+            )
+            
+            logger.info("✅ Background analysis task scheduled successfully", {
+                "analysis_id": analysis_id,
+                "document_id": analysis_request.document_id,
+                "analysis_type": normalized_analysis_type,
+                "scheduled_at": datetime.utcnow().isoformat()
+            })
+            
+        except Exception as task_err:
+            logger.error("❌ Failed to schedule background task", {
+                "analysis_id": analysis_id,
+                "error": str(task_err),
+                "error_type": type(task_err).__name__,
+                "stack_trace": traceback.format_exc()
+            })
+            raise HTTPException(status_code=500, detail=f"Failed to schedule analysis: {str(task_err)}")
+        
+        # Add timeout monitoring for failed analyses
+        logger.info("Setting up analysis timeout monitoring", {
+            "analysis_id": analysis_id,
+            "timeout_seconds": 300  # 5 minutes
+        })
+        
+        # Schedule a timeout check task
+        background_tasks.add_task(
+            _monitor_analysis_timeout,
+            analysis_id,
+            300  # 5 minute timeout
+        )
+        
+        # Return initial response
+        logger.info("Analysis request accepted, returning initial response", {
+            "analysis_id": analysis_id,
+            "document_id": analysis_request.document_id,
+            "status": "started"
+        })
+        
+        return placeholder
+        
+    except HTTPException as http_exc:
+        logger.warning("HTTP exception in analysis request", {
+            "status_code": http_exc.status_code,
+            "detail": http_exc.detail,
+            "document_id": analysis_request.document_id if analysis_request else None
+        })
+        raise
+        
+    except Exception as e:
+        logger.error("🚨 UNHANDLED ERROR IN ANALYSIS REQUEST", {
+            "document_id": analysis_request.document_id if analysis_request else None,
+            "analysis_type": analysis_request.analysis_type if analysis_request else None,
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "stack_trace": traceback.format_exc()
+        })
+        # Return placeholder with error info instead of raising exception
+        placeholder.findings = [Finding(
+            id=str(uuid.uuid4()),
+            title="Analysis Error",
+            description=f"Analysis failed: {str(e)}",
+            severity="high",
+            priority=Priority.P0,
+            source_type=SourceType.INTERNAL_MANDATORY
+        )]
+        return placeholder
+
+
+@router.post("/cleanup-stuck-analyses")
+async def cleanup_stuck_analyses():
+    """Manual endpoint to clean up stuck analyses"""
+    try:
+        await _mark_stuck_analyses_as_failed()
+        return {"message": "Stuck analysis cleanup completed"}
+    except Exception as e:
+        logger.error("Failed to run stuck analysis cleanup", {
+            "error": str(e),
+            "error_type": type(e).__name__
+        })
+        raise HTTPException(status_code=500, detail=f"Cleanup failed: {str(e)}")
+
+
+@router.get("/ping")
+async def ping():
+    """Simple ping endpoint"""
+    return {"message": "pong"}
+
+# @router.get("/test")
+# async def test_endpoint():
+#     """Simple test endpoint"""
+#     return {"message": "test"}
+
+
+# @router.get("/analyze/{analysis_id}", response_model=AnalysisResponse)
+# async def get_analysis_result(
+#     analysis_id: str,
+#     db=Depends(get_db)
+# ):
+#     """
+#     Get the result of a document analysis
+#     """
+    logger.info("=== GET ANALYSIS RESULT REQUEST ===", {
+        "analysis_id": analysis_id,
+        "request_time": datetime.utcnow().isoformat()
+    })
+    
+    try:
+        analysis_service = AnalysisService(db)
+        result = await analysis_service.get_analysis(analysis_id)
+        
+        if not result:
+            logger.warning("Analysis not found", {
+                "analysis_id": analysis_id
+            })
+            raise HTTPException(status_code=404, detail="Analysis not found")
+        
+        logger.info("✅ Analysis result retrieved successfully", {
+            "analysis_id": analysis_id,
+            "findings_count": len(result.findings) if result else 0,
+            "components_count": len(result.components) if result else 0,
+            "confidence_score": result.confidence_score if result else 0.0,
+            "status": getattr(result, 'status', 'unknown')
+        })
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("❌ Unhandled error retrieving analysis", {
+            "analysis_id": analysis_id,
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "stack_trace": traceback.format_exc()
+        })
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve analysis: {str(e)}")
+
+
+@router.get("/analyze/{analysis_id}/status")
+async def get_analysis_status(
+    analysis_id: str,
+    db=Depends(get_db)
+):
+    """
+    Get the status of an ongoing analysis
+    """
+    logger.info("=== GET ANALYSIS STATUS REQUEST ===", {
+        "analysis_id": analysis_id,
+        "request_time": datetime.utcnow().isoformat()
+    })
+    
+    try:
+        # First try to get the full analysis to determine status
+        analysis_service = AnalysisService(db)
+        result = await analysis_service.get_analysis(analysis_id)
+        
+        if not result:
+            logger.warning("Analysis not found for status check", {
+                "analysis_id": analysis_id
+            })
+            raise HTTPException(status_code=404, detail="Analysis not found")
+        
+        # Determine status based on analysis content
+        findings_count = len(result.findings) if result else 0
+        components_count = len(result.components) if result else 0
+        confidence_score = result.confidence_score if result else 0.0
+        
+        # Determine status
+        if findings_count > 0 or components_count > 0:
+            status = "completed"
+        elif confidence_score == 0.0 and findings_count == 0:
+            status = "processing"  # Still being processed
+        else:
+            status = "unknown"
+        
+        # Get additional status info from database
+        try:
+            from app.database import AnalysisTable
+            db_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+            if db_record:
+                db_status = db_record.status or "unknown"
+                started_at = db_record.started_at
+                completed_at = db_record.completed_at
+                
+                # Use database status if available, otherwise derived status
+                final_status = db_status if db_status != "pending" else status
+                
+                logger.info("✅ Analysis status retrieved successfully", {
+                    "analysis_id": analysis_id,
+                    "status": final_status,
+                    "findings_count": findings_count,
+                    "components_count": components_count,
+                    "confidence_score": confidence_score,
+                    "started_at": started_at.isoformat() if started_at else None,
+                    "completed_at": completed_at.isoformat() if completed_at else None
+                })
+                
+                return {
+                    "analysis_id": analysis_id,
+                    "status": final_status,
+                    "findings_count": findings_count,
+                    "components_count": components_count,
+                    "confidence_score": confidence_score,
+                    "started_at": started_at.isoformat() if started_at else None,
+                    "completed_at": completed_at.isoformat() if completed_at else None,
+                    "message": f"Analysis {final_status}"
+                }
+            else:
+                logger.warning("No database record found for analysis", {
+                    "analysis_id": analysis_id
+                })
+                
+        except Exception as db_err:
+            logger.error("Database error while getting status", {
+                "analysis_id": analysis_id,
+                "db_error": str(db_err)
+            })
+        
+        # Fallback to derived status
+        logger.info("✅ Analysis status retrieved (derived)", {
+            "analysis_id": analysis_id,
+            "status": status,
+            "findings_count": findings_count,
+            "components_count": components_count
+        })
+        
+        return {
+            "analysis_id": analysis_id,
+            "status": status,
+            "findings_count": findings_count,
+            "components_count": components_count,
+            "confidence_score": confidence_score,
+            "message": f"Analysis {status}"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("❌ Unhandled error retrieving analysis status", {
+            "analysis_id": analysis_id,
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "stack_trace": traceback.format_exc()
+        })
+        raise HTTPException(status_code=500, detail=f"Failed to get analysis status: {str(e)}")
+
+
+@router.get("/analyses", response_model=List[AnalysisResponse])
+async def list_analyses(
+    skip: int = 0,
+    limit: int = 50,
+    db=Depends(get_db)
+):
+    """
+    List all analyses
+    """
+    try:
+        analysis_service = AnalysisService(db)
+        analyses = await analysis_service.list_analyses(skip, limit)
+        return analyses
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Unhandled error listing analyses")
+        raise HTTPException(status_code=500, detail=f"Failed to list analyses: {str(e)}")
+
+
+@router.delete("/analyses/{analysis_id}")
+async def delete_analysis(
+    analysis_id: str,
+    db=Depends(get_db)
+):
+    """
+    Delete an analysis
+    """
+    try:
+        analysis_service = AnalysisService(db)
+        success = await analysis_service.delete_analysis(analysis_id)
+        
+        if not success:
+            raise HTTPException(status_code=404, detail="Analysis not found")
+            
+        return {"message": "Analysis deleted successfully"}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Unhandled error deleting analysis")
+        raise HTTPException(status_code=500, detail=f"Failed to delete analysis: {str(e)}")

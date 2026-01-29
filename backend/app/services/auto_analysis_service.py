@@ -1,6 +1,7 @@
 """
 Shared auto-analysis service to eliminate code duplication
 """
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Dict, Any, Optional
@@ -51,6 +52,7 @@ class AutoAnalysisService:
                 document_id=document_id,
                 document_title=document_title,
                 timestamp=datetime.utcnow(),
+                status="pending",
                 components=[],
                 threats=[],
                 findings=[],
@@ -63,6 +65,34 @@ class AutoAnalysisService:
             )
             
             await analysis_service._save_analysis(placeholder)
+            
+            # Verify document is available in Pinecone before starting analysis
+            try:
+                from app.services.document_service import DocumentService
+                doc_service = DocumentService(db)
+                
+                # Wait for document to be available in Pinecone (up to 10 seconds)
+                max_wait = 10
+                wait_interval = 1
+                waited = 0
+                
+                logger.info(f"Verifying document {document_id} is available in Pinecone before starting analysis")
+                
+                while waited < max_wait:
+                    content = await doc_service.get_document_content(document_id)
+                    if content and content.strip():
+                        logger.info(f"Document {document_id} is available in Pinecone after {waited}s")
+                        break
+                    else:
+                        logger.debug(f"Document {document_id} not yet available in Pinecone, waiting {wait_interval}s...")
+                        await asyncio.sleep(wait_interval)
+                        waited += wait_interval
+                
+                if waited >= max_wait:
+                    logger.warning(f"Document {document_id} not available in Pinecone after {max_wait}s, proceeding anyway")
+                
+            except Exception as verify_error:
+                logger.warning(f"Failed to verify document availability for {document_id}: {verify_error}")
             
             # Schedule background analysis without blocking
             # This returns immediately while analysis runs in background

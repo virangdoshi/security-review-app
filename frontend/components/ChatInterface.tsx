@@ -6,15 +6,57 @@ import { PaperAirplaneIcon, ChatBubbleLeftRightIcon, DocumentTextIcon } from '@h
 import { formatToLocalDate, formatToLocalTime } from '../lib/dateUtils'
 
 interface ChatInterfaceProps {
-  analysis: Analysis
+  analysis?: Analysis
+  pendingAnalysis?: { analysis_id: string; status: string; message: string } | null
   selectedFinding?: Finding | null
+  darkMode?: boolean
 }
 
-export default function ChatInterface({ analysis, selectedFinding }: ChatInterfaceProps) {
+export default function ChatInterface({ analysis, pendingAnalysis, selectedFinding, darkMode = false }: ChatInterfaceProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [inputMessage, setInputMessage] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  // Show loading state when analysis is pending but not yet available
+  if (!analysis && pendingAnalysis) {
+    return (
+      <div className="flex flex-col h-full p-4">
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center max-w-md">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
+            <h3 className={`text-lg font-semibold mb-3 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+              🛡️ Security Analysis in Progress
+            </h3>
+            <p className={`text-gray-600 dark:text-gray-400 mb-4`}>
+              Your document is being analyzed for security vulnerabilities and threats.
+            </p>
+            <div className={`text-sm ${darkMode ? 'text-gray-500' : 'text-gray-500'} space-y-1`}>
+              <p>🔍 Scanning for security patterns...</p>
+              <p>📊 Analyzing threat vectors...</p>
+              <p>🔒 Identifying potential vulnerabilities...</p>
+            </div>
+            <p className={`text-xs text-gray-400 dark:text-gray-600 mt-4`}>
+              This usually takes 30-60 seconds. You'll be able to chat with the security analyst as soon as it's complete.
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Show error state if neither analysis nor pendingAnalysis is available
+  if (!analysis) {
+    return (
+      <div className="flex flex-col h-full p-4">
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center">
+            <p className="text-gray-600 dark:text-gray-400">No analysis available</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
