@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.database import get_db
-from app.services.optimized_analysis_service import OptimizedAnalysisService
+from app.services.analysis_service import AnalysisService
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
