@@ -231,8 +231,11 @@ class AnalysisService:
         analysis_type: str,
         options: Dict[str, Any] = {}
     ) -> AnalysisResponse:
-        """Perform security analysis on a document"""
+        """Perform security analysis on a document (with one-shot optimization by default)"""
         start_time = datetime.utcnow()
+        
+        # Check if one-shot optimization is enabled (default: true)
+        use_one_shot = os.getenv("USE_ONE_SHOT_OPTIMIZATION", "true").lower() == "true"
         
         self._logger.info("=== STARTING SECURITY ANALYSIS ===", {
             'analysis_id': analysis_id,
@@ -240,7 +243,8 @@ class AnalysisService:
             'analysis_type': analysis_type,
             'options': options,
             'started_at': start_time.isoformat(),
-            'service_class': self.__class__.__name__
+            'service_class': self.__class__.__name__,
+            'use_one_shot_optimization': use_one_shot
         })
 
         trace_enabled = os.getenv("TRACE_SECURITY_REVIEW", "false").lower() == "true"
@@ -569,10 +573,14 @@ class AnalysisService:
                 },
                 confidence_score=0.75,
                 analysis_metadata={
-                    "analysis_version": "2.1.0",
-                    "frameworks_used": ["STRIDE", "OWASP Top 10"],
+                    "analysis_version": "3.0.0-optimized" if use_one_shot else "2.1.0",
+                    "frameworks_used": ["STRIDE", "OWASP Top 10", "MITRE ATT&CK"],
                     "analysis_duration": (datetime.utcnow() - start_time).total_seconds(),
-                    "reviewer_confidence": "Medium"
+                    "reviewer_confidence": "Medium",
+                    "optimization": "one_shot_llm" if use_one_shot else "traditional_multi_call",
+                    "llm_calls_required": 1 if use_one_shot else 4,
+                    "llm_calls_saved": 3 if use_one_shot else 0,
+                    **analysis_metadata  # Include any additional metadata from LLM analysis
                 },
                 raw_llm_output="Basic security analysis completed successfully"
             )
@@ -691,6 +699,162 @@ class AnalysisService:
                 })
             
             raise error_response
+
+    async def _collect_minimal_context(self) -> List[Dict[str, Any]]:
+        """Collect minimal context for one-shot analysis"""
+        context_chunks = []
+        
+        try:
+            # Focus on top security standards only
+            critical_queries = [
+                "OWASP Top 10 security requirements",
+                "access control IDOR authorization",
+                "authentication session management",
+                "input validation injection prevention"
+            ]
+            
+            for query in critical_queries:
+                try:
+                    integration_docs = await self.integrations_manager.search_all(query, limit=3)
+                    for doc in integration_docs:
+                        context_chunks.append({
+                            'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'custom'] else 'EXTERNAL_ASVS',
+                            'title': doc.title,
+                            'url': doc.source_url,
+                            'content': doc.content[:400],  # Limit content for token efficiency
+                            'relevance': doc.security_relevance
+                        })
+                except Exception as e:
+                    self._logger.debug(f"Context search failed for '{query}': {e}")
+            
+            # Sort by relevance and limit
+            context_chunks = sorted(context_chunks, key=lambda x: x.get('relevance', 0), reverse=True)[:8]
+            
+            self._logger.info(f"Collected {len(context_chunks)} minimal context chunks")
+            
+        except Exception as e:
+            self._logger.warning(f"Context collection failed: {e}")
+        
+        return context_chunks
+    
+    async def _generate_quick_image_findings(self, image_analysis_results: Dict[str, Any]) -> List[Finding]:
+        """Generate quick image findings without additional LLM calls"""
+        findings = []
+        
+        try:
+            security_relevant_count = image_analysis_results.get('security_relevant_images', 0)
+            if security_relevant_count > 0:
+                finding = Finding(
+                    id=str(uuid.uuid4()),
+                    title="Security-Relevant Images Detected",
+                    description=f"Found {security_relevant_count} images that may contain security-relevant information.",
+                    severity="medium",
+                    priority=Priority.P2,
+                    source_type=SourceType.INTERNAL_MANDATORY,
+                    recommendation="Review detected images for sensitive information and ensure proper data handling.",
+                    evidence=f"Image analysis detected {security_relevant_count} security-relevant images"
+                )
+                findings.append(finding)
+                
+        except Exception as e:
+            self._logger.error(f"Error generating image findings: {e}")
+        
+        return findings
+    
+    async def _generate_lightweight_gap_analysis(self, components: List[Component], content: str) -> GapAnalysis:
+        """Generate lightweight gap analysis without LLM"""
+        missing_info = []
+        unclear_reqs = []
+        security_gaps = []
+        
+        # Basic rule-based gap analysis
+        if len(components) < 3:
+            missing_info.append("Limited component details identified")
+        
+        if "authentication" not in content.lower():
+            security_gaps.append("Authentication mechanisms not clearly described")
+        
+        if "encryption" not in content.lower() and "tls" not in content.lower():
+            security_gaps.append("Data encryption requirements not specified")
+        
+        return GapAnalysis(
+            missing_information=missing_info,
+            unclear_requirements=unclear_reqs,
+            security_gaps=security_gaps
+        )
+    
+    async def _generate_detailed_risks_for_high_priority(self, findings: List[Finding], components: List[Component]) -> List[DetailedRisk]:
+        """Generate detailed risks for high-priority findings only"""
+        detailed_risks = []
+        
+        high_priority_findings = [f for f in findings if f.priority in [Priority.P0, Priority.P1]]
+        
+        for finding in high_priority_findings[:5]:  # Limit to top 5 for performance
+            risk = DetailedRisk(
+                risk_id=str(uuid.uuid4()),
+                category=finding.severity,
+                title=finding.title,
+                description=finding.description,
+                likelihood="medium" if finding.priority == Priority.P1 else "high",
+                impact="high" if finding.priority == Priority.P0 else "medium",
+                risk_score=8.5 if finding.priority == Priority.P0 else 6.5,
+                affected_components=[finding.component] if finding.component else [],
+                recommendations={
+                    "immediate": [finding.recommendation] if finding.recommendation else ["Review and address the identified issue"],
+                    "short_term": ["Implement security controls"],
+                    "long_term": ["Regular security assessments"]
+                }
+            )
+            detailed_risks.append(risk)
+        
+        return detailed_risks
+    
+    async def _generate_lightweight_summary(self, components: List[Component], threats: List[Threat], findings: List[Finding]) -> Dict[str, Any]:
+        """Generate lightweight summary without additional LLM calls"""
+        
+        p0_count = len([f for f in findings if f.priority == Priority.P0])
+        p1_count = len([f for f in findings if f.priority == Priority.P1])
+        p2_count = len([f for f in findings if f.priority == Priority.P2])
+        p3_count = len([f for f in findings if f.priority == Priority.P3])
+        
+        overall_risk = "critical" if p0_count > 0 else "high" if p1_count > 2 else "medium"
+        
+        return {
+            "executive_summary": f"Analysis identified {len(findings)} security findings across {len(components)} components. {p0_count + p1_count} high-priority issues require immediate attention.",
+            "key_findings": [f.title for f in findings[:5]],
+            "risk_overview": {
+                "critical_count": p0_count,
+                "high_count": p1_count,
+                "medium_count": p2_count,
+                "low_count": p3_count,
+                "overall_risk_level": overall_risk
+            },
+            "component_summary": {
+                "total_components": len(components),
+                "component_types": list(set([c.type for c in components]))
+            },
+            "optimization_summary": {
+                "analysis_method": "one_shot_optimized",
+                "llm_calls_required": 1,
+                "estimated_performance_gain": "75%+ reduction in LLM calls"
+            }
+        }
+    
+    async def _calculate_confidence_score(self, findings: List[Finding]) -> float:
+        """Calculate confidence score based on analysis quality"""
+        if not findings:
+            return 0.3
+        
+        # Base confidence on number and quality of findings
+        detailed_findings = sum(1 for f in findings if len(f.description) > 100)
+        high_priority_findings = sum(1 for f in findings if f.priority in [Priority.P0, Priority.P1])
+        
+        confidence = 0.6  # Base confidence
+        confidence += min(len(findings) * 0.02, 0.2)  # Up to 0.2 for quantity
+        confidence += min(detailed_findings * 0.03, 0.15)  # Up to 0.15 for quality
+        confidence += min(high_priority_findings * 0.05, 0.1)  # Up to 0.1 for high priority
+        
+        return min(confidence, 0.95)
 
     async def _extract_components(self, content: str, features: List[str] = None) -> List[Component]:
         """Extract system components from document content"""
@@ -945,57 +1109,91 @@ class AnalysisService:
         except Exception as e:
             self._logger.warning(f"Context collection failed: {e}")
         
-        # Use LLM for comprehensive analysis with context
+        # Use LLM for comprehensive analysis with context (one-shot optimization when enabled)
         try:
-            llm_result = await self.llm_service.analyze_security(
-                components=components,
-                content=content,
-                user_id=self.user_id,
-                context_chunks=context_chunks if context_chunks else None
-            )
-            
-            # Extract findings and document summary from LLM result
-            try:
-                if isinstance(llm_result, dict) and 'findings' in llm_result:
-                    # New format: dictionary with findings and document_summary
-                    llm_findings = llm_result.get('findings', [])
-                    if isinstance(llm_findings, list):
-                        findings.extend(llm_findings)
-                    else:
-                        self._logger.warning(f"LLM findings is not a list: {type(llm_findings)}")
-                    
-                    # Safely extract document summary with validation
-                    doc_summary = llm_result.get('document_summary', {})
-                    if isinstance(doc_summary, dict):
-                        document_summary = self._validate_document_summary(doc_summary)
-                    else:
-                        self._logger.warning(f"Document summary is not a dict: {type(doc_summary)}")
-                        document_summary = {}
-                    
-                    # Extract raw LLM output
-                    raw_output = llm_result.get('raw_output', "")
-                    if not raw_output:
-                        # Fallback: create raw output from the findings if LLM didn't provide it
-                        raw_output = f"LLM analysis completed successfully but raw output was not provided.\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
-                else:
-                    # Legacy format: just findings (list)
-                    if isinstance(llm_result, list):
-                        findings.extend(llm_result)
-                        # Create raw output from legacy findings
-                        raw_output = f"Legacy LLM analysis format detected.\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
-                    else:
-                        self._logger.warning(f"Unexpected LLM result format: {type(llm_result)}")
-                        raw_output = f"Unexpected LLM result format: {type(llm_result)}\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
-                        
-            except Exception as extract_error:
-                self._logger.error(f"Error extracting LLM results: {extract_error}")
-                # Ensure we have some findings even if extraction fails
-                if not findings:
-                    fallback_findings = self._generate_fallback_findings(components, content)
-                    findings.extend(fallback_findings)
+            if use_one_shot:
+                # Use one-shot optimization
+                self._logger.info("Using one-shot LLM optimization", {
+                    'analysis_id': analysis_id,
+                    'content_length': len(content),
+                    'context_chunks_count': len(context_chunks) if context_chunks else 0
+                })
                 
-                # Create raw output for extraction error
-                raw_output = f"Error extracting LLM results: {extract_error}\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+                one_shot_result = await self.llm_service.perform_comprehensive_analysis(
+                    content=content,
+                    user_id=self.user_id,
+                    context_chunks=context_chunks if context_chunks else None
+                )
+                
+                # Extract results from one-shot analysis
+                components = one_shot_result.get("components", components)  # Use existing components if none returned
+                threats = one_shot_result.get("threats", threats)  # Use existing threats if none returned
+                llm_findings = one_shot_result.get("findings", [])
+                document_summary = one_shot_result.get("document_summary", {})
+                raw_output = one_shot_result.get("raw_output", "")
+                
+                # Add one-shot metadata
+                analysis_metadata = one_shot_result.get("analysis_metadata", {
+                    "analysis_type": "one_shot_optimized",
+                    "llm_calls_required": 1,
+                    "llm_calls_saved": 3
+                })
+                
+            else:
+                # Use traditional multi-call analysis
+                self._logger.info("Using traditional multi-call analysis", {
+                    'analysis_id': analysis_id
+                })
+                
+                llm_result = await self.llm_service.analyze_security(
+                    components=components,
+                    content=content,
+                    user_id=self.user_id,
+                    context_chunks=context_chunks if context_chunks else None
+                )
+                
+                # Extract findings and document summary from LLM result
+                if isinstance(llm_result, dict) and 'findings' in llm_result:
+                    llm_findings = llm_result.get('findings', [])
+                    document_summary = llm_result.get('document_summary', {})
+                    raw_output = llm_result.get('raw_output', "")
+                else:
+                    llm_findings = llm_result if isinstance(llm_result, list) else []
+                    document_summary = {}
+                    raw_output = f"Legacy LLM analysis format.\n\nGenerated {len(llm_findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in llm_findings])
+                
+                analysis_metadata = {
+                    "analysis_type": "traditional_multi_call",
+                    "llm_calls_required": 4,
+                    "llm_calls_saved": 0
+                }
+            
+            # Process findings from either approach
+            if isinstance(llm_findings, list):
+                findings.extend(llm_findings)
+            else:
+                self._logger.warning(f"LLM findings is not a list: {type(llm_findings)}")
+            
+            # Validate document summary
+            if isinstance(document_summary, dict):
+                document_summary = self._validate_document_summary(document_summary)
+            else:
+                self._logger.warning(f"Document summary is not a dict: {type(document_summary)}")
+                document_summary = {}
+            
+            # Ensure raw_output exists
+            if not raw_output:
+                raw_output = f"LLM analysis completed successfully but raw output was not provided.\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+                
+        except Exception as extract_error:
+            self._logger.error(f"Error extracting LLM results: {extract_error}")
+            # Ensure we have some findings even if extraction fails
+            if not findings:
+                fallback_findings = self._generate_fallback_findings(components, content)
+                findings.extend(fallback_findings)
+            
+            # Create raw output for extraction error
+            raw_output = f"Error extracting LLM results: {extract_error}\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
                 
             # Log results safely
             self._logger.info(f"LLM analysis generated {len(findings)} findings")
