@@ -1,0 +1,56 @@
+{
+  "test_start_time": "2026-01-29T01:46:50.384666",
+  "api_tests": {},
+  "frontend_tests": {},
+  "performance_metrics": {
+    "backend_health_check": {
+      "duration_seconds": 0.006,
+      "timestamp": "2026-01-29T01:46:50.390625",
+      "status_code": 200,
+      "response_data": {
+        "status": "healthy",
+        "service": "backend",
+        "cors_enabled": true,
+        "debug_mode": true,
+        "timestamp": "2026-01-29T01:46:50.000Z"
+      }
+    },
+    "frontend_access": {
+      "duration_seconds": 0.07,
+      "timestamp": "2026-01-29T01:46:50.461239",
+      "status_code": 200,
+      "content_length": 44986
+    },
+    "document_upload": {
+      "duration_seconds": 0.003,
+      "timestamp": "2026-01-29T01:46:50.467737",
+      "status_code": 200,
+      "document_id": "doc-1769669210",
+      "document_title": null
+    },
+    "synchronous_analysis": {
+      "duration_seconds": 0.003,
+      "timestamp": "2026-01-29T01:46:50.471126",
+      "status_code": 200,
+      "analysis_id": "analysis-1769669210",
+      "document_id": "doc-123",
+      "findings_count": 0,
+      "components_count": 0,
+      "threats_count": 0,
+      "confidence_score": 0.87,
+      "status": "completed"
+    }
+  },
+  "errors": [
+    {
+      "type": "cleanup_stuck_analyses",
+      "message": "Status code: 404",
+      "timestamp": "2026-01-29T01:46:50.464369"
+    },
+    {
+      "type": "results_retrieval",
+      "message": "Status code: 404",
+      "timestamp": "2026-01-29T01:46:50.474319"
+    }
+  ]
+}

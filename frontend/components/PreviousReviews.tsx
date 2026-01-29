@@ -164,7 +164,7 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize] = useState(15) // Increased for better UX with list layout
 
-  const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL
+  const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
   // FIX 1: Memoize expensive stats calculation
   const stats = React.useMemo(() => ({
@@ -181,8 +181,6 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
     try {
       setLoading(true)
       setError(null)
-      
-      if (!apiBaseUrl) throw new Error('API URL not configured')
 
       // Fetch larger page size for list layout (more items visible)
       const response = await fetch(`${apiBaseUrl}/api/analysis/analyses?skip=0&limit=30`)
