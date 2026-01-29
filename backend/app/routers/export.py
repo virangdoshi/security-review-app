@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.database import get_db
-from app.services.analysis_service import AnalysisService
+from app.services.optimized_analysis_service import OptimizedAnalysisService
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -42,8 +42,8 @@ async def export_analysis(
 ):
     """Export security analysis to PDF or DOCX with audience customization"""
     try:
-        # Get analysis data
-        analysis_service = AnalysisService(db)
+        # Get analysis data using optimized service
+        analysis_service = OptimizedAnalysisService(db)
         analysis = await analysis_service.get_analysis(request.analysis_id)
         
         if not analysis:
