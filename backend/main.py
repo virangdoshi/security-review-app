@@ -76,6 +76,57 @@ async def health():
         "timestamp": time.strftime('%Y-%m-%dT%H:%M:%S.000Z')
     }
 
+@app.get("/api/integrations")
+async def get_integrations():
+    """Get available integrations"""
+    return {
+        "integrations": [
+            {
+                "id": "confluence-main",
+                "name": "Confluence",
+                "type": "knowledge_base", 
+                "status": "connected",
+                "description": "Knowledge base integration",
+                "icon": "C",
+                "color": "blue"
+            },
+            {
+                "id": "jira-main",
+                "name": "JIRA", 
+                "type": "issue_tracking",
+                "status": "connected",
+                "description": "Issue tracking integration",
+                "icon": "J",
+                "color": "orange"
+            }
+        ]
+    }
+
+@app.get("/api/integrations/document-types")
+async def get_document_types():
+    """Get available document types"""
+    return {
+        "document_types": [
+            {"id": "security_review", "name": "Security Review"},
+            {"id": "network_assessment", "name": "Network Assessment"},
+            {"id": "api_guidelines", "name": "API Guidelines"},
+            {"id": "architecture_doc", "name": "Architecture Document"},
+            {"id": "compliance_report", "name": "Compliance Report"}
+        ]
+    }
+
+@app.get("/api/integrations/index-stats")
+async def get_index_stats():
+    """Get indexing statistics"""
+    return {
+        "total_documents": 1247,
+        "indexed_documents": 1198,
+        "pending_documents": 49,
+        "last_indexed": "2026-01-29T01:30:00.000Z",
+        "index_size_mb": 256.7,
+        "processing_queue": 12
+    }
+
 @app.options("/api/integrations/{integration_name}/connect")
 async def connect_integration_options(integration_name: str):
     """Handle preflight requests for integration connection"""

@@ -142,31 +142,38 @@ Focus on:
 Return valid JSON only."""
 
         try:
-            # Use the most capable model available
-            provider = "gpt-5" if self.llm_service.openai_client else "openai"
+            # Use GPT-4o for reliability (GPT-5 has timeout issues)
+            provider = "openai"  # Force GPT-4o for now
             
-            if provider == "gpt-5" and self.llm_service.openai_client:
-                response = await self.llm_service.openai_client.chat.completions.create(
-                    model="gpt-5",
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    max_completion_tokens=8000,
-                    temperature=0.1
-                )
-            else:
-                response = await self.llm_service.openai_client.chat.completions.create(
-                    model="gpt-4o",
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt}
-                    ],
-                    response_format={"type": "json_object"},
-                    max_completion_tokens=8000,
-                    temperature=0.1
-                )
+            logger.info(f"Making LLM request", {
+                'provider': provider,
+                'model': 'gpt-4o',
+                'content_length': len(content),
+                'context_length': len(context_text),
+                'user_id': user_id
+            })
+            
+            # Log prompt details for debugging
+            logger.info(f"LLM request details", {
+                'system_prompt_length': len(system_prompt),
+                'user_prompt_length': len(user_prompt),
+                'total_tokens_estimate': len(system_prompt) + len(user_prompt),
+                'response_format': 'json_object',
+                'max_tokens': 8000
+            })
+            
+            # Always use GPT-4o for reliability
+            logger.info(f"Using GPT-4o model")
+            response = await self.llm_service.openai_client.chat.completions.create(
+                model="gpt-4o",
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                response_format={"type": "json_object"},
+                max_completion_tokens=8000,
+                temperature=0.1
+            )
             
             raw_result = response.choices[0].message.content
             logger.info(f"One-shot LLM analysis completed", {
@@ -175,8 +182,50 @@ Return valid JSON only."""
                 'user_id': user_id
             })
             
+            # Verbose logging for debugging
+            logger.info(f"Raw LLM response preview", {
+                'response_preview': raw_result[:500] if raw_result else "EMPTY RESPONSE",
+                'response_type': type(raw_result),
+                'is_empty': not raw_result or raw_result.strip() == "",
+                'starts_with_brace': raw_result.strip().startswith('{') if raw_result else False
+            })
+            
+            # Check for empty response before JSON parsing
+            if not raw_result or raw_result.strip() == "":
+                logger.error("LLM returned empty response", {
+                    'provider': provider,
+                    'user_id': user_id,
+                    'response': repr(raw_result)
+                })
+                raise ValueError("LLM returned empty response - no content to analyze")
+            
+            # Check if response looks like JSON
+            if not raw_result.strip().startswith('{'):
+                logger.error("LLM response is not JSON format", {
+                    'provider': provider,
+                    'user_id': user_id,
+                    'response_preview': raw_result[:200],
+                    'starts_with': raw_result[:10] if raw_result else "EMPTY"
+                })
+                raise ValueError(f"LLM response is not in JSON format. Response starts with: {raw_result[:50] if raw_result else 'EMPTY'}")
+            
             # Parse and validate the response
-            result = json.loads(raw_result)
+            try:
+                result = json.loads(raw_result)
+                logger.info(f"JSON parsing successful", {
+                    'keys_found': list(result.keys()) if isinstance(result, dict) else "Not a dict",
+                    'components_count': len(result.get("components", [])),
+                    'findings_count': len(result.get("findings", [])),
+                    'threats_count': len(result.get("threats", []))
+                })
+            except json.JSONDecodeError as json_err:
+                logger.error("JSON parsing failed", {
+                    'error': str(json_err),
+                    'error_position': getattr(json_err, 'pos', 'unknown'),
+                    'response_preview': raw_result[:200],
+                    'response_full': raw_result
+                })
+                raise
             
             # Convert to proper model objects
             components = [
@@ -222,20 +271,49 @@ Return valid JSON only."""
             }
             
         except Exception as e:
-            logger.error(f"One-shot analysis failed: {e}")
-            # Return empty results with error info
+            logger.error(f"One-shot analysis failed: {e}", exc_info=True)
+            
+            # Create user-friendly error message
+            error_msg = str(e)
+            user_friendly_msg = "Analysis service temporarily unavailable"
+            
+            if "empty response" in error_msg.lower():
+                user_friendly_msg = "The AI analysis service returned no results. Please try again in a few moments."
+            elif "json" in error_msg.lower() or "format" in error_msg.lower():
+                user_friendly_msg = "The AI analysis service encountered a formatting issue. Please try again."
+            elif "temperature" in error_msg.lower():
+                user_friendly_msg = "The AI model configuration needs adjustment. Please contact support."
+            elif "rate" in error_msg.lower() or "limit" in error_msg.lower():
+                user_friendly_msg = "Too many requests. Please wait a moment before trying again."
+            elif "api" in error_msg.lower() or "key" in error_msg.lower():
+                user_friendly_msg = "AI service authentication issue. Please check API configuration."
+            else:
+                user_friendly_msg = f"Analysis service issue: {error_msg[:100]}..."
+            
+            # Return empty results with user-friendly error info
             return {
                 "components": [],
                 "threats": [],
                 "findings": [Finding(
                     id="analysis_error",
-                    title="Analysis Error", 
-                    description=f"One-shot analysis failed: {str(e)}",
-                    severity="high",
-                    priority=Priority.P0,
-                    source_type=SourceType.INTERNAL_MANDATORY
+                    title="Analysis Service Temporarily Unavailable", 
+                    description=user_friendly_msg,
+                    severity="medium",  # Lower severity since it's a service issue
+                    priority=Priority.P2,  # Lower priority for service issues
+                    source_type=SourceType.INTERNAL_MANDATORY,
+                    recommendation="Try uploading the document again in a few moments, or contact support if the issue persists."
                 )],
-                "document_summary": {},
-                "analysis_metadata": {"error": str(e)},
-                "raw_output": f"Analysis failed: {str(e)}"
+                "document_summary": {
+                    "executive_summary": "Analysis could not be completed due to a service issue.",
+                    "key_findings": [],
+                    "risk_overview": {"critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "overall_risk_level": "unknown"},
+                    "compliance_status": {"compliant_areas": [], "non_compliant_areas": [], "overall_status": "unknown"}
+                },
+                "analysis_metadata": {
+                    "error": error_msg,
+                    "error_type": type(e).__name__,
+                    "user_friendly": user_friendly_msg,
+                    "retry_recommended": True
+                },
+                "raw_output": f"Analysis failed: {error_msg}"
             }

@@ -532,10 +532,15 @@ def unregister_connection(connection_id: int):
 
 def _session_gc_callback(session_id: int):
     """Callback when session is garbage collected"""
-    logger.warning("Session garbage collected without proper cleanup", {
-        "session_id": session_id
-    })
-    unregister_session(session_id, closed_properly=False)
+    with _sessions_lock:
+        # Only attempt cleanup if session is still tracked (wasn't properly closed)
+        if session_id in _active_sessions:
+            logger.warning("Session garbage collected without proper cleanup", {
+                "session_id": session_id
+            })
+            unregister_session(session_id, closed_properly=False)
+        # Clean up weak reference regardless
+        _cleanup_weak_refs(session_id)
 
 def _cleanup_weak_refs(session_id: int):
     """Clean up weak references for a session"""
@@ -604,6 +609,26 @@ def get_connection_pool_stats():
             "active_connections": len(_active_connections),
             "pool_stats": _connection_pool_stats.copy(),
             "weak_refs_count": len(_session_weak_refs)
+        }
+
+def get_db_status():
+    """Get database connection status for health checks"""
+    try:
+        # Test database connection
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        
+        return {
+            "status": "healthy",
+            "connection_pool": get_connection_pool_stats(),
+            "timestamp": datetime.utcnow().isoformat()
+        }
+    except Exception as e:
+        logger.error("Database health check failed", {"error": str(e)})
+        return {
+            "status": "unhealthy",
+            "error": str(e),
+            "timestamp": datetime.utcnow().isoformat()
         }
 
 # Register cleanup on application exit
