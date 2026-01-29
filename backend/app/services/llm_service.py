@@ -7,6 +7,7 @@ Resolves all attribute and method errors found in logs
 import json
 import os
 import uuid
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from openai import AsyncOpenAI
@@ -26,6 +27,82 @@ from app.services.moderation_service import (ModerationAction,
                                              ModerationService)
 
 logger = get_logger(__name__)
+
+def capture_raw_output(
+    transaction_id: str,
+    operation: str,
+    provider: str,
+    model: str,
+    raw_response: str,
+    usage: Any = None,
+    api_duration_ms: int = None,
+    finish_reason: str = None,
+    additional_metadata: Dict[str, Any] = None
+) -> Dict[str, Any]:
+    """
+    Capture and log raw LLM output for debugging and transparency
+    
+    Args:
+        transaction_id: Unique transaction identifier
+        operation: Operation type (extract_components, analyze_security, etc.)
+        provider: LLM provider (openai, anthropic, gemini, gpt-5-mini)
+        model: Model name
+        raw_response: Raw LLM response text
+        usage: Token usage information
+        api_duration_ms: API call duration in milliseconds
+        finish_reason: Response finish reason
+        additional_metadata: Additional metadata to capture
+    
+    Returns:
+        Dict containing raw output capture metadata
+    """
+    raw_output_capture = {
+        'transaction_id': transaction_id,
+        'timestamp': datetime.utcnow().isoformat(),
+        'model': model,
+        'provider': provider,
+        'operation': operation,
+        'raw_response': raw_response,
+        'response_length': len(raw_response),
+        'usage': {
+            'prompt_tokens': usage.prompt_tokens if usage else None,
+            'completion_tokens': usage.completion_tokens if usage else None,
+            'total_tokens': usage.total_tokens if usage else None,
+            'input_tokens': usage.input_tokens if usage else None,
+            'output_tokens': usage.output_tokens if usage else None,
+        } if usage else None,
+        'api_duration_ms': api_duration_ms,
+        'finish_reason': finish_reason,
+        'captured_at': datetime.utcnow().isoformat()
+    }
+    
+    # Add any additional metadata
+    if additional_metadata:
+        raw_output_capture.update(additional_metadata)
+    
+    # Log raw output capture details
+    logger.info("📝 Raw Output Captured", {
+        'transaction_id': transaction_id,
+        'operation': operation,
+        'provider': provider,
+        'model': model,
+        'capture_timestamp': raw_output_capture['timestamp'],
+        'raw_length': len(raw_response),
+        'has_usage': bool(usage),
+        'finish_reason': finish_reason,
+        'api_duration_ms': api_duration_ms
+    })
+    
+    # Log full content if tracing is enabled
+    trace_llm_full = os.getenv("TRACE_LLM_FULL", "false").lower() == "true"
+    if trace_llm_full:
+        logger.info("📖 LLM Full Response Content", {
+            'transaction_id': transaction_id,
+            'full_response': raw_response,
+            'raw_capture_metadata': raw_output_capture
+        })
+    
+    return raw_output_capture
 
 class LLMService:
     def __init__(self, user_openai_key: Optional[str] = None, user_anthropic_key: Optional[str] = None, user_gemini_key: Optional[str] = None, moderation_policy: Optional[ModerationPolicy] = None):
@@ -65,37 +142,34 @@ class LLMService:
         else:
             self._gemini_key_source = None
         
-        self.openai_client = AsyncOpenAI(api_key=openai_key) if openai_key else None
-        self.anthropic_client = (
-            anthropic.AsyncAnthropic(api_key=anthropic_key)
-            if anthropic_key else None
-        )
+        self.default_provider = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
         
-        # Initialize Gemini client using official pattern
+        # Only initialize the default provider to avoid issues
+        self.openai_client = None
+        self.anthropic_client = None
         self.gemini_client = None
-        if genai and gemini_key:
+        self.openai_responses_client = None
+        
+        if self.default_provider == "openai" and openai_key:
+            self.openai_client = AsyncOpenAI(api_key=openai_key)
             try:
-                # Set the API key in environment for the client to pick up automatically
+                from openai import OpenAI
+                self.openai_responses_client = OpenAI(api_key=openai_key)
+                logger.info("OpenAI clients initialized successfully")
+            except Exception as e:
+                logger.error(f"Failed to initialize OpenAI Responses client: {e}")
+        elif self.default_provider == "anthropic" and anthropic_key:
+            self.anthropic_client = anthropic.AsyncAnthropic(api_key=anthropic_key)
+            logger.info("Anthropic client initialized successfully")
+        elif self.default_provider == "gemini" and genai and gemini_key:
+            try:
                 os.environ['GEMINI_API_KEY'] = gemini_key
                 self.gemini_client = genai.Client()
                 logger.info("Gemini client initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize Gemini client: {e}")
-                self.gemini_client = None
-        elif not gemini_key:
-            logger.debug("Gemini API key not provided, skipping Gemini client initialization")
-        
-        # Initialize OpenAI client for Responses API (gpt-5-mini)
-        self.openai_responses_client = None
-        if openai_key:
-            try:
-                from openai import OpenAI
-                self.openai_responses_client = OpenAI(api_key=openai_key)
-                logger.info("OpenAI Responses client initialized for gpt-5-mini")
-            except Exception as e:
-                logger.error(f"Failed to initialize OpenAI Responses client: {e}")
-        
-        self.default_provider = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
+        else:
+            logger.warning(f"Default provider '{self.default_provider}' not available or no API key provided")
         
         # Initialize moderation service
         self.moderation_service = ModerationService(
@@ -279,7 +353,27 @@ class LLMService:
             )
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
+            
+            # Always capture raw output for debugging and transparency
+            raw_output_capture = capture_raw_output(
+                transaction_id=transaction_id,
+                operation='extract_components',
+                provider='openai',
+                model='gpt-4o-mini',
+                raw_response=raw_result,
+                usage=usage,
+                api_duration_ms=api_call_duration,
+                finish_reason=response.choices[0].finish_reason if response.choices and len(response.choices) > 0 else None
+            )
+            
             logger.info(f"LLM component extraction response - Model: gpt-4o-mini, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            
+            if trace_llm_full:
+                logger.info(" LLM Full Response Content", {
+                    'transaction_id': transaction_id,
+                    'full_response': raw_result,
+                    'raw_capture_metadata': raw_output_capture
+                })
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw_result,
                 context="component_extraction_result",
@@ -293,10 +387,13 @@ class LLMService:
             
             logger.info(f"Components extracted with OpenAI", {
                 'component_count': len(components),
-                'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown'
+                'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown',
+                'raw_output_captured': True,
+                'raw_output_length': len(raw_result)
             })
             
-            return components
+            # Return components with raw output for transparency and debugging
+            return components, raw_result
             
         except Exception as e:
             logger.error(f"Failed to extract components with OpenAI: {e}")
@@ -385,7 +482,7 @@ Perform comprehensive STRIDE threat modeling. Identify the most significant thre
 """
             
             response = await self.openai_client.chat.completions.create(
-                model="gpt-5",
+                model="gpt-4o",
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
@@ -395,7 +492,7 @@ Perform comprehensive STRIDE threat modeling. Identify the most significant thre
             )
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
-            logger.info(f"LLM STRIDE threat analysis response - Model: gpt-5, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM STRIDE threat analysis response - Model: gpt-4o, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw_result,
                 context="threat_analysis_result",
@@ -409,10 +506,13 @@ Perform comprehensive STRIDE threat modeling. Identify the most significant thre
             
             logger.info(f"Threats analyzed with OpenAI", {
                 'threat_count': len(threats),
-                'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown'
+                'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown',
+                'raw_output_captured': True,
+                'raw_output_length': len(raw_result)
             })
             
-            return threats
+            # Return threats with raw output for transparency and debugging
+            return threats, raw_result
             
         except Exception as e:
             logger.error(f"Failed to analyze threats with OpenAI: {e}")
@@ -876,7 +976,7 @@ Perform a comprehensive security review of this design document. Start with a de
             if trace_llm:
                 logger.info("LLM request: analyze_security", {
                     'provider': 'openai',
-                    'model': 'gpt-5',
+                    'model': 'gpt-4o',
                     'user_id': user_id,
                     'input_length': len(moderated_content),
                     'has_context': bool(context_chunks)
@@ -888,7 +988,7 @@ Perform a comprehensive security review of this design document. Start with a de
                 })
 
             response = await self.openai_client.chat.completions.create(
-                model="gpt-5",
+                model="gpt-4o",
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": moderated_content}
@@ -898,7 +998,7 @@ Perform a comprehensive security review of this design document. Start with a de
             )
             
             raw = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
-            logger.info(f"LLM security analysis response - Model: gpt-5, Length: {len(raw)}, User: {user_id}, Preview: {raw[:200] + '...' if len(raw) > 200 else raw}")
+            logger.info(f"LLM security analysis response - Model: gpt-4o, Length: {len(raw)}, User: {user_id}, Preview: {raw[:200] + '...' if len(raw) > 200 else raw}")
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw,
                 context="security_review_analysis_result",
@@ -1555,7 +1655,7 @@ Generate a comprehensive detailed risk analysis for this security finding. Inclu
             )
 
             response = await self.openai_client.chat.completions.create(
-                model="gpt-5",
+                model="gpt-4o",
                 max_completion_tokens=8000,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -1565,7 +1665,7 @@ Generate a comprehensive detailed risk analysis for this security finding. Inclu
             )
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
-            logger.info(f"LLM detailed risk analysis response - Model: gpt-5, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM detailed risk analysis response - Model: gpt-4o, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw_result,
                 context="detailed_risk_analysis_result",
@@ -1701,7 +1801,7 @@ Please provide a comprehensive and helpful response based on the security analys
 Analyze the provided document content and generate a structured summary. Always respond with valid JSON.
 
 Your summary should include:
-1. purpose: The main purpose and objectives of the document
+1. purpose: A comprehensive description of the document's main purpose, primary objectives, business goals, and the specific problems or needs it addresses. Include the document's role within the broader system or organization, its target audience, and the key outcomes it aims to achieve.
 2. scope: What systems, components, or processes are covered
 3. key_components: Main components, technologies, or concepts discussed
 4. existing_controls: Any existing security controls, measures, or practices mentioned
@@ -2181,12 +2281,12 @@ Perform the most comprehensive security review possible using your elite experti
 """
 
             response = self.openai_responses_client.responses.create(
-                model="gpt-5",
+                model="gpt-4o",
                 input=[
                     {"role": "developer", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                reasoning={"effort": "high"}  # Maximum reasoning effort for GPT-5
+                reasoning={"effort": "high"}  # Maximum reasoning effort for comprehensive analysis
             )
             
             # Extract text output

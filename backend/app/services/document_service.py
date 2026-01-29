@@ -125,8 +125,8 @@ class DocumentService:
                 'namespace': 'documents'
             })
             
-            # Store minimal metadata in SQL for reference
-            await self._store_document_metadata(id, filename, document_type, file_size_bytes, file_path, source_url)
+            # Store document metadata and content in SQL for reference
+            await self._store_document_metadata(id, filename, document_type, file_size_bytes, file_path, source_url, content)
             
             logger.info(f"Document created successfully", {
                 'document_id': id,
@@ -154,8 +154,8 @@ class DocumentService:
             })
             raise
 
-    async def _store_document_metadata(self, id: str, filename: str, document_type: str, file_size_bytes: int, file_path: Optional[str], source_url: Optional[str]) -> None:
-        """Store minimal metadata in SQL for reference"""
+    async def _store_document_metadata(self, id: str, filename: str, document_type: str, file_size_bytes: int, file_path: Optional[str], source_url: Optional[str], content: Optional[str] = None) -> None:
+        """Store document metadata and content in SQL for reference"""
         try:
             from app.database import DocumentTable
 
@@ -169,10 +169,11 @@ class DocumentService:
                 existing.size_bytes = file_size_bytes
                 existing.file_path = file_path
                 existing.source_url = source_url
+                existing.content = content
                 existing.uploaded_at = datetime.utcnow()
                 existing.status = "uploaded"
             else:
-                # Create new minimal record
+                # Create new record with content
                 db_document = DocumentTable(
                     id=id,
                     filename=filename,
@@ -181,7 +182,8 @@ class DocumentService:
                     uploaded_at=datetime.utcnow(),
                     status="uploaded",
                     file_path=file_path,
-                    source_url=source_url
+                    source_url=source_url,
+                    content=content
                 )
                 self.db.add(db_document)
             

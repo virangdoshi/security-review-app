@@ -331,7 +331,7 @@ class ThreatModelingService:
             """
             
             response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.0-mini",
+                model="gpt-4o",
                 messages=[
                     {"role": "system", "content": "You are a cybersecurity expert specializing in PASTA threat modeling. Focus on business impact and risk assessment. Always respond with valid JSON."},
                     {"role": "user", "content": prompt}
@@ -341,7 +341,7 @@ class ThreatModelingService:
             )
             
             raw_result = response.choices[0].message.content
-            logger.info(f"LLM PASTA threat modeling response - Model: gpt-5.0-mini, Length: {len(raw_result)}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM PASTA threat modeling response - Model: gpt-4o, Length: {len(raw_result)}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             
             result = json.loads(response.choices[0].message.content)
             threats = []
@@ -417,7 +417,7 @@ class ThreatModelingService:
             """
             
             response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.0-mini",
+                model="gpt-4o",
                 messages=[
                     {"role": "system", "content": "You are a cybersecurity expert specializing in DREAD threat modeling. Provide quantitative risk assessment. Always respond with valid JSON."},
                     {"role": "user", "content": prompt}
@@ -427,7 +427,7 @@ class ThreatModelingService:
             )
             
             raw_result = response.choices[0].message.content
-            logger.info(f"LLM DREAD threat modeling response - Model: gpt-5.0-mini, Length: {len(raw_result)}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM DREAD threat modeling response - Model: gpt-4o, Length: {len(raw_result)}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             
             result = json.loads(response.choices[0].message.content)
             threats = []

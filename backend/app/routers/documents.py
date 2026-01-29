@@ -61,6 +61,7 @@ async def upload_document(
             filename=file.filename,
             document_type=document_type,
             file_size_bytes=len(content),
+            content=content.decode('utf-8'),  # Pass the actual content
             file_path=file_path,
             source_url=source_url
         )

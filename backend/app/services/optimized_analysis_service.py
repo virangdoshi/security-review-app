@@ -205,6 +205,7 @@ class OptimizedAnalysisService:
                 document_id=document_id,
                 document_title=f"Document {document_id}",
                 timestamp=datetime.utcnow(),
+                status="completed",
                 components=components,
                 threats=threats,
                 findings=enriched_findings,
@@ -269,6 +270,7 @@ class OptimizedAnalysisService:
                 document_id=document_id,
                 document_title=f"Document {document_id}",
                 timestamp=datetime.utcnow(),
+                status="failed",
                 components=[],
                 threats=[],
                 findings=[Finding(
@@ -389,14 +391,19 @@ class OptimizedAnalysisService:
         
         for finding in high_priority_findings[:5]:  # Limit to top 5 for performance
             risk = DetailedRisk(
-                id=str(uuid.uuid4()),
-                finding_id=finding.id,
-                risk_description=finding.description,
-                likelihood="Medium",
-                impact="High",
-                risk_score=7.5,
-                mitigation_steps=[finding.recommendation] if finding.recommendation else ["Review and address the identified issue"],
-                affected_components=[finding.component] if finding.component else []
+                risk_id=str(uuid.uuid4()),
+                category=finding.severity,
+                title=finding.title,
+                description=finding.description,
+                likelihood="medium" if finding.priority == Priority.P1 else "high",
+                impact="high" if finding.priority == Priority.P0 else "medium",
+                risk_score=8.5 if finding.priority == Priority.P0 else 6.5,
+                affected_components=[finding.component] if finding.component else [],
+                recommendations={
+                    "immediate": [finding.recommendation] if finding.recommendation else ["Review and address the identified issue"],
+                    "short_term": ["Implement security controls"],
+                    "long_term": ["Regular security assessments"]
+                }
             )
             detailed_risks.append(risk)
         
@@ -472,10 +479,21 @@ class OptimizedAnalysisService:
             if analysis_record:
                 analysis_record.results = analysis_data
                 analysis_record.confidence_score = response.confidence_score
+                analysis_record.status = response.status
+                analysis_record.components = [c.model_dump() for c in response.components]
+                analysis_record.threats = [t.model_dump() for t in response.threats]
+                analysis_record.findings = [f.model_dump() for f in response.findings]
+                analysis_record.detailed_risks = [r.model_dump() for r in response.detailed_risks]
+                analysis_record.gap_analysis = response.gap_analysis.model_dump()
+                analysis_record.summary = response.summary
+                analysis_record.analysis_metadata = response.analysis_metadata
+                analysis_record.raw_llm_output = response.raw_llm_output
                 self.db.commit()
                 
                 logger.debug(f"Analysis saved to database", {
-                    'analysis_id': response.analysis_id
+                    'analysis_id': response.analysis_id,
+                    'status': response.status,
+                    'findings_count': len(response.findings)
                 })
             
         except Exception as e:
