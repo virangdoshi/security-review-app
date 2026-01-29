@@ -60,9 +60,9 @@ async def create_jira_tickets(
 ):
     """Create Jira tickets for security findings"""
     try:
-        # Get analysis data
-        from app.services.analysis_service import AnalysisService
-        analysis_service = AnalysisService(db)
+        # Get analysis data using optimized service
+        from app.services.optimized_analysis_service import OptimizedAnalysisService
+        analysis_service = OptimizedAnalysisService(db)
         analysis = await analysis_service.get_analysis(request.analysis_id)
         
         if not analysis:
