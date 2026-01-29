@@ -51,26 +51,19 @@ async def _run_analysis_background(
             "analysis_id": analysis_id
         })
         
-        # Choose analysis service based on environment variable
-        use_optimized = os.getenv("USE_OPTIMIZED_ANALYSIS", "true").lower() == "true"
+        # Always use optimized analysis service (now the default)
+        use_optimized = True
         
-        bg_logger.info("Creating analysis service", {
+        bg_logger.info("Creating optimized analysis service (default)", {
             "analysis_id": analysis_id,
             "use_optimized": use_optimized
         })
         
-        if use_optimized:
-            service = OptimizedAnalysisService(db, user_id=user_id)
-            bg_logger.info("Using OptimizedAnalysisService for faster analysis", {
-                "analysis_id": analysis_id,
-                "service_class": service.__class__.__name__
-            })
-        else:
-            service = AnalysisService(db, user_id=user_id)
-            bg_logger.info("Using standard AnalysisService", {
-                "analysis_id": analysis_id,
-                "service_class": service.__class__.__name__
-            })
+        service = OptimizedAnalysisService(db, user_id=user_id)
+        bg_logger.info("Using OptimizedAnalysisService (one-shot mode)", {
+            "analysis_id": analysis_id,
+            "service_class": service.__class__.__name__
+        })
         
         # Update analysis status to 'processing'
         bg_logger.info("Updating analysis status to processing", {
@@ -383,15 +376,15 @@ async def analyze_document(
             "document_type": type(document).__name__
         })
         
-        # Start analysis with service creation logging
-        logger.debug("Creating AnalysisService", {
+        # Start analysis with optimized service by default
+        logger.debug("Creating OptimizedAnalysisService (default)", {
             "user_id": "default"  # TODO: Get from auth
         })
         
-        analysis_service = AnalysisService(db, user_id="default")  # TODO: Get from auth
+        analysis_service = OptimizedAnalysisService(db, user_id="default")  # TODO: Get from auth
         analysis_id = str(uuid.uuid4())
         
-        logger.info("AnalysisService created", {
+        logger.info("OptimizedAnalysisService created (one-shot mode)", {
             "analysis_id": analysis_id,
             "service_class": analysis_service.__class__.__name__
         })
@@ -620,7 +613,7 @@ async def get_analysis_result(
     })
     
     try:
-        analysis_service = AnalysisService(db)
+        analysis_service = OptimizedAnalysisService(db)
         result = await analysis_service.get_analysis(analysis_id)
         
         if not result:
@@ -666,7 +659,7 @@ async def get_analysis_status(
     
     try:
         # First try to get the full analysis to determine status
-        analysis_service = AnalysisService(db)
+        analysis_service = OptimizedAnalysisService(db)
         result = await analysis_service.get_analysis(analysis_id)
         
         if not result:
@@ -770,7 +763,7 @@ async def list_analyses(
     List all analyses
     """
     try:
-        analysis_service = AnalysisService(db)
+        analysis_service = OptimizedAnalysisService(db)
         analyses = await analysis_service.list_analyses(skip, limit)
         return analyses
         
@@ -790,7 +783,7 @@ async def delete_analysis(
     Delete an analysis
     """
     try:
-        analysis_service = AnalysisService(db)
+        analysis_service = OptimizedAnalysisService(db)
         success = await analysis_service.delete_analysis(analysis_id)
         
         if not success:
