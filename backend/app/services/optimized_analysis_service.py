@@ -499,3 +499,83 @@ class OptimizedAnalysisService:
         except Exception as e:
             logger.error(f"Failed to save analysis: {e}")
             raise
+    
+    async def get_analysis(self, analysis_id: str) -> Optional[AnalysisResponse]:
+        """Get analysis by ID"""
+        # Get analysis from SQL (AnalysisTable is still the primary store for analyses)
+        db_analysis = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        
+        if not db_analysis:
+            return None
+        
+        # Convert database record to AnalysisResponse
+        return AnalysisResponse(
+            analysis_id=db_analysis.id,
+            document_id=db_analysis.document_id,
+            document_title=getattr(db_analysis, 'document_title', f"Document {db_analysis.document_id}"),
+            timestamp=db_analysis.timestamp,
+            status=db_analysis.status or "unknown",
+            components=[Component(**comp) for comp in (db_analysis.components or [])],
+            threats=[Threat(**threat) for threat in (db_analysis.threats or [])],
+            findings=[Finding(**finding) for finding in (db_analysis.findings or [])],
+            detailed_risks=[DetailedRisk(**risk) for risk in (db_analysis.detailed_risks or [])],
+            gap_analysis=GapAnalysis(**(db_analysis.gap_analysis or {"missing_information": [], "unclear_requirements": [], "security_gaps": []})),
+            summary=db_analysis.summary or {"executive_summary": "No summary available"},
+            confidence_score=db_analysis.confidence_score or 0.0,
+            analysis_metadata=db_analysis.analysis_metadata or {},
+            raw_llm_output=db_analysis.raw_llm_output or ""
+        )
+    
+    async def list_analyses(self, skip: int = 0, limit: int = 50) -> List[AnalysisResponse]:
+        """List all analyses"""
+        from app.database import DocumentTable
+        
+        # Use indexed query with proper ordering for fast pagination
+        db_analyses = self.db.query(AnalysisTable).order_by(
+            AnalysisTable.timestamp.desc()
+        ).offset(skip).limit(limit).all()
+        
+        analyses = []
+        for db_analysis in db_analyses:
+            # Get document title from DocumentTable for better performance
+            document_title = f"Document {db_analysis.document_id}"
+            try:
+                doc_record = self.db.query(DocumentTable).filter(DocumentTable.id == db_analysis.document_id).first()
+                if doc_record and doc_record.filename:
+                    document_title = doc_record.filename
+            except Exception:
+                pass  # Use default if document lookup fails
+            
+            # Convert to AnalysisResponse
+            analysis_response = AnalysisResponse(
+                analysis_id=db_analysis.id,
+                document_id=db_analysis.document_id,
+                document_title=document_title,
+                timestamp=db_analysis.timestamp,
+                status=db_analysis.status or "unknown",
+                components=[Component(**comp) for comp in (db_analysis.components or [])],
+                threats=[Threat(**threat) for threat in (db_analysis.threats or [])],
+                findings=[Finding(**finding) for finding in (db_analysis.findings or [])],
+                detailed_risks=[DetailedRisk(**risk) for risk in (db_analysis.detailed_risks or [])],
+                gap_analysis=GapAnalysis(**(db_analysis.gap_analysis or {"missing_information": [], "unclear_requirements": [], "security_gaps": []})),
+                summary=db_analysis.summary or {"executive_summary": "No summary available"},
+                confidence_score=db_analysis.confidence_score or 0.0,
+                analysis_metadata=db_analysis.analysis_metadata or {},
+                raw_llm_output=db_analysis.raw_llm_output or ""
+            )
+            analyses.append(analysis_response)
+        
+        return analyses
+    
+    async def delete_analysis(self, analysis_id: str) -> bool:
+        """Delete an analysis"""
+        db_analysis = self.db.query(AnalysisTable).filter(
+            AnalysisTable.id == analysis_id
+        ).first()
+        
+        if not db_analysis:
+            return False
+        
+        self.db.delete(db_analysis)
+        self.db.commit()
+        return True
