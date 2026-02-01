@@ -24,7 +24,6 @@ export default function App() {
   const { darkMode } = useDarkMode()
   const [currentDocument, setCurrentDocument] = useState<Document | null>(null)
   const [currentAnalysis, setCurrentAnalysis] = useState<Analysis | null>(null)
-  const [pendingAnalysis, setPendingAnalysis] = useState<{ analysis_id: string; status: string; message: string } | null>(null)
   const [activeTab, setActiveTab] = useState<'upload-document' | 'analysis' | 'chat' | 'knowledge' | 'metrics' | 'settings' | 'previous-reviews'>('upload-document')
   const [documentSource, setDocumentSource] = useState<'upload' | 'integrations'>('upload')
   const [recentAnalyses, setRecentAnalyses] = useState<Analysis[]>([])
@@ -60,16 +59,7 @@ export default function App() {
 
   const handleDocumentUploaded = (document: Document) => {
     setCurrentDocument(document)
-    if (pendingAnalysis) {
-      // If we have a pending analysis, go directly to chat
-      setActiveTab('chat')
-    } else {
-      setActiveTab('analysis')
-    }
-  }
-
-  const handleAnalysisStarted = (analysis: { analysis_id: string; status: string; message: string }) => {
-    setPendingAnalysis(analysis)
+    setActiveTab('analysis')
   }
 
   const handleDocumentSelected = (document: Document) => {
@@ -108,29 +98,6 @@ export default function App() {
     fetchRecentAnalyses()
   }, [apiBaseUrl])
 
-  // Poll for analysis completion when we have a pending analysis
-  useEffect(() => {
-    if (!pendingAnalysis || !apiBaseUrl) return
-
-    const pollAnalysis = async () => {
-      try {
-        const response = await fetch(`${apiBaseUrl}/api/analysis/analysis/${pendingAnalysis.analysis_id}`)
-        if (response.ok) {
-          const analysis = await response.json()
-          if (analysis.status === 'completed') {
-            setCurrentAnalysis(analysis)
-            setPendingAnalysis(null)
-          }
-        }
-      } catch (error) {
-        console.error('Failed to poll analysis:', error)
-      }
-    }
-
-    const interval = setInterval(pollAnalysis, 2000) // Poll every 2 seconds
-    return () => clearInterval(interval)
-  }, [pendingAnalysis, apiBaseUrl])
-
   const handleAnalysisSelected = (analysis: Analysis) => {
     setCurrentAnalysis(analysis)
     setActiveTab('chat')
@@ -140,14 +107,18 @@ export default function App() {
     <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'} overflow-x-hidden`}>
       <Header />
       
-      {/* Mobile Navigation Buttons */}
-      <div className="lg:hidden fixed top-16 left-4 z-50 flex gap-2">
+      {/* Back to Dashboard Button */}
+      <div className="lg:hidden fixed top-16 left-4 z-50">
         <button
           onClick={() => router.push('/')}
           className={`p-2.5 rounded-lg ${darkMode ? 'bg-gray-800 text-white' : 'bg-white text-gray-900'} shadow-lg border ${darkMode ? 'border-gray-700' : 'border-gray-200'} transition-all duration-200 hover:scale-105`}
         >
           <ArrowLeftIcon className="h-5 w-5" />
         </button>
+      </div>
+
+      {/* Mobile menu button */}
+      <div className="lg:hidden fixed top-16 left-16 z-50">
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
           className={`p-2.5 rounded-lg ${darkMode ? 'bg-gray-800 text-white' : 'bg-white text-gray-900'} shadow-lg border ${darkMode ? 'border-gray-700' : 'border-gray-200'} transition-all duration-200 hover:scale-105`}
@@ -157,7 +128,7 @@ export default function App() {
       </div>
 
       {/* Responsive Container */}
-      <div className="w-full max-w-screen-2xl mx-auto px-3 sm:px-4 lg:px-6 py-2 lg:py-4">
+      <div className="w-full max-w-full mx-auto px-3 sm:px-4 lg:px-6 py-2 lg:py-4">
         {/* Breadcrumb Navigation */}
         <div className="mb-4">
           <BreadcrumbNav 
@@ -183,7 +154,7 @@ export default function App() {
                     Security Analysis Workspace
                   </h1>
                   <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                    🛡️ Automated security analysis with AI-powered threat detection
+                    Upload and analyze documents for security threats
                   </p>
                 </div>
               </div>
@@ -192,9 +163,9 @@ export default function App() {
         </PageTransition>
 
         {/* Responsive Layout Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 lg:gap-6 relative">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 relative">
           {/* Sidebar - Responsive */}
-          <div className="lg:col-span-1 lg:sticky lg:top-20 h-fit lg:max-h-[calc(100vh-5rem)] overflow-y-auto">
+          <div className="lg:col-span-3 xl:col-span-2 lg:sticky lg:top-20 h-fit lg:max-h-[calc(100vh-5rem)] overflow-y-auto">
             <Sidebar
               activeTab={activeTab}
               onTabChange={setActiveTab}
@@ -207,24 +178,24 @@ export default function App() {
           </div>
             
           {/* Main Content Area - Responsive */}
-          <div className={`lg:col-span-3 ${darkMode ? 'text-white' : 'text-gray-900'} min-w-0`}>
+          <div className={`lg:col-span-9 xl:col-span-10 ${darkMode ? 'text-white' : 'text-gray-900'} min-w-0`}>
             {/* Tab Content with Better Visual Hierarchy */}
             <div className="animate-in">
               {/* Content Header - Only show if not upload-document tab */}
               {activeTab !== 'upload-document' && (
-                <div className={`mb-2 p-3 rounded-lg ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} border shadow-sm`}>
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className={`mb-3 sm:mb-4 lg:mb-6 p-4 sm:p-6 lg:p-8 rounded-xl lg:rounded-2xl ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} border shadow-sm transform transition-all duration-300 hover:shadow-md`}>
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                     <div className="flex-1 min-w-0">
-                      <h2 className="text-lg sm:text-xl font-bold mb-1 transition-all duration-300 hover:scale-105 break-words">
-                        {activeTab === 'analysis' && 'Start a security review'}
+                      <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold mb-2 lg:mb-3 transition-all duration-300 hover:scale-105 break-words">
+                        {activeTab === 'analysis' && '🔍 Security Analysis'}
                         {activeTab === 'chat' && '💬 AI Security Chat'}
                         {activeTab === 'knowledge' && '📚 Knowledge Integrations'}
                         {activeTab === 'metrics' && '📊 Metrics & Trends'}
                         {activeTab === 'settings' && '⚙️ Settings'}
                         {activeTab === 'previous-reviews' && '📋 Previous Reviews'}
                       </h2>
-                      <p className={`text-xs sm:text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'} transition-all duration-300 break-words`}>
-                        {activeTab === 'analysis' && 'Provide a document for review'}
+                      <p className={`text-sm sm:text-base lg:text-lg ${darkMode ? 'text-gray-400' : 'text-gray-600'} transition-all duration-300 break-words`}>
+                        {activeTab === 'analysis' && 'View detailed security analysis and threat assessment'}
                         {activeTab === 'chat' && 'Discuss findings with AI security expert'}
                         {activeTab === 'knowledge' && 'Manage knowledge bases and integrations'}
                         {activeTab === 'metrics' && 'View security metrics and trends'}
@@ -232,16 +203,16 @@ export default function App() {
                         {activeTab === 'previous-reviews' && 'Review past security analyses and reports'}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2 flex-shrink-0">
+                    <div className="flex flex-wrap gap-2 lg:gap-3 flex-shrink-0">
                       {currentDocument && !currentAnalysis && (
-                        <div className={`px-3 py-1.5 rounded-lg text-xs font-medium transform transition-all duration-300 hover:scale-105 whitespace-nowrap ${
+                        <div className={`px-3 lg:px-4 py-1.5 lg:py-2.5 rounded-lg text-xs sm:text-sm lg:text-base font-medium transform transition-all duration-300 hover:scale-105 whitespace-nowrap ${
                           darkMode ? 'bg-green-900 text-green-300 hover:bg-green-800' : 'bg-green-100 text-green-800 hover:bg-green-200'
                         }`}>
                           Document Ready
                         </div>
                       )}
                       {currentAnalysis && (
-                        <div className={`px-3 py-1.5 rounded-lg text-xs font-medium transform transition-all duration-300 hover:scale-105 whitespace-nowrap ${
+                        <div className={`px-3 lg:px-4 py-1.5 lg:py-2.5 rounded-lg text-xs sm:text-sm lg:text-base font-medium transform transition-all duration-300 hover:scale-105 whitespace-nowrap ${
                           darkMode ? 'bg-blue-900 text-blue-300 hover:bg-blue-800' : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
                         }`}>
                           Analysis Complete
@@ -253,15 +224,11 @@ export default function App() {
               )}
 
               {/* Tab Content */}
-              <div className={`${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} rounded-xl lg:rounded-2xl border shadow-lg overflow-hidden p-3 sm:p-4 lg:p-6 transform transition-all duration-300 hover:shadow-xl`}>
+              <div className={`${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} rounded-xl lg:rounded-2xl border shadow-lg overflow-hidden p-4 sm:p-6 lg:p-8 transform transition-all duration-300 hover:shadow-xl`}>
                 <div className="transition-all duration-500 ease-out w-full overflow-x-hidden">
                   {activeTab === 'upload-document' && (
                     <div className="animate-slide-in-left w-full">
-                      <DocumentWorkflow 
-                        onDocumentReady={handleDocumentUploaded} 
-                        onAnalysisStarted={handleAnalysisStarted}
-                        darkMode={darkMode} 
-                      />
+                      <DocumentWorkflow onDocumentReady={handleDocumentUploaded} darkMode={darkMode} />
                     </div>
                   )}
                   {activeTab === 'analysis' && currentDocument && (
@@ -273,9 +240,9 @@ export default function App() {
                       />
                     </div>
                   )}
-                  {activeTab === 'chat' && (currentAnalysis || pendingAnalysis) && (
+                  {activeTab === 'chat' && currentAnalysis && (
                     <div className="animate-slide-in-right w-full">
-                      <ChatInterface analysis={currentAnalysis || undefined} pendingAnalysis={pendingAnalysis} darkMode={darkMode} />
+                      <ChatInterface analysis={currentAnalysis} />
                     </div>
                   )}
                   {activeTab === 'knowledge' && (
