@@ -143,6 +143,7 @@ class LLMService:
             self._gemini_key_source = None
         
         self.default_provider = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
+        self.default_model = os.getenv("DEFAULT_LLM_MODEL", "gpt-5.1")
         
         # Only initialize the default provider to avoid issues
         self.openai_client = None
@@ -482,7 +483,7 @@ Perform comprehensive STRIDE threat modeling. Identify the most significant thre
 """
             
             response = await self.openai_client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
@@ -988,7 +989,7 @@ Perform a comprehensive security review of this design document. Start with a de
                 })
 
             response = await self.openai_client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": moderated_content}
@@ -1655,7 +1656,7 @@ Generate a comprehensive detailed risk analysis for this security finding. Inclu
             )
 
             response = await self.openai_client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 max_completion_tokens=8000,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -2281,7 +2282,7 @@ Perform the most comprehensive security review possible using your elite experti
 """
 
             response = self.openai_responses_client.responses.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 input=[
                     {"role": "developer", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
@@ -2453,7 +2454,7 @@ Return valid JSON only."""
             # Always use GPT-4o for reliability
             logger.info(f"Using GPT-4o model for one-shot analysis")
             response = await self.openai_client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
@@ -2528,17 +2529,43 @@ Return valid JSON only."""
             for finding_data in result.get("findings", []):
                 # Map priority strings to enum
                 priority_map = {
-                    "P0": Priority.P0,
-                    "P1": Priority.P1, 
-                    "P2": Priority.P2,
-                    "P3": Priority.P3
+                    "P0": "P0",
+                    "P1": "P1", 
+                    "P2": "P2",
+                    "P3": "P3"
                 }
                 
                 finding_dict = finding_data.copy()
-                finding_dict['priority'] = priority_map.get(finding_dict.get('priority', 'P3'), Priority.P3)
-                finding_dict['source_type'] = SourceType.INTERNAL_MANDATORY
+                finding_dict['priority'] = priority_map.get(finding_dict.get('priority', 'P3'), 'P3')
+                finding_dict['source_type'] = finding_dict.get('source_type', 'internal_mandatory')
                 
-                findings.append(Finding(**finding_dict))
+                # Ensure required fields are present
+                if 'id' not in finding_dict:
+                    finding_dict['id'] = str(uuid.uuid4())
+                if 'title' not in finding_dict:
+                    finding_dict['title'] = 'Untitled Finding'
+                if 'description' not in finding_dict:
+                    finding_dict['description'] = 'No description provided'
+                if 'severity' not in finding_dict:
+                    finding_dict['severity'] = 'medium'
+                if 'source_type' not in finding_dict:
+                    finding_dict['source_type'] = 'internal_mandatory'
+                if 'priority' not in finding_dict:
+                    finding_dict['priority'] = 'P3'
+                
+                try:
+                    findings.append(Finding(**finding_dict))
+                except Exception as finding_error:
+                    logger.warning(f"Invalid finding data, creating fallback: {finding_error}")
+                    # Create a minimal Finding object
+                    findings.append(Finding(
+                        id=finding_dict.get('id', str(uuid.uuid4())),
+                        title=finding_dict.get('title', 'Invalid Finding'),
+                        description=finding_dict.get('description', str(finding_dict)),
+                        severity=finding_dict.get('severity', 'medium'),
+                        priority=finding_dict.get('priority', 'P3'),
+                        source_type=finding_dict.get('source_type', 'internal_mandatory')
+                    ))
             
             # Add performance metadata
             analysis_metadata = {
@@ -2586,9 +2613,9 @@ Return valid JSON only."""
                     id="analysis_error",
                     title="Analysis Service Temporarily Unavailable", 
                     description=user_friendly_msg,
-                    severity="medium",  # Lower severity since it's a service issue
-                    priority=Priority.P2,  # Lower priority for service issues
-                    source_type=SourceType.INTERNAL_MANDATORY,
+                    severity="medium",  
+                    priority="P2",  
+                    source_type="internal_mandatory",
                     recommendation="Try uploading the document again in a few moments, or contact support if the issue persists."
                 )],
                 "document_summary": {

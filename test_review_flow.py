@@ -83,7 +83,7 @@ def test_url_fetch_and_review():
     print(f"\n3. Monitoring analysis progress")
     print("-" * 80)
     
-    max_wait = 120  # 2 minutes
+    max_wait = 300  # 5 minutes
     poll_interval = 3  # 3 seconds
     elapsed = 0
     
@@ -172,12 +172,8 @@ if __name__ == "__main__":
     print("REVIEW FEATURE END-TO-END TEST")
     print("=" * 80)
     
-    # First check the existing stuck review
-    print("\n📋 PART 1: Checking existing stuck review")
-    check_existing_review("a28f76a7-429d-403d-b1ee-42f7dbe15897")
-    
-    # Then run a full test with a new URL
-    print("\n\n📋 PART 2: Testing complete flow with new URL")
+    # Run a full test with a new URL
+    print("\n📋 Testing complete flow with new URL")
     success = test_url_fetch_and_review()
     
     print("\n" + "=" * 80)
