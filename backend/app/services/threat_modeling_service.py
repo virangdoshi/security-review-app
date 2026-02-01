@@ -331,7 +331,7 @@ class ThreatModelingService:
             """
             
             response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 messages=[
                     {"role": "system", "content": "You are a cybersecurity expert specializing in PASTA threat modeling. Focus on business impact and risk assessment. Always respond with valid JSON."},
                     {"role": "user", "content": prompt}
@@ -417,7 +417,7 @@ class ThreatModelingService:
             """
             
             response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-5.1",
                 messages=[
                     {"role": "system", "content": "You are a cybersecurity expert specializing in DREAD threat modeling. Provide quantitative risk assessment. Always respond with valid JSON."},
                     {"role": "user", "content": prompt}
