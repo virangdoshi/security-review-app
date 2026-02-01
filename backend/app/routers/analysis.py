@@ -112,7 +112,7 @@ async def _run_analysis_background(
         bg_logger.error("=== BACKGROUND ANALYSIS FAILED ===", {
             "analysis_id": analysis_id,
             "document_id": document_id,
-            "error": str(e),
+            "error": str(e)[:200] + "..." if len(str(e)) > 200 else str(e),
             "error_type": type(e).__name__,
             "stack_trace": traceback.format_exc(),
             "failed_at": datetime.utcnow().isoformat()
@@ -121,12 +121,25 @@ async def _run_analysis_background(
         # Update analysis status to failed
         try:
             from app.database import AnalysisTable
+            from app.models import Finding, Priority, SourceType
             analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
             if analysis_record:
                 old_status = analysis_record.status
                 analysis_record.status = "failed"
                 analysis_record.completed_at = datetime.utcnow()
-                analysis_record.findings = [{"error": str(e), "type": "system_error", "timestamp": datetime.utcnow().isoformat()}]
+                
+                # Create a proper Finding object for the error
+                error_finding = Finding(
+                    id=str(uuid.uuid4()),
+                    title="Analysis Failed",
+                    description=str(e)[:500] + "..." if len(str(e)) > 500 else str(e),
+                    severity="medium",
+                    priority="P2",
+                    source_type="internal_mandatory",
+                    recommendation="Please check the logs for more details and try again."
+                )
+                
+                analysis_record.findings = [error_finding]
                 db.commit()
                 
                 bg_logger.info("Analysis status updated to failed", {
@@ -390,28 +403,70 @@ async def analyze_document(
 
         # Get document title with error handling
         try:
-            # First try SQL database for document title (faster and more reliable)
-            from app.database import DocumentTable
-            document_record = db.query(DocumentTable).filter(DocumentTable.id == analysis_request.document_id).first()
-            
-            if document_record and document_record.filename:
-                document_title = document_record.filename
-                logger.debug("Retrieved document title from SQL", {
+            # For URL documents, check Pinecone first since they're not stored in SQL
+            if analysis_request.document_id.startswith("url-"):
+                logger.debug("URL document detected, checking Pinecone first", {
                     "analysis_id": analysis_id,
-                    "document_title": document_title,
-                    "source": "SQL"
+                    "document_id": analysis_request.document_id
                 })
-            else:
-                # Fallback to Pinecone if SQL doesn't have it
+                
                 document_service = DocumentService(db)
                 document = await document_service.get_document(analysis_request.document_id)
-                document_title = document.filename if document else f"Document {analysis_request.document_id}"
                 
-                logger.debug("Retrieved document title from Pinecone fallback", {
+                if document and hasattr(document, 'filename') and document.filename:
+                    document_title = document.filename
+                elif document and hasattr(document, 'title') and document.title:
+                    document_title = document.title
+                else:
+                    # Try to get title from Pinecone metadata directly
+                    try:
+                        from app.services.vector_service import VectorService
+                        vector_service = VectorService()
+                        pinecone_doc = await vector_service.get_document_by_id(
+                            analysis_request.document_id,
+                            namespace="documents",
+                            max_retries=1,
+                            retry_delay=0.1
+                        )
+                        if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
+                            document_title = pinecone_doc["metadata"]["title"]
+                        else:
+                            document_title = f"Document {analysis_request.document_id}"
+                    except Exception as pinecone_error:
+                        logger.warning("Failed to get title from Pinecone metadata", {
+                            "analysis_id": analysis_id,
+                            "error": str(pinecone_error)
+                        })
+                        document_title = f"Document {analysis_request.document_id}"
+                
+                logger.debug("Retrieved URL document title from Pinecone", {
                     "analysis_id": analysis_id,
                     "document_title": document_title,
-                    "found_in_pinecone": document is not None
+                    "source": "Pinecone"
                 })
+            else:
+                # For non-URL documents, try SQL database first (faster and more reliable)
+                from app.database import DocumentTable
+                document_record = db.query(DocumentTable).filter(DocumentTable.id == analysis_request.document_id).first()
+                
+                if document_record and document_record.filename:
+                    document_title = document_record.filename
+                    logger.debug("Retrieved document title from SQL", {
+                        "analysis_id": analysis_id,
+                        "document_title": document_title,
+                        "source": "SQL"
+                    })
+                else:
+                    # Fallback to Pinecone if SQL doesn't have it
+                    document_service = DocumentService(db)
+                    document = await document_service.get_document(analysis_request.document_id)
+                    document_title = document.filename if document else f"Document {analysis_request.document_id}"
+                    
+                    logger.debug("Retrieved document title from Pinecone fallback", {
+                        "analysis_id": analysis_id,
+                        "document_title": document_title,
+                        "found_in_pinecone": document is not None
+                    })
             
         except Exception as title_error:
             logger.warning("Failed to retrieve document title, using default", {

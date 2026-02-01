@@ -69,7 +69,7 @@ class AutoAnalysisService:
             # Verify document is available in Pinecone before starting analysis
             try:
                 from app.services.document_service import DocumentService
-                doc_service = DocumentService(db)
+                doc_service = DocumentService(db_session)
                 
                 # Wait for document to be available in Pinecone (up to 10 seconds)
                 max_wait = 10
