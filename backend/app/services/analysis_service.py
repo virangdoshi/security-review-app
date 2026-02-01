@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import traceback
@@ -20,6 +21,10 @@ from app.services.pii_service import PIIService
 from app.services.threat_model_mapper import ThreatModelMapper
 from app.services.threat_modeling_service import ThreatModelingService
 from app.services.vector_service import VectorService
+from app.services.comprehensive_security_analyzer import ComprehensiveSecurityAnalyzer
+from app.services.optimized_security_analyzer import OptimizedSecurityAnalyzer
+from app.services.hybrid_security_analyzer import HybridSecurityAnalyzer
+from app.services.component_extractor import extract_components_comprehensive
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -231,11 +236,11 @@ class AnalysisService:
         analysis_type: str,
         options: Dict[str, Any] = {}
     ) -> AnalysisResponse:
-        """Perform security analysis on a document (with one-shot optimization by default)"""
+        """Perform comprehensive security analysis on a document (depth-focused)"""
         start_time = datetime.utcnow()
         
-        # Check if one-shot optimization is enabled (default: true)
-        use_one_shot = os.getenv("USE_ONE_SHOT_OPTIMIZATION", "true").lower() == "true"
+        # Disable one-shot optimization for comprehensive analysis
+        use_one_shot = os.getenv("USE_ONE_SHOT_OPTIMIZATION", "false").lower() == "true"
         
         self._logger.info("=== STARTING SECURITY ANALYSIS ===", {
             'analysis_id': analysis_id,
@@ -342,202 +347,176 @@ class AnalysisService:
                     'content_preview': (content[:800] + "...") if len(content) > 800 else content
                 })
             
-            # Perform actual security analysis based on document content
-            self._logger.info("Performing content-based security analysis", {
+            # Perform comprehensive multi-stage security analysis
+            self._logger.info("Performing comprehensive multi-stage security analysis", {
                 'analysis_id': analysis_id,
                 'content_length': len(content)
             })
             
-            # Extract components from content
-            components = []
-            content_lower = content.lower()
+            # Choose analysis approach based on environment
+            analysis_approach = os.getenv("ANALYSIS_APPROACH", "hybrid").lower()
             
-            # Detect common architecture components
-            if 'microservice' in content_lower or 'service' in content_lower:
-                components.append({
-                    "id": f"comp-{len(components)+1}",
-                    "name": "Microservices Architecture",
-                    "type": "architecture",
-                    "description": "Distributed microservices-based system architecture",
-                    "trust_boundary": "service_mesh"
-                })
-            
-            if 'api' in content_lower or 'rest' in content_lower or 'endpoint' in content_lower:
-                components.append({
-                    "id": f"comp-{len(components)+1}",
-                    "name": "API Gateway",
-                    "type": "backend",
-                    "description": "RESTful API endpoints for service communication",
-                    "trust_boundary": "api_layer"
-                })
-            
-            if 'database' in content_lower or 'data store' in content_lower or 'sql' in content_lower:
-                components.append({
-                    "id": f"comp-{len(components)+1}",
-                    "name": "Database Layer",
-                    "type": "datastore",
-                    "description": "Data persistence and storage layer",
-                    "trust_boundary": "data_layer"
-                })
-            
-            if 'frontend' in content_lower or 'ui' in content_lower or 'web' in content_lower or 'client' in content_lower:
-                components.append({
-                    "id": f"comp-{len(components)+1}",
-                    "name": "Web Frontend",
-                    "type": "frontend",
-                    "description": "User interface and client application",
-                    "trust_boundary": "user_interface"
-                })
-            
-            if 'auth' in content_lower or 'login' in content_lower or 'credential' in content_lower:
-                components.append({
-                    "id": f"comp-{len(components)+1}",
-                    "name": "Authentication Service",
-                    "type": "service",
-                    "description": "User authentication and authorization service",
-                    "trust_boundary": "security_layer"
-                })
-            
-            # If no components detected, add generic ones
-            if not components:
-                components = [
-                    {
-                        "id": "comp-1",
-                        "name": "Application System",
-                        "type": "system",
-                        "description": "Main application system",
-                        "trust_boundary": "application"
-                    }
-                ]
-            
-            # Generate findings based on content analysis
-            findings = []
-            finding_id = 1
-            
-            # Check for authentication mentions
-            if 'auth' in content_lower or 'login' in content_lower:
-                if 'mfa' not in content_lower and 'multi-factor' not in content_lower and '2fa' not in content_lower:
-                    findings.append({
-                        "id": f"finding-{finding_id}",
-                        "title": "Multi-Factor Authentication Not Specified",
-                        "description": "The document mentions authentication but does not specify multi-factor authentication (MFA) implementation",
-                        "severity": "high",
-                        "priority": "P1",
-                        "component": "Authentication Service",
-                        "recommendation": "Implement multi-factor authentication (MFA) for all user accounts, especially privileged accounts",
-                        "category": "Authentication"
-                    })
-                    finding_id += 1
-            
-            # Check for encryption mentions
-            if 'data' in content_lower:
-                if 'encrypt' not in content_lower and 'tls' not in content_lower and 'ssl' not in content_lower:
-                    findings.append({
-                        "id": f"finding-{finding_id}",
-                        "title": "Data Encryption Not Specified",
-                        "description": "The document discusses data handling but does not specify encryption requirements",
-                        "severity": "high",
-                        "priority": "P1",
-                        "component": "Database Layer",
-                        "recommendation": "Implement encryption for data at rest (AES-256) and data in transit (TLS 1.3)",
-                        "category": "Data Protection"
-                    })
-                    finding_id += 1
-            
-            # Check for API security
-            if 'api' in content_lower:
-                if 'rate limit' not in content_lower and 'throttle' not in content_lower:
-                    findings.append({
-                        "id": f"finding-{finding_id}",
-                        "title": "API Rate Limiting Not Mentioned",
-                        "description": "API endpoints are discussed but rate limiting is not specified",
-                        "severity": "medium",
-                        "priority": "P2",
-                        "component": "API Gateway",
-                        "recommendation": "Implement rate limiting and request throttling to prevent abuse and DDoS attacks",
-                        "category": "API Security"
-                    })
-                    finding_id += 1
-            
-            # Check for microservices security
-            if 'microservice' in content_lower:
-                if 'service mesh' not in content_lower and 'mtls' not in content_lower:
-                    findings.append({
-                        "id": f"finding-{finding_id}",
-                        "title": "Service-to-Service Authentication Not Specified",
-                        "description": "Microservices architecture is mentioned but inter-service authentication is not specified",
-                        "severity": "high",
-                        "priority": "P1",
-                        "component": "Microservices Architecture",
-                        "recommendation": "Implement mutual TLS (mTLS) or service mesh for secure service-to-service communication",
-                        "category": "Service Security"
-                    })
-                    finding_id += 1
-            
-            # Check for logging and monitoring
-            if 'log' not in content_lower and 'monitor' not in content_lower and 'audit' not in content_lower:
-                findings.append({
-                    "id": f"finding-{finding_id}",
-                    "title": "Logging and Monitoring Not Specified",
-                    "description": "The document does not mention security logging, monitoring, or audit trails",
-                    "severity": "medium",
-                    "priority": "P2",
-                    "component": "Application System",
-                    "recommendation": "Implement comprehensive security logging, monitoring, and audit trails for all security-relevant events",
-                    "category": "Monitoring"
-                })
-                finding_id += 1
-            
-            # Always add at least one finding
-            if not findings:
-                findings.append({
-                    "id": "finding-1",
-                    "title": "Security Requirements Need Documentation",
-                    "description": "The document should include explicit security requirements and controls",
-                    "severity": "medium",
-                    "priority": "P2",
-                    "component": "Application System",
-                    "recommendation": "Document all security requirements, controls, and compliance requirements",
-                    "category": "Documentation"
-                })
-            
-            # Generate threats based on components
-            threats = []
-            threat_id = 1
-            
-            for component in components:
-                if component["type"] in ["frontend", "backend", "api"]:
-                    threats.append({
-                        "id": f"threat-{threat_id}",
-                        "category": "Spoofing",
-                        "description": f"Unauthorized access to {component['name']} could allow attackers to impersonate legitimate users",
-                        "likelihood": "medium",
-                        "impact": "high",
-                        "mitigation": "Implement strong authentication and session management"
-                    })
-                    threat_id += 1
+            if analysis_approach == "hybrid":
+                # Stage 1-2: Perform hybrid security analysis (2 LLM calls)
+                self._logger.info("Stage 1-2: Running hybrid security analysis (2 LLM calls)")
+                hybrid_analyzer = HybridSecurityAnalyzer(self.llm_service)
+                comprehensive_results = await hybrid_analyzer.perform_hybrid_analysis(
+                    content, self.user_id
+                )
+                # Extract components from hybrid results (included in single prompt)
+                components_data = comprehensive_results.get("comprehensive_analysis", {}).get("components", [])
+                components = []
+                for comp_data in components_data:
+                    component = Component(
+                        id=comp_data.get('id', str(uuid.uuid4())),
+                        name=comp_data.get('name', 'Unknown Component'),
+                        type=comp_data.get('type', 'unknown'),
+                        description=comp_data.get('description', ''),
+                        trust_boundary=comp_data.get('trust_boundary', 'internal'),
+                        data_classification=comp_data.get('data_classification', 'internal'),
+                        security_controls=comp_data.get('security_controls', []),
+                        related_features=None,
+                        technologies=comp_data.get('technologies', [])
+                    )
+                    components.append(component)
+                self._logger.info(f"Hybrid analysis extracted {len(components)} components")
+            else:
+                # Stage 1: Extract components using LLM-based analysis (for non-hybrid approaches)
+                self._logger.info("Stage 1: Extracting system components")
+                components = await extract_components_comprehensive(self.llm_service, content)
+                self._logger.info(f"Extracted {len(components)} components")
                 
-                if component["type"] in ["datastore", "database"]:
-                    threats.append({
-                        "id": f"threat-{threat_id}",
-                        "category": "Information Disclosure",
-                        "description": f"Unauthorized access to {component['name']} could expose sensitive data",
-                        "likelihood": "medium",
-                        "impact": "critical",
-                        "mitigation": "Implement encryption, access controls, and data classification"
-                    })
-                    threat_id += 1
+                if analysis_approach == "optimized":
+                    # Stage 2-3: Perform optimized security analysis (3 LLM calls)
+                    self._logger.info("Stage 2-3: Running optimized security analysis (3 LLM calls)")
+                    optimized_analyzer = OptimizedSecurityAnalyzer(self.llm_service)
+                    comprehensive_results = await optimized_analyzer.perform_optimized_analysis(
+                        components, content, self.user_id
+                    )
+                else:
+                    # Stage 2-7: Perform comprehensive security analysis (53+ LLM calls)
+                    self._logger.info("Stage 2-7: Running comprehensive security analysis (53+ LLM calls)")
+                    comprehensive_analyzer = ComprehensiveSecurityAnalyzer(self.llm_service)
+                    comprehensive_results = await comprehensive_analyzer.perform_comprehensive_analysis(
+                        components, content, self.user_id
+                    )
             
-            # Always add at least one threat
-            if not threats:
-                threats.append({
-                    "id": "threat-1",
-                    "category": "Tampering",
-                    "description": "Attackers could modify data or system configuration",
-                    "likelihood": "medium",
-                    "impact": "high",
-                    "mitigation": "Implement integrity checks and access controls"
-                })
+            # Extract findings and threats from comprehensive analysis
+            if analysis_approach == "hybrid":
+                # Hybrid approach has different structure
+                comp_analysis = comprehensive_results.get('comprehensive_analysis', {})
+                findings = comp_analysis.get('owasp_findings', [])
+                findings.extend(comp_analysis.get('llm_findings', []))
+                findings.extend(comp_analysis.get('vulnerabilities', []))
+                threats_data = comp_analysis.get('mitre_threats', [])
+                
+                # Add SAMM maturity gaps to compliance gaps
+                samm_gaps = comp_analysis.get('samm_maturity_gaps', [])
+                if samm_gaps:
+                    # Convert SAMM gaps to findings format
+                    for gap in samm_gaps:
+                        samm_finding = {
+                            "id": gap.get('id', f"samm-{len(findings)}"),
+                            "title": f"SAMM Maturity Gap: {gap.get('title', 'Unknown')}",
+                            "description": gap.get('description', ''),
+                            "severity": "high" if gap.get('business_risk') == 'high' else "medium",
+                            "priority": "P1" if gap.get('business_risk') == 'high' else "P2",
+                            "affected_components": [],
+                            "evidence": f"Current maturity: {gap.get('current_maturity', 0)}, Target: {gap.get('target_maturity', 3)}",
+                            "recommendation": "; ".join(gap.get('improvement_actions', [])),
+                            "owasp_category": "SAMM",
+                            "risk_score": 7.0 if gap.get('business_risk') == 'high' else 5.0,
+                            "ai_related": False,
+                            "samm_function": gap.get('business_function', ''),
+                            "samm_practice": gap.get('practice', '')
+                        }
+                        findings.append(samm_finding)
+                
+                self._logger.info(f"Hybrid approach extracted {len(findings)} findings, {len(threats_data)} threats, {len(samm_gaps)} SAMM gaps")
+            else:
+                # Optimized and comprehensive approaches
+                findings = comprehensive_results.get('all_findings', [])
+                threats_data = comprehensive_results.get('all_threats', [])
+                
+                # Add LLM findings to regular findings if any
+                llm_findings = comprehensive_results.get('framework_analysis', {}).get('llm_findings', [])
+                if llm_findings:
+                    findings.extend(llm_findings)
+                    self._logger.info(f"Added {len(llm_findings)} LLM-specific security findings")
+            
+            # Convert threat dictionaries to Threat objects
+            threats = []
+            for threat_data in threats_data:
+                threat = Threat(
+                    id=threat_data.get('id', str(uuid.uuid4())),
+                    category=threat_data.get('tactic', threat_data.get('category', 'Unknown')),
+                    title=threat_data.get('technique', threat_data.get('title', 'Security Threat')),
+                    description=threat_data.get('description', ''),
+                    component=threat_data.get('affected_components', [''])[0] if threat_data.get('affected_components') else '',
+                    likelihood=threat_data.get('likelihood', 'medium'),
+                    impact=threat_data.get('impact', 'medium'),
+                    mitigation=threat_data.get('mitigation', ''),
+                    attack_vector=threat_data.get('technique', ''),
+                    affected_assets=threat_data.get('affected_components', []),
+                    model=threat_data.get('framework', 'comprehensive')
+                )
+                threats.append(threat)
+            
+            # Extract risk summary and compliance data
+            risk_summary = comprehensive_results.get('risk_summary', {})
+            risk_metrics = risk_summary.get('risk_metrics', {})
+            
+            # Get compliance gaps
+            compliance_gaps = comprehensive_results.get('compliance_gaps', [])
+            nist_analysis = comprehensive_results.get('nist_analysis', {})
+            cis_analysis = comprehensive_results.get('cis_analysis', {})
+            
+            # Create gap analysis from comprehensive results
+            gap_analysis = GapAnalysis(
+                missing_information=[
+                    gap.get('title', '') for gap in compliance_gaps[:5]
+                    if gap.get('compliance_status') == 'non-compliant'
+                ],
+                unclear_requirements=[
+                    gap.get('title', '') for gap in compliance_gaps[:5]
+                    if gap.get('compliance_status') == 'partial'
+                ],
+                security_gaps=[
+                    f.get('title', '') for f in findings[:5]
+                    if f.get('severity') in ['critical', 'high']
+                ]
+            )
+            
+            # Create comprehensive summary
+            critical_count = risk_metrics.get('critical_count', len([f for f in findings if f.get('severity') == 'critical']))
+            high_count = risk_metrics.get('high_count', len([f for f in findings if f.get('severity') == 'high']))
+            medium_count = risk_metrics.get('medium_count', len([f for f in findings if f.get('severity') == 'medium']))
+            low_count = risk_metrics.get('low_count', len([f for f in findings if f.get('severity') == 'low']))
+            
+            summary = {
+                "executive_summary": f"Comprehensive security analysis completed for {document.filename}. Analyzed using OWASP Top 10, MITRE ATT&CK, NIST CSF, and CIS Controls. Found {len(findings)} security findings, {len(threats)} threats, and {len(compliance_gaps)} compliance gaps across {len(comprehensive_results.get('stages_completed', []))} analysis stages.",
+                "key_findings": [f.get('title', '') for f in findings[:10]],
+                "risk_overview": {
+                    "critical_count": critical_count,
+                    "high_count": high_count,
+                    "medium_count": medium_count,
+                    "low_count": low_count,
+                    "overall_risk_level": risk_summary.get('overall_risk_level', 'medium')
+                },
+                "compliance_status": {
+                    "nist_compliance": nist_analysis.get('overall_compliance', 'unknown'),
+                    "cis_compliance": cis_analysis.get('overall_compliance', 'unknown'),
+                    "total_compliance_gaps": len(compliance_gaps),
+                    "overall_status": "partial_compliance" if compliance_gaps else "compliant"
+                },
+                "frameworks_analyzed": [
+                    "OWASP Top 10",
+                    "MITRE ATT&CK",
+                    "NIST Cybersecurity Framework",
+                    "CIS Controls"
+                ],
+                "remediation_roadmap": risk_summary.get('remediation_roadmap', {})
+            }
             
             # Create response
             response = AnalysisResponse(
@@ -546,43 +525,25 @@ class AnalysisService:
                 document_title=document.filename if document else "Unknown",
                 timestamp=datetime.utcnow(),
                 status="completed",
-                components=[Component(**c) for c in components],
-                threats=[Threat(**t) for t in threats],
-                findings=[Finding(**f) for f in findings],
+                components=components,
+                threats=threats,
+                findings=[self._safe_convert_finding(f) for f in findings],
                 detailed_risks=[],
-                gap_analysis=GapAnalysis(
-                    missing_information=["Authentication details", "Encryption specifications"],
-                    unclear_requirements=["Data classification"],
-                    security_gaps=["Multi-factor authentication not specified"]
-                ),
-                summary={
-                    "executive_summary": f"Security analysis completed for {document.filename}. Found {len(findings)} security findings and {len(threats)} potential threats.",
-                    "key_findings": [f["title"] for f in findings],
-                    "risk_overview": {
-                        "critical_count": 0,
-                        "high_count": 1,
-                        "medium_count": 1,
-                        "low_count": 0,
-                        "overall_risk_level": "medium"
-                    },
-                    "compliance_status": {
-                        "compliant_areas": ["Basic security structure"],
-                        "non_compliant_areas": ["Authentication mechanisms"],
-                        "overall_status": "partial_compliance"
-                    }
-                },
-                confidence_score=0.75,
+                gap_analysis=gap_analysis,
+                summary=summary,
+                confidence_score=0.90,
                 analysis_metadata={
-                    "analysis_version": "3.0.0-optimized" if use_one_shot else "2.1.0",
-                    "frameworks_used": ["STRIDE", "OWASP Top 10", "MITRE ATT&CK"],
+                    "analysis_version": "4.0.0-comprehensive",
+                    "frameworks_used": ["OWASP Top 10 2025", "MITRE ATT&CK", "NIST CSF", "CIS Controls", "OWASP SAMM", "LLM Security"],
                     "analysis_duration": (datetime.utcnow() - start_time).total_seconds(),
-                    "reviewer_confidence": "Medium",
-                    "optimization": "one_shot_llm" if use_one_shot else "traditional_multi_call",
-                    "llm_calls_required": 1 if use_one_shot else 4,
-                    "llm_calls_saved": 3 if use_one_shot else 0,
-                    **analysis_metadata  # Include any additional metadata from LLM analysis
+                    "reviewer_confidence": "High",
+                    "analysis_approach": "hybrid_2_call" if analysis_approach == "hybrid" else ("optimized_3_call" if analysis_approach == "optimized" else "multi_stage_comprehensive"),
+                    "stages_completed": comprehensive_results.get('stages_completed', []),
+                    "total_llm_calls": 2 if analysis_approach == "hybrid" else (3 if analysis_approach == "optimized" else len(comprehensive_results.get('stages_completed', [])) * 3),
+                    "depth_focus": True,
+                    "model_used": "gpt-5.1"
                 },
-                raw_llm_output="Basic security analysis completed successfully"
+                raw_llm_output=json.dumps(comprehensive_results.get('analysis_metrics', {}), indent=2)
             )
             
             # Save to database
@@ -1168,9 +1129,29 @@ class AnalysisService:
                     "llm_calls_saved": 0
                 }
             
-            # Process findings from either approach
+            # Process findings from either approach with validation
             if isinstance(llm_findings, list):
-                findings.extend(llm_findings)
+                for finding in llm_findings:
+                    if isinstance(finding, Finding):
+                        # Already a Finding object, add directly
+                        findings.append(finding)
+                    elif isinstance(finding, dict):
+                        try:
+                            # Convert dict to Finding object with validation
+                            findings.append(Finding(**finding))
+                        except Exception as finding_error:
+                            self._logger.warning(f"Invalid finding data, creating fallback: {finding_error}")
+                            # Create a minimal Finding object
+                            findings.append(Finding(
+                                id=finding.get('id', str(uuid.uuid4())),
+                                title=finding.get('title', 'Invalid Finding'),
+                                description=finding.get('description', str(finding)),
+                                severity=finding.get('severity', 'medium'),
+                                priority=finding.get('priority', 'P3'),
+                                source_type=finding.get('source_type', 'best_practice')
+                            ))
+                    else:
+                        self._logger.warning(f"Invalid finding type: {type(finding)}")
             else:
                 self._logger.warning(f"LLM findings is not a list: {type(llm_findings)}")
             
@@ -2149,14 +2130,64 @@ class AnalysisService:
         if not db_analysis:
             return None
         
-        # Get document title from SQL database (faster than Pinecone)
-        try:
-            from app.database import DocumentTable
-            document_record = self.db.query(DocumentTable).filter(DocumentTable.id == db_analysis.document_id).first()
-            document_title = document_record.filename if document_record else f"Document {db_analysis.document_id}"
-        except Exception as e:
-            logger.error(f"Failed to get document from SQL: {e}")
-            document_title = f"Document {db_analysis.document_id}"
+        # Get document title from analysis metadata first (fastest)
+        document_title = f"Document {db_analysis.document_id}"
+        
+        if db_analysis.analysis_metadata and isinstance(db_analysis.analysis_metadata, dict):
+            document_title = db_analysis.analysis_metadata.get('document_title', document_title)
+        
+        # If still generic title, try to get proper title
+        is_generic_title = (
+            document_title == f"Document {db_analysis.document_id}"
+            or document_title.startswith("Document url-")
+            or document_title == "URL Document"
+        )
+        
+        if is_generic_title:
+            # For URL documents, check Pinecone since they're not stored in SQL
+            if db_analysis.document_id.startswith("url-"):
+                try:
+                    if self.vector_service:
+                        pinecone_doc = None
+                        for ns in ("documents", "url-fetches", "confluence-main", "default"):
+                            pinecone_doc = await self.vector_service.get_document_by_id(
+                                db_analysis.document_id,
+                                namespace=ns,
+                                max_retries=1,
+                                retry_delay=0.1
+                            )
+                            if pinecone_doc:
+                                break
+                        
+                        if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
+                            proper_title = pinecone_doc["metadata"]["title"]
+                            document_title = proper_title
+                            
+                            # Update analysis metadata with proper title for future requests
+                            if not db_analysis.analysis_metadata:
+                                db_analysis.analysis_metadata = {}
+                            elif isinstance(db_analysis.analysis_metadata, str):
+                                import json
+                                try:
+                                    db_analysis.analysis_metadata = json.loads(db_analysis.analysis_metadata)
+                                except:
+                                    db_analysis.analysis_metadata = {}
+                            
+                            db_analysis.analysis_metadata["document_title"] = proper_title
+                            self.db.commit()
+                            
+                            logger.debug(f"Stored document title in analysis metadata for {db_analysis.document_id}: {proper_title}")
+                except Exception as pinecone_error:
+                    logger.warning(f"Failed to get title from Pinecone for {db_analysis.document_id}: {pinecone_error}")
+            else:
+                # For non-URL documents, try SQL database
+                try:
+                    from app.database import DocumentTable
+                    document_record = self.db.query(DocumentTable).filter(DocumentTable.id == db_analysis.document_id).first()
+                    if document_record and document_record.filename:
+                        document_title = document_record.filename
+                except Exception as e:
+                    logger.error(f"Failed to get document from SQL: {e}")
 
         components = db_analysis.components or []
         threats = db_analysis.threats or []
@@ -2548,3 +2579,48 @@ class AnalysisService:
         if any(keyword in name_lower for keyword in ['internal', 'private', 'intranet']):
             return 'Internal'
         return 'External'
+
+    def _safe_convert_finding(self, finding_data):
+        """Safely convert finding data to Finding object with proper validation"""
+        if isinstance(finding_data, Finding):
+            return finding_data
+        
+        if isinstance(finding_data, dict):
+            # Ensure required fields are present
+            if 'source_type' not in finding_data:
+                finding_data['source_type'] = 'best_practice'
+            if 'priority' not in finding_data:
+                finding_data['priority'] = 'P3'
+            if 'severity' not in finding_data:
+                finding_data['severity'] = 'medium'
+            if 'id' not in finding_data:
+                finding_data['id'] = str(uuid.uuid4())
+            if 'title' not in finding_data:
+                finding_data['title'] = 'Untitled Finding'
+            if 'description' not in finding_data:
+                finding_data['description'] = 'No description provided'
+            
+            try:
+                return Finding(**finding_data)
+            except Exception as finding_error:
+                self._logger.warning(f"Invalid finding data, creating fallback: {finding_error}")
+                # Create a minimal Finding object
+                return Finding(
+                    id=finding_data.get('id', str(uuid.uuid4())),
+                    title=finding_data.get('title', 'Invalid Finding'),
+                    description=finding_data.get('description', str(finding_data)),
+                    severity=finding_data.get('severity', 'medium'),
+                    priority=finding_data.get('priority', 'P3'),
+                    source_type=finding_data.get('source_type', 'best_practice')
+                )
+        
+        # Handle other types
+        self._logger.warning(f"Invalid finding type: {type(finding_data)}")
+        return Finding(
+            id=str(uuid.uuid4()),
+            title='Invalid Finding',
+            description=str(finding_data),
+            severity='medium',
+            priority='P3',
+            source_type='best_practice'
+        )
