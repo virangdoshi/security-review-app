@@ -1119,15 +1119,27 @@ async def fetch_document_by_url(request: FetchDocumentRequest):
                             'created_at': document.get('last_modified', ''),
                             'metadata': document.get('metadata', {})
                         }
-                        result = await vector_service.upsert_documents([vector_doc], namespace="documents")
-                        logger.info(f"Automatically indexed fetched document in Pinecone (documents namespace): {document['id']}")
-                        document["indexed"] = True
-                        document["indexing_stats"] = {
-                            "indexed": 1 if result else 0,
-                            "new": 1 if result else 0,
-                            "updated": 0,
-                            "storage_type": "pinecone"
-                        }
+                        try:
+                            result = await vector_service.upsert_documents([vector_doc], namespace="documents", verify=True)
+                            logger.info(f"Automatically indexed fetched document in Pinecone (documents namespace): {document['id']}")
+                            document["indexed"] = True
+                            document["indexing_stats"] = {
+                                "indexed": 1 if result else 0,
+                                "new": 1 if result else 0,
+                                "updated": 0,
+                                "storage_type": "pinecone"
+                            }
+                        except Exception as index_error:
+                            logger.warning(f"Failed to index document {document['id']} in Pinecone: {index_error}")
+                            document["indexed"] = False
+                            document["indexing_error"] = str(index_error)
+                            document["indexing_stats"] = {
+                                "indexed": 0,
+                                "new": 0,
+                                "updated": 0,
+                                "storage_type": "pinecone",
+                                "error": str(index_error)
+                            }
                         
                         # Auto-start analysis after successful indexing
                         if document.get("indexed", False):

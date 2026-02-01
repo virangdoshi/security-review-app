@@ -47,6 +47,18 @@ wheels/
 .installed.cfg
 *.egg
 
+# Virtual environments
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
 # Logs
 *.log
 logs/
@@ -68,6 +80,12 @@ htmlcov/
 build/
 dist/
 out/
+
+# Next.js
+.next/
+
+# TypeScript
+*.tsbuildinfo
 
 # Temporary files
 tmp/
