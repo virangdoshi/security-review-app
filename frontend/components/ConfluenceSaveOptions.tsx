@@ -41,7 +41,7 @@ export default function ConfluenceSaveOptions({ analysis, onSaveComplete }: Conf
 
   const loadSpaces = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/integrations/confluence-spaces`)
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/confluence/confluence-spaces`)
       if (response.ok) {
         const data = await response.json()
         setSpaces(data.spaces || [])
@@ -75,7 +75,7 @@ export default function ConfluenceSaveOptions({ analysis, onSaveComplete }: Conf
         custom_content: customNotes || undefined
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/integrations/save-to-confluence`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/confluence/save-to-confluence`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -45,7 +45,7 @@ export default function ReviewsPage() {
                     <PreviousReviews
                       darkMode={darkMode}
                       onAnalysisSelected={(analysis) => {
-                        router.push(`/review/${analysis.analysis_id}`)
+                        router.push(`/reviews/${analysis.analysis_id}`)
                       }}
                     />
                   </div>

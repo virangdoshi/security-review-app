@@ -210,7 +210,7 @@ async def get_llm_providers_status(db: Session = Depends(get_db)):
                 "name": "Google Gemini",
                 "available": True,
                 "status": "Connected",
-                "model": "gemini-2.5-pro",
+                "model": "gemini-3-pro-preview",
                 "error": None
             })
         else:

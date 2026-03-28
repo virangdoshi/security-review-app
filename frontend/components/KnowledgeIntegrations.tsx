@@ -65,11 +65,13 @@ export default function KnowledgeIntegrations() {
 
   const loadIntegrations = async () => {
     try {
-      console.log('Loading integrations from:', `${process.env.NEXT_PUBLIC_API_URL}/api/integrations`)
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/integrations`)
+      if (!response.ok) {
+        setIntegrations([])
+        return
+      }
       const data = await response.json()
-      console.log('Received integrations data:', data)
-      
+
       // Map backend data structure to frontend expected format
       const mappedIntegrations = (data.integrations || []).map((integration: any) => ({
         name: integration.integration_name,
@@ -98,10 +100,14 @@ export default function KnowledgeIntegrations() {
   const loadIndexStats = async () => {
     try {
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/integrations/index-stats`)
+      if (!response.ok) {
+        setIndexStats(null)
+        return
+      }
       const data = await response.json()
       setIndexStats(data)
     } catch (error) {
-      console.error('Failed to load index stats:', error)
+      setIndexStats(null)
     }
   }
 

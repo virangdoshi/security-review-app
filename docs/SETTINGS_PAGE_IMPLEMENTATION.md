@@ -86,7 +86,7 @@ if llm_service.gemini_client:
         "name": "Google Gemini",
         "available": True,
         "status": "Connected",
-        "model": "gemini-2.5-pro",
+        "model": "gemini-3.1-pro-preview",
         "error": None
     })
 ```
@@ -253,7 +253,7 @@ const isAvailable =
       "name": "Google Gemini",
       "available": true,
       "status": "Connected",
-      "model": "gemini-2.5-pro",
+      "model": "gemini-3.1-pro-preview",
       "error": null
     }
   ],

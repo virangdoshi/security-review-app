@@ -14,6 +14,48 @@ if [ ! -f "start-debug.sh" ]; then
     cd "$(dirname "$0")"
 fi
 
+# Cloud SQL Auth Proxy — MySQL on 127.0.0.1 (default port 3306). Override with CLOUD_SQL_INSTANCE / CLOUD_SQL_PROXY_PORT / CLOUD_SQL_CREDENTIALS.
+CLOUD_SQL_INSTANCE="${CLOUD_SQL_INSTANCE:-gen-lang-client-0110537579:us-central1:free-trial-first-project}"
+
+start_cloud_sql_proxy() {
+    local port="${CLOUD_SQL_PROXY_PORT:-3306}"
+    local creds="${CLOUD_SQL_CREDENTIALS:-./service-account.json}"
+    echo "🗄️  Starting Cloud SQL Auth Proxy ($CLOUD_SQL_INSTANCE)..."
+    if lsof -i :$port > /dev/null 2>&1; then
+        echo "✅ Port $port already in use — assuming MySQL or proxy is already running"
+        return 0
+    fi
+    if ! command -v cloud-sql-proxy &>/dev/null; then
+        echo "❌ cloud-sql-proxy not found in PATH."
+        echo "   Install: https://cloud.google.com/sql/docs/mysql/sql-proxy"
+        return 1
+    fi
+    if [[ ! -f "$creds" ]]; then
+        echo "❌ Credentials file not found: $creds"
+        echo "   Set CLOUD_SQL_CREDENTIALS or add service-account.json at project root."
+        return 1
+    fi
+    nohup cloud-sql-proxy "$CLOUD_SQL_INSTANCE" --port="$port" --credentials-file="$creds" > cloud-sql-proxy.log 2>&1 &
+    local pid=$!
+    echo "$pid" > cloud-sql-proxy.pid
+    echo "✅ Cloud SQL Auth Proxy started (PID $pid, log: cloud-sql-proxy.log)"
+    echo "⏳ Waiting for listener on port $port..."
+    local i
+    for i in $(seq 1 15); do
+        if lsof -i :$port > /dev/null 2>&1; then
+            echo "✅ Cloud SQL proxy is listening on port $port"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "❌ Cloud SQL proxy did not open port $port in time"
+    if [[ -f cloud-sql-proxy.log ]]; then
+        echo "📄 Last 20 lines of cloud-sql-proxy.log:"
+        tail -20 cloud-sql-proxy.log
+    fi
+    return 1
+}
+
 # Function to check if a service is running
 check_service() {
     local port=$1
@@ -30,6 +72,7 @@ check_service() {
 # Function to check database connections
 check_databases() {
     echo "🔍 Checking database connections..."
+    echo "   (MySQL via Cloud SQL: ensure proxy is running: ./start-cloud-sql-proxy.sh)"
     
     # Save current directory
     CURRENT_DIR=$(pwd)
@@ -49,26 +92,29 @@ check_databases() {
         source venv/bin/activate
     fi
     
-    # Test PostgreSQL
-    echo "📊 Testing PostgreSQL connection..."
+    # Test database (MySQL or PostgreSQL via DATABASE_URL in backend/.env)
+    echo "📊 Testing database connection..."
     python -c "
-import psycopg2
 import os
 from dotenv import load_dotenv
 load_dotenv()
+url = os.getenv('DATABASE_URL')
+if not url:
+    print('❌ DATABASE_URL not set in .env')
+    exit(1)
 try:
-    conn = psycopg2.connect(os.getenv('DATABASE_URL'))
-    cursor = conn.cursor()
-    cursor.execute('SELECT version();')
-    version = cursor.fetchone()[0]
-    print(f'✅ PostgreSQL: Connected - {version.split()[1]} {version.split()[2]}')
-    cursor.close()
-    conn.close()
+    from sqlalchemy import create_engine, text
+    engine = create_engine(url, connect_args={'connect_timeout': 5} if 'mysql' in url else {})
+    with engine.connect() as conn:
+        r = conn.execute(text('SELECT 1'))
+        r.fetchone()
+    kind = 'MySQL' if 'mysql' in url else 'PostgreSQL'
+    print(f'✅ {kind}: Connected')
 except Exception as e:
-    print(f'❌ PostgreSQL: Connection failed - {e}')
+    print(f'❌ Database connection failed: {e}')
     exit(1)
 " || {
-        echo "❌ PostgreSQL database connection failed!"
+        echo "❌ Database connection failed!"
         cd "$CURRENT_DIR"
         exit 1
     }
@@ -88,9 +134,7 @@ except Exception as e:
     print(f'❌ Redis: Connection failed - {e}')
     exit(1)
 " || {
-        echo "❌ Redis database connection failed!"
-        cd "$CURRENT_DIR"
-        exit 1
+        echo "⚠️  Redis connection failed (continuing without Redis)"
     }
     
     # Test Pinecone
@@ -376,8 +420,8 @@ EOF
     if [ ! -f ".env" ]; then
         echo "📝 Creating backend .env file from template..."
         cat > .env << EOF
-# Database
-DATABASE_URL=postgresql://postgres:password@localhost:5432/security_review
+# Database (MySQL via Cloud SQL Auth Proxy, port 3306)
+DATABASE_URL=mysql+pymysql://user:***REDACTED***@127.0.0.1:3306/security_review
 REDIS_URL=redis://localhost:6379
 
 # Debug Mode Configuration
@@ -757,15 +801,15 @@ error_summary() {
             ;;
         "DATABASE")
             echo "🔍 Database Troubleshooting Guide:"
-            echo "1. Check PostgreSQL: sudo systemctl status postgresql"
-            echo "2. Test connection: psql -h localhost -U postgres -d security_review"
-            echo "3. Check Redis: redis-cli ping"
-            echo "4. Verify .env configuration"
+            echo "1. Cloud SQL (MySQL): Start proxy first: ./start-cloud-sql-proxy.sh (listens on 127.0.0.1:3306)"
+            echo "2. Test connection: cd backend && source venv/bin/activate && python test_db_connection.py"
+            echo "3. Verify backend/.env has: DATABASE_URL=mysql+pymysql://user:...@127.0.0.1:3306/security_review"
+            echo "4. Check Redis: redis-cli ping"
             echo ""
             echo "📄 Common issues:"
-            echo "• Database not running - Start PostgreSQL service"
-            echo "• Wrong credentials - Check DATABASE_URL in .env"
-            echo "• Port conflicts - Default ports: 5432 (PostgreSQL), 6379 (Redis)"
+            echo "• Proxy not running - Run ./start-cloud-sql-proxy.sh before starting debug"
+            echo "• Wrong credentials - Check DATABASE_URL in backend/.env"
+            echo "• Port 3306 in use - Cloud SQL proxy uses 3306 for MySQL"
             echo ""
             ;;
     esac
@@ -782,6 +826,23 @@ error_summary() {
 cleanup() {
     echo ""
     echo "🛑 Stopping services..."
+    
+    # Stop Cloud SQL Auth Proxy if we started it
+    if [ -f "cloud-sql-proxy.pid" ]; then
+        PROXY_PID=$(cat cloud-sql-proxy.pid)
+        if kill -0 "$PROXY_PID" 2>/dev/null; then
+            echo "🛑 Stopping Cloud SQL Auth Proxy (PID: $PROXY_PID)..."
+            kill -TERM "$PROXY_PID" 2>/dev/null || true
+            sleep 1
+            if kill -0 "$PROXY_PID" 2>/dev/null; then
+                kill -KILL "$PROXY_PID" 2>/dev/null || true
+            fi
+            echo "✅ Cloud SQL Auth Proxy stopped"
+        else
+            echo "ℹ️ Cloud SQL proxy PID $PROXY_PID is not running"
+        fi
+        rm -f cloud-sql-proxy.pid
+    fi
     
     # Stop backend if it was started
     if [ -f "backend.pid" ]; then
@@ -829,6 +890,12 @@ trap cleanup SIGINT SIGTERM
 
 # Main execution
 echo "🔍 Checking current service status..."
+echo ""
+
+if ! start_cloud_sql_proxy; then
+    error_summary "DATABASE" 1
+    exit 1
+fi
 echo ""
 
 # Check if backend is already running

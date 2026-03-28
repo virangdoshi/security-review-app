@@ -326,26 +326,18 @@ class ComprehensiveVectorizationService:
         return results
     
     async def _get_recent_documents_for_review(self, limit: int = 10) -> List[str]:
-        """Get recently indexed documents for security review"""
+        """Get recently indexed documents for security review. Pinecone only (no SQL)."""
         try:
-            # Search for recent documents in vector store
-            if self.vector_service and self.vector_service.enabled:
-                recent_docs = await self.vector_service.search_similar(
-                    query="",
-                    top_k=limit,
-                    namespace="documents"
-                )
-                return [doc.get('id', '') for doc in recent_docs if doc.get('id')]
-            else:
-                # Fallback to database query
-                from app.database import DocumentTable
-                recent = self.db.query(DocumentTable)\
-                    .filter(DocumentTable.status == "uploaded")\
-                    .order_by(DocumentTable.uploaded_at.desc())\
-                    .limit(limit)\
-                    .all()
-                return [doc.id for doc in recent]
-                
+            if not self.vector_service or not self.vector_service.enabled:
+                return []
+            # List from Pinecone (list_documents_page returns one doc per document id)
+            page = await self.vector_service.list_documents_page(
+                namespace="documents",
+                skip=0,
+                limit=limit,
+                document_type_filter=None,
+            )
+            return [doc.get("id", "") for doc in page if doc.get("id")]
         except Exception as e:
             logger.error(f"Failed to get recent documents for review: {e}")
             return []
