@@ -285,7 +285,7 @@ export default function SecurityDashboard({ analysis }: SecurityDashboardProps) 
           </div>
         </div>
 
-        {/* Primary assistant: StackAI (avoids duplicating in-app chat on this page) */}
+        {/* Primary assistant: StackAI (embedded app-wide + managed-chat page) */}
         <div className="mt-6 rounded-xl border border-primary-200 bg-primary-50/80 p-6 dark:border-primary-800 dark:bg-primary-950/40">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -295,12 +295,8 @@ export default function SecurityDashboard({ analysis }: SecurityDashboardProps) 
                   Continue with the AI assistant
                 </h3>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-                  Follow-up questions are handled by our primary StackAI assistant. For optional chat grounded in{' '}
-                  <span className="font-medium">this review&apos;s</span> findings, use{' '}
-                  <Link href="/chat" className="font-medium text-primary-600 underline hover:text-primary-700 dark:text-primary-400">
-                    In-app chat
-                  </Link>
-                  .
+                  Follow-up questions use the StackAI assistant — use the chat control at the bottom-right of the app, or
+                  open the full assistant page.
                 </p>
               </div>
             </div>

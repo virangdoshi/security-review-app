@@ -44,7 +44,7 @@ export default function NavigationProvider({ children }: NavigationProviderProps
       '': 'dashboard',
       'app': 'analysis',
       'documents': 'analysis',
-      'chat': 'chat',
+      'chat': 'managed-chat',
       'managed-chat': 'managed-chat',
       'upload': 'upload',
       'search': 'search',
@@ -70,7 +70,7 @@ export default function NavigationProvider({ children }: NavigationProviderProps
       const sectionLabels: Record<string, string> = {
         'app': 'Documents',
         'documents': 'Documents',
-        'chat': 'In-app chat',
+        'chat': 'AI assistant',
         'managed-chat': 'AI assistant',
         'upload': 'Documents',
         'search': 'Documents',

@@ -101,6 +101,7 @@ export default function AnalysisPage() {
                   {currentDocument ? (
                     <AnalysisResults 
                       document={currentDocument} 
+                      existingAnalysisId={searchParams.get('analysisId')}
                       onAnalysisCompleted={handleAnalysisCompleted}
                       darkMode={darkMode}
                     />
