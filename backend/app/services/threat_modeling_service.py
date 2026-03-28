@@ -330,20 +330,17 @@ class ThreatModelingService:
             }}
             """
             
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {"role": "system", "content": "You are a cybersecurity expert specializing in PASTA threat modeling. Focus on business impact and risk assessment. Always respond with valid JSON."},
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.2
+            # Use provider-agnostic analyze_threats method for PASTA
+            threats_list, raw_result = await self.llm_service.analyze_threats(
+                components=components,
+                content=content,
+                user_id="pasta_threat_modeling"
             )
             
-            raw_result = response.choices[0].message.content
-            logger.info(f"LLM PASTA threat modeling response - Model: gpt-4o, Length: {len(raw_result)}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"PASTA threat modeling using {self.llm_service.default_provider} - Length: {len(raw_result) if raw_result else 0}")
             
-            result = json.loads(response.choices[0].message.content)
+            # Map threats to PASTA format
+            result = {"threats": [{"id": f"pasta_{i}", "title": t.title, "description": t.description, "severity": t.severity, "business_impact": "medium"} for i, t in enumerate(threats_list)]}
             threats = []
             
             for threat_data in result.get("threats", []):
@@ -416,20 +413,17 @@ class ThreatModelingService:
             }}
             """
             
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {"role": "system", "content": "You are a cybersecurity expert specializing in DREAD threat modeling. Provide quantitative risk assessment. Always respond with valid JSON."},
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.2
+            # Use provider-agnostic analyze_threats method for DREAD
+            threats_list, raw_result = await self.llm_service.analyze_threats(
+                components=components,
+                content=content,
+                user_id="dread_threat_modeling"
             )
             
-            raw_result = response.choices[0].message.content
-            logger.info(f"LLM DREAD threat modeling response - Model: gpt-4o, Length: {len(raw_result)}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"DREAD threat modeling using {self.llm_service.default_provider} - Length: {len(raw_result) if raw_result else 0}")
             
-            result = json.loads(response.choices[0].message.content)
+            # Map threats to DREAD format
+            result = {"threats": [{"id": f"dread_{i}", "title": t.title, "description": t.description, "severity": t.severity, "dread_score": 5.0} for i, t in enumerate(threats_list)]}
             threats = []
             
             for threat_data in result.get("threats", []):

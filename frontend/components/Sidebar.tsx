@@ -31,7 +31,7 @@ export default function Sidebar({ activeTab, onTabChange, currentDocument, curre
       const routeMap: Record<string, string> = {
         'upload-document': '/upload',
         'analysis': '/analysis',
-        'chat': '/chat',
+        'chat': '/managed-chat',
         'knowledge': '/integrations',
         'metrics': '/metrics',
         'settings': '/settings',
@@ -67,9 +67,9 @@ export default function Sidebar({ activeTab, onTabChange, currentDocument, curre
         },
         {
           id: 'chat' as const,
-          label: 'Chat & Follow-up',
+          label: 'AI assistant',
           icon: ChatBubbleLeftRightIcon,
-          description: 'Interactive chat for follow-up questions',
+          description: 'StackAI assistant for follow-up questions',
           disabled: !currentAnalysis
         }
       ]

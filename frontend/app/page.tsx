@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { ShieldCheckIcon, DocumentTextIcon, ChatBubbleLeftRightIcon, ChartBarIcon, ArrowUpTrayIcon, MagnifyingGlassIcon, LinkIcon } from '@heroicons/react/24/outline'
+import { ShieldCheckIcon, DocumentTextIcon, ChatBubbleLeftRightIcon, ChartBarIcon, ArrowUpTrayIcon, MagnifyingGlassIcon, LinkIcon, ArrowPathIcon } from '@heroicons/react/24/outline'
 import { useRouter } from 'next/navigation'
 import { useDarkMode } from '@/contexts/DarkModeContext'
 import Header from '@/components/Header'
@@ -22,15 +22,21 @@ export default function Home() {
     identifiedThreats: 0
   })
   const [loading, setLoading] = useState(true)
+  const [refreshingStats, setRefreshingStats] = useState(false)
 
   useEffect(() => {
     setMounted(true)
     fetchRecentAnalyses()
   }, [])
 
-  const fetchRecentAnalyses = async () => {
+  const fetchRecentAnalyses = async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true
     try {
-      setLoading(true)
+      if (silent) {
+        setRefreshingStats(true)
+      } else {
+        setLoading(true)
+      }
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/analysis/analyses`)
       if (response.ok) {
         const data = await response.json()
@@ -45,7 +51,11 @@ export default function Home() {
       console.error('Error fetching recent analyses:', error)
       setRecentAnalyses([])
     } finally {
-      setLoading(false)
+      if (silent) {
+        setRefreshingStats(false)
+      } else {
+        setLoading(false)
+      }
     }
   }
 
@@ -76,9 +86,6 @@ export default function Home() {
 
     if (mounted) {
       calculateDashboardStats()
-      // Recalculate when recent analyses change
-      const interval = setInterval(calculateDashboardStats, 10000) // Refresh every 10 seconds
-      return () => clearInterval(interval)
     }
   }, [mounted, recentAnalyses])
 
@@ -156,7 +163,7 @@ export default function Home() {
                     
                     <div className="flex justify-center">
                       <button
-                        onClick={() => router.push('/app')}
+                        onClick={() => router.push('/documents')}
                         className={`px-4 sm:px-6 py-2.5 sm:py-3 bg-gradient-to-r from-primary-500 to-primary-600 text-white rounded-md font-medium shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-300 text-sm sm:text-base hover:scale-105 hover:from-primary-600 hover:to-primary-700 active:scale-95`}
                       >
                         <span className="flex items-center gap-2">
@@ -175,6 +182,22 @@ export default function Home() {
               
               {/* Quick Stats Dashboard */}
               <div className="mb-4 sm:mb-6 lg:mb-8">
+                <div className="flex justify-end mb-2">
+                  <button
+                    type="button"
+                    onClick={() => fetchRecentAnalyses({ silent: true })}
+                    disabled={refreshingStats || loading}
+                    title="Refresh dashboard stats"
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      darkMode
+                        ? 'border-gray-600 bg-gray-800/80 text-gray-200 hover:bg-gray-700'
+                        : 'border-gray-200 bg-white/80 text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    <ArrowPathIcon className={`h-3.5 w-3.5 ${refreshingStats ? 'animate-spin' : ''}`} aria-hidden />
+                    Refresh stats
+                  </button>
+                </div>
                 <div className={`grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4`}>
                   <div className={`p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800/50 border-gray-700/50' : 'bg-white/50 border-gray-200/50'} border backdrop-blur-sm transform transition-all duration-300 hover:scale-105 hover:shadow-lg`}>
                     <div className="flex items-center justify-between mb-2">

@@ -98,7 +98,7 @@ const AnalysisCard = memo(({
         {/* Action Buttons - simplified and useful */}
         <div className="flex items-center space-x-3 ml-6 flex-shrink-0">
           <Link
-            href={`/review/${analysis.analysis_id}`}
+            href={`/reviews/${analysis.analysis_id}`}
             target="_blank"
             rel="noopener noreferrer"
             className={`flex items-center px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
@@ -162,7 +162,8 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
   
   // Pagination
   const [currentPage, setCurrentPage] = useState(1)
-  const [pageSize] = useState(15) // Increased for better UX with list layout
+  const [pageSize] = useState(15)
+  const [totalCount, setTotalCount] = useState(0)
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -176,26 +177,45 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
       : 0
   }), [analyses])
 
-  // ULTRA-FAST fetch with larger page size for list layout
-  const fetchAnalyses = useCallback(async () => {
+  // Paginated fetch with 15 items per page using proper API
+  const fetchAnalyses = useCallback(async (page: number = 1) => {
     try {
       setLoading(true)
       setError(null)
 
-      // Fetch larger page size for list layout (more items visible)
-      const response = await fetch(`${apiBaseUrl}/api/analysis/analyses?skip=0&limit=30`)
+      const fetchLimit = 15
+      const skip = (page - 1) * fetchLimit
+      
+      // Fetch data with pagination metadata
+      const response = await fetch(`${apiBaseUrl}/api/analysis/analyses?skip=${skip}&limit=${fetchLimit}`)
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status}`)
       
       const data = await response.json()
+      
+      // Handle new API response format
       const parsedAnalyses = Array.isArray(data) ? data : (data.analyses || [])
+      const totalCount = data.total_count || parsedAnalyses.length
+      const totalPages = data.total_pages || Math.ceil(totalCount / fetchLimit)
+      
       setAnalyses(parsedAnalyses)
-      setCurrentPage(1)
+      setCurrentPage(page)
+      setTotalCount(totalCount)
+      
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load analyses')
     } finally {
       setLoading(false)
     }
   }, [apiBaseUrl])
+
+  // Handler functions for button clicks
+  const handleRefresh = useCallback(() => {
+    fetchAnalyses(1)
+  }, [fetchAnalyses])
+
+  const handlePageChange = useCallback((newPage: number) => {
+    fetchAnalyses(newPage)
+  }, [fetchAnalyses])
 
   useEffect(() => {
     fetchAnalyses()
@@ -265,12 +285,9 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
     }, 1000)
   }, [])
 
-  // Simple pagination - no calculations
-  const totalPages = Math.ceil(filteredAnalyses.length / pageSize)
-  const paginatedAnalyses = filteredAnalyses.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize
-  )
+  // Simple pagination - use fetched analyses directly
+  const totalPages = Math.ceil(totalCount / pageSize)
+  const paginatedAnalyses = analyses.slice(0, pageSize) // Show only current page data
 
   const handleDeleteAnalysis = async (analysisId: string) => {
     if (!confirm('Delete this security review?')) return
@@ -306,7 +323,7 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
         <div className="text-center">
           <ExclamationTriangleIcon className="h-12 w-12 text-red-500 mx-auto mb-4" />
           <p className="text-red-500 mb-2">{error}</p>
-          <button onClick={fetchAnalyses} className="btn-primary btn-sm">Retry</button>
+          <button onClick={handleRefresh} className="btn-primary btn-sm">Retry</button>
         </div>
       </div>
     )
@@ -319,10 +336,10 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
         <div className="mb-6">
           <div className="flex items-center justify-between mb-4">
             <h1 className={`text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Security Reviews ({filteredAnalyses.length})
+              Security Reviews ({(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, totalCount)} of {totalCount})
             </h1>
             <button 
-              onClick={fetchAnalyses} 
+              onClick={handleRefresh}
               className={`flex items-center px-4 py-2 text-sm font-medium rounded-lg border transition-all duration-200 hover:shadow-md ${
                 darkMode 
                   ? 'bg-blue-600 text-white hover:bg-blue-700 border-blue-600' 
@@ -431,16 +448,19 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
           </div>
         ) : (
           <>
-            {/* Fast Pagination Info */}
+            {/* Pagination Info */}
             <div className={`mb-4 p-3 rounded-lg border ${
               darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
             }`}>
               <div className="flex items-center justify-between">
                 <span className={`text-sm ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
-                  Showing {paginatedAnalyses.length} of {filteredAnalyses.length} reviews
+                  {analyses.length < pageSize 
+                    ? `Page ${currentPage}: Last ${analyses.length} reviews (of ${totalCount} total)`
+                    : `Page ${currentPage}: ${analyses.length} reviews (of ${totalCount} total)`
+                  }
                 </span>
                 <span className={`text-sm font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                  Page {currentPage} of {totalPages}
+                  {currentPage} of {Math.ceil(totalCount / pageSize)} pages
                 </span>
               </div>
             </div>
@@ -459,14 +479,14 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
               ))}
             </div>
 
-            {/* Fast Pagination */}
-            {totalPages > 1 && (
+            {/* Pagination Controls */}
+            {Math.ceil(totalCount / pageSize) > 1 && (
               <div className={`mt-6 flex items-center justify-between p-3 rounded-lg border ${
                 darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
               }`}>
                 <div className="flex items-center space-x-2">
                   <button
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    onClick={() => handlePageChange(Math.max(1, currentPage - 1))}
                     disabled={currentPage === 1}
                     className={`px-3 py-1 rounded border text-sm ${
                       currentPage === 1 ? 'opacity-50 cursor-not-allowed' : ''
@@ -476,8 +496,9 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
                   </button>
                   
                   <div className="flex items-center space-x-1">
-                    {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                    {Array.from({ length: Math.min(5, Math.ceil(totalCount / pageSize)) }, (_, i) => {
                       let pageNum = i + 1
+                      const totalPages = Math.ceil(totalCount / pageSize)
                       if (totalPages > 5 && currentPage > 3) {
                         pageNum = currentPage - 2 + i
                       }
@@ -486,7 +507,7 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
                       return (
                         <button
                           key={pageNum}
-                          onClick={() => setCurrentPage(pageNum)}
+                          onClick={() => handlePageChange(pageNum)}
                           className={`px-3 py-1 rounded border text-sm ${
                             currentPage === pageNum
                               ? 'bg-blue-600 text-white border-blue-600'
@@ -502,10 +523,10 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
                   </div>
                   
                   <button
-                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                    disabled={currentPage === totalPages}
+                    onClick={() => handlePageChange(Math.min(Math.ceil(totalCount / pageSize), currentPage + 1))}
+                    disabled={currentPage === Math.ceil(totalCount / pageSize)}
                     className={`px-3 py-1 rounded border text-sm ${
-                      currentPage === totalPages ? 'opacity-50 cursor-not-allowed' : ''
+                      currentPage === Math.ceil(totalCount / pageSize) ? 'opacity-50 cursor-not-allowed' : ''
                     }`}
                   >
                     Next
@@ -513,7 +534,7 @@ export default function PreviousReviews({ darkMode, onAnalysisSelected }: Previo
                 </div>
                 
                 <span className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-                  {filteredAnalyses.length} total
+                  {totalCount} total reviews
                 </span>
               </div>
             )}

@@ -1,3 +1,6 @@
+import asyncio
+import base64
+import gzip
 import json
 import os
 import re
@@ -6,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from app.database import AnalysisTable
+from app.database import AnalysisTable, UserSettingsTable
 from app.logging_config import get_request_aware_logger, log_performance
 from app.models import (AnalysisResponse, Component, DetailedRisk, Finding,
                         GapAnalysis, Priority, SourceType, Threat)
@@ -153,10 +156,12 @@ class AnalysisService:
         self.vector_service = None
         try:
             if os.getenv("PINECONE_API_KEY"):
-                self.vector_service = VectorService()
+                # Pass LLMService to VectorService for embeddings
+                self.vector_service = VectorService(llm_service=self.llm_service)
                 logger.debug("VectorService initialized in AnalysisService", {
                     'instance_id': self._instance_id,
-                    'image_processor_available': getattr(self.vector_service, 'image_processor_available', False)
+                    'image_processor_available': getattr(self.vector_service, 'image_processor_available', False),
+                    'embedding_provider': self.llm_service.default_provider if self.llm_service else 'none'
                 })
         except Exception as e:
             logger.warning("Vector service unavailable, continuing without vector search", {
@@ -211,16 +216,20 @@ class AnalysisService:
             # Get user's API keys
             openai_key = await ApiKeyService.get_latest_api_key(self.user_id, "openai")
             anthropic_key = await ApiKeyService.get_latest_api_key(self.user_id, "anthropic")
+            gemini_key = await ApiKeyService.get_latest_api_key(self.user_id, "gemini")
             
             # Initialize LLM service with user keys
             self.llm_service = LLMService(
                 user_openai_key=openai_key,
-                user_anthropic_key=anthropic_key
+                user_anthropic_key=anthropic_key,
+                user_gemini_key=gemini_key
             )
             
             logger.info(f"LLM service initialized for user {self.user_id}", {
                 'has_openai_key': bool(openai_key),
-                'has_anthropic_key': bool(anthropic_key)
+                'has_anthropic_key': bool(anthropic_key),
+                'has_gemini_key': bool(gemini_key),
+                'default_provider': getattr(self.llm_service, 'default_provider', None)
             })
             
         except Exception as e:
@@ -238,6 +247,7 @@ class AnalysisService:
     ) -> AnalysisResponse:
         """Perform comprehensive security analysis on a document (depth-focused)"""
         start_time = datetime.utcnow()
+        step_start = start_time
         
         # Disable one-shot optimization for comprehensive analysis
         use_one_shot = os.getenv("USE_ONE_SHOT_OPTIMIZATION", "false").lower() == "true"
@@ -278,30 +288,25 @@ class AnalysisService:
                 'error': str(e)
             })
         
-        # Fetch document object for metadata from SQL (faster than Pinecone)
+        # Fetch document metadata from Pinecone only (no SQL)
         try:
-            from app.database import DocumentTable
-            document_record = self.db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
-            
-            if document_record:
+            doc = await self.document_service.get_document(document_id)
+            if doc:
                 document = type('Document', (), {
-                    'filename': document_record.filename,
-                    'id': document_record.id
+                    'filename': doc.filename,
+                    'id': doc.id
                 })()
-                self._logger.debug("Retrieved document metadata from SQL", {
+                self._logger.debug("Retrieved document metadata from Pinecone", {
                     'document_id': document_id,
                     'filename': document.filename
                 })
             else:
-                self._logger.warning("Document record not found in SQL database", {
-                    'document_id': document_id
-                })
                 document = type('Document', (), {
                     'filename': f'Document {document_id}',
                     'id': document_id
                 })()
         except Exception as e:
-            self._logger.error(f"Failed to get document from SQL: {e}", {
+            self._logger.error(f"Failed to get document from Pinecone: {e}", {
                 'document_id': document_id,
                 'error': str(e),
                 'error_type': type(e).__name__
@@ -317,6 +322,38 @@ class AnalysisService:
             })
             
             await self._ensure_llm_service()
+
+            # Apply provider from DB (user selection in UI) so analysis uses chosen LLM
+            try:
+                setting = self.db.query(UserSettingsTable).filter(
+                    UserSettingsTable.user_id == "default",
+                    UserSettingsTable.setting_key == "llm_provider"
+                ).first()
+                if setting and setting.setting_value:
+                    chosen = setting.setting_value.strip().lower()
+                    if chosen in ("openai", "anthropic", "gemini"):
+                        has_client = (chosen == "openai" and self.llm_service.openai_client) or (
+                            chosen == "anthropic" and self.llm_service.anthropic_client) or (
+                            chosen == "gemini" and self.llm_service.gemini_client)
+                        if has_client:
+                            self.llm_service.default_provider = chosen
+                            self._logger.info("Using LLM provider from settings", {
+                                'analysis_id': analysis_id,
+                                'provider': chosen
+                            })
+            except Exception as e:
+                self._logger.warning("Could not read llm_provider from settings", {
+                    'analysis_id': analysis_id,
+                    'error': str(e)
+                })
+
+            self._logger.info("LLM service ready", {
+                'analysis_id': analysis_id,
+                'default_provider': getattr(self.llm_service, 'default_provider', None),
+                'default_model': getattr(self.llm_service, 'default_model', None),
+                'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
+            })
+            step_start = datetime.utcnow()
             
             if self.threat_modeling_service:
                 self.threat_modeling_service.llm_service = self.llm_service
@@ -336,8 +373,17 @@ class AnalysisService:
             self._logger.info("Document content extracted successfully", {
                 'analysis_id': analysis_id,
                 'content_length': len(content),
-                'content_preview': content[:200] + "..." if len(content) > 200 else content
+                'content_preview': content[:200] + "..." if len(content) > 200 else content,
+                'full_document_passed': True,
             })
+
+            self._logger.info("Document content ready", {
+                'analysis_id': analysis_id,
+                'document_id': document_id,
+                'content_length': len(content),
+                'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
+            })
+            step_start = datetime.utcnow()
             
             if trace_enabled:
                 self._logger.info("Document content fetched (trace)", {
@@ -355,6 +401,11 @@ class AnalysisService:
             
             # Choose analysis approach based on environment
             analysis_approach = os.getenv("ANALYSIS_APPROACH", "hybrid").lower()
+
+            self._logger.info("Analysis approach selected", {
+                'analysis_id': analysis_id,
+                'analysis_approach': analysis_approach
+            })
             
             if analysis_approach == "hybrid":
                 # Stage 1-2: Perform hybrid security analysis (2 LLM calls)
@@ -363,7 +414,12 @@ class AnalysisService:
                 comprehensive_results = await hybrid_analyzer.perform_hybrid_analysis(
                     content, self.user_id
                 )
-                # Extract components from hybrid results (included in single prompt)
+                self._logger.info("Stage 1-2 completed", {
+                    'analysis_id': analysis_id,
+                    'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
+                })
+                step_start = datetime.utcnow()
+                # Extract components: analyze_security does not return "components", so get them via LLM (same as OpenAI/non-hybrid path)
                 components_data = comprehensive_results.get("comprehensive_analysis", {}).get("components", [])
                 components = []
                 for comp_data in components_data:
@@ -379,12 +435,22 @@ class AnalysisService:
                         technologies=comp_data.get('technologies', [])
                     )
                     components.append(component)
-                self._logger.info(f"Hybrid analysis extracted {len(components)} components")
+                if not components:
+                    self._logger.info("Hybrid: no components from security call, extracting components via LLM (parity with non-hybrid)")
+                    components = await extract_components_comprehensive(self.llm_service, content)
+                self._logger.info(f"Hybrid analysis: {len(components)} components")
             else:
                 # Stage 1: Extract components using LLM-based analysis (for non-hybrid approaches)
                 self._logger.info("Stage 1: Extracting system components")
                 components = await extract_components_comprehensive(self.llm_service, content)
                 self._logger.info(f"Extracted {len(components)} components")
+
+                self._logger.info("Stage 1 completed", {
+                    'analysis_id': analysis_id,
+                    'components_count': len(components),
+                    'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
+                })
+                step_start = datetime.utcnow()
                 
                 if analysis_approach == "optimized":
                     # Stage 2-3: Perform optimized security analysis (3 LLM calls)
@@ -393,6 +459,11 @@ class AnalysisService:
                     comprehensive_results = await optimized_analyzer.perform_optimized_analysis(
                         components, content, self.user_id
                     )
+                    self._logger.info("Stage 2-3 completed", {
+                        'analysis_id': analysis_id,
+                        'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
+                    })
+                    step_start = datetime.utcnow()
                 else:
                     # Stage 2-7: Perform comprehensive security analysis (53+ LLM calls)
                     self._logger.info("Stage 2-7: Running comprehensive security analysis (53+ LLM calls)")
@@ -400,6 +471,11 @@ class AnalysisService:
                     comprehensive_results = await comprehensive_analyzer.perform_comprehensive_analysis(
                         components, content, self.user_id
                     )
+                    self._logger.info("Stage 2-7 completed", {
+                        'analysis_id': analysis_id,
+                        'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
+                    })
+                    step_start = datetime.utcnow()
             
             # Extract findings and threats from comprehensive analysis
             if analysis_approach == "hybrid":
@@ -482,20 +558,20 @@ class AnalysisService:
                     if gap.get('compliance_status') == 'partial'
                 ],
                 security_gaps=[
-                    f.get('title', '') for f in findings[:5]
-                    if f.get('severity') in ['critical', 'high']
+                    self._finding_value(f, 'title', '') for f in findings[:5]
+                    if self._finding_value(f, 'severity') in ['critical', 'high']
                 ]
             )
             
             # Create comprehensive summary
-            critical_count = risk_metrics.get('critical_count', len([f for f in findings if f.get('severity') == 'critical']))
-            high_count = risk_metrics.get('high_count', len([f for f in findings if f.get('severity') == 'high']))
-            medium_count = risk_metrics.get('medium_count', len([f for f in findings if f.get('severity') == 'medium']))
-            low_count = risk_metrics.get('low_count', len([f for f in findings if f.get('severity') == 'low']))
+            critical_count = risk_metrics.get('critical_count', len([f for f in findings if self._finding_value(f, 'severity') == 'critical']))
+            high_count = risk_metrics.get('high_count', len([f for f in findings if self._finding_value(f, 'severity') == 'high']))
+            medium_count = risk_metrics.get('medium_count', len([f for f in findings if self._finding_value(f, 'severity') == 'medium']))
+            low_count = risk_metrics.get('low_count', len([f for f in findings if self._finding_value(f, 'severity') == 'low']))
             
             summary = {
-                "executive_summary": f"Comprehensive security analysis completed for {document.filename}. Analyzed using OWASP Top 10, MITRE ATT&CK, NIST CSF, and CIS Controls. Found {len(findings)} security findings, {len(threats)} threats, and {len(compliance_gaps)} compliance gaps across {len(comprehensive_results.get('stages_completed', []))} analysis stages.",
-                "key_findings": [f.get('title', '') for f in findings[:10]],
+                "executive_summary": f"Comprehensive security analysis completed for {document.filename}. Analyzed using OWASP Top 10, MITRE ATT&CK, NIST CSF, and CIS Controls. Found {len(findings)} OWASP/LLM security findings, {len(threats)} MITRE ATT&CK threats, and {len(compliance_gaps)} NIST/CIS compliance gaps across {len(comprehensive_results.get('stages_completed', []))} analysis stages.",
+                "key_findings": [self._finding_value(f, 'title', '') for f in findings[:10]],
                 "risk_overview": {
                     "critical_count": critical_count,
                     "high_count": high_count,
@@ -591,11 +667,15 @@ class AnalysisService:
             completed_at = datetime.utcnow()
             total_duration = (completed_at - start_time).total_seconds()
             
+            # Parse structured error for user-friendly message
+            user_friendly_error = self._parse_llm_error(e)
+            
             self._logger.error("=== SECURITY ANALYSIS FAILED ===", {
                 'analysis_id': analysis_id,
                 'document_id': document_id,
                 'error': str(e),
                 'error_type': type(e).__name__,
+                'user_friendly_error': user_friendly_error,
                 'duration_seconds': total_duration,
                 'completed_at': completed_at.isoformat(),
                 'stack_trace': traceback.format_exc()
@@ -621,34 +701,49 @@ class AnalysisService:
                     'error': str(db_err)
                 })
             
-            # Return error response
-            error_response = AnalysisResponse(
-                analysis_id=analysis_id,
-                document_id=document_id,
-                document_title=document.filename if document else "Unknown",
-                timestamp=datetime.utcnow(),
-                status="failed",
-                components=[],
-                threats=[],
-                findings=[Finding(
-                    id=str(uuid.uuid4()),
-                    title="Analysis Error",
-                    description=f"Analysis failed: {str(e)}",
-                    severity="high",
-                    priority=Priority.P0,
-                    source_type=SourceType.INTERNAL_MANDATORY
-                )],
-                detailed_risks=[],
-                gap_analysis=GapAnalysis(
-                    missing_information=[],
-                    unclear_requirements=[],
-                    security_gaps=[f"Analysis error: {str(e)}"]
-                ),
-                summary={"executive_summary": f"Analysis failed due to: {str(e)}", "key_findings": [], "risk_overview": {"critical_count": 0, "high_count": 1, "medium_count": 0, "low_count": 0, "overall_risk_level": "high"}, "compliance_status": {"compliant_areas": [], "non_compliant_areas": ["Analysis process"], "overall_status": "non_compliant"}},
-                confidence_score=0.0,
-                analysis_metadata={"analysis_version": "2.1.0", "frameworks_used": [], "analysis_duration": total_duration, "reviewer_confidence": "Low"},
-                raw_llm_output=f"Analysis failed: {str(e)}"
-            )
+            # Create user-friendly error response
+            error_response = {
+                "executive_summary": f"Analysis failed due to: {user_friendly_error}",
+                "key_findings": [],
+                "risk_overview": {
+                    "critical_count": 0,
+                    "high_count": 0,
+                    "medium_count": 0,
+                    "low_count": 0,
+                    "overall_risk_level": "high"
+                },
+                "compliance_status": {
+                    "compliant_areas": [],
+                    "non_compliant_areas": ["Analysis process"],
+                    "overall_status": "non_compliant"
+                },
+                "components": [],
+                "threats": [],
+                "findings": [{
+                    "id": "analysis-error",
+                    "title": "Analysis Error",
+                    "description": f"Analysis failed: {user_friendly_error}",
+                    "severity": "high",
+                    "category": "system",
+                    "recommendation": self._get_error_recommendation(user_friendly_error),
+                    "confidence": 0.0,
+                    "source": "system"
+                }],
+                "detailed_risks": [],
+                "gap_analysis": {
+                    "missing_information": [],
+                    "unclear_requirements": [],
+                    "security_gaps": [f"Analysis error: {user_friendly_error}"]
+                },
+                "confidence_score": 0.0,
+                "analysis_metadata": {
+                    "analysis_version": "2.1.0",
+                    "frameworks_used": [],
+                    "analysis_duration": total_duration,
+                    "reviewer_confidence": "Low",
+                    "error_details": user_friendly_error
+                }
+            }
             
             # Save error response
             try:
@@ -658,8 +753,10 @@ class AnalysisService:
                     'analysis_id': analysis_id,
                     'persist_error': str(persist_err)
                 })
-            
-            raise error_response
+
+            # Never raise non-Exception objects (e.g., dict), it causes:
+            # "exceptions must derive from BaseException"
+            raise RuntimeError(user_friendly_error)
 
     async def _collect_minimal_context(self) -> List[Dict[str, Any]]:
         """Collect minimal context for one-shot analysis"""
@@ -1168,13 +1265,8 @@ class AnalysisService:
                 
         except Exception as extract_error:
             self._logger.error(f"Error extracting LLM results: {extract_error}")
-            # Ensure we have some findings even if extraction fails
-            if not findings:
-                fallback_findings = self._generate_fallback_findings(components, content)
-                findings.extend(fallback_findings)
-            
-            # Create raw output for extraction error
-            raw_output = f"Error extracting LLM results: {extract_error}\n\nGenerated {len(findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in findings])
+            # Do not fabricate fallback findings. Persist/propagate the failure.
+            raw_output = f"Error extracting LLM results: {extract_error}"
                 
             # Log results safely
             self._logger.info(f"LLM analysis generated {len(findings)} findings")
@@ -1188,13 +1280,9 @@ class AnalysisService:
                 
         except Exception as e:
             self._logger.warning(f"LLM security analysis failed: {str(e)}")
-            # Generate fallback findings based on components and basic security principles
-            fallback_findings = self._generate_fallback_findings(components, content)
-            findings.extend(fallback_findings)
-            self._logger.info(f"Generated {len(fallback_findings)} fallback findings")
-            
-            # Provide raw output indicating fallback analysis was used
-            raw_output = f"LLM Analysis Failed. Error: {str(e)}\n\nFallback analysis was performed using basic security principles.\nGenerated {len(fallback_findings)} findings:\n" + "\n".join([f"- {finding.title}: {finding.description}" for finding in fallback_findings])
+            # Do not fabricate fallback findings. Propagate failure so analysis is marked failed.
+            raw_output = f"LLM Analysis Failed. Error: {str(e)}"
+            raise
         
         return findings, document_summary, raw_output
 
@@ -2052,6 +2140,12 @@ class AnalysisService:
                 "detailed_risks_dict_count": len(detailed_risks_dict)
             })
 
+            # Always persist document_title in analysis_metadata so list_analyses shows real titles
+            meta = dict(analysis.analysis_metadata or {})
+            doc_title = getattr(analysis, "document_title", None) or meta.get("document_title")
+            if doc_title and doc_title not in (f"Document {analysis.document_id}", "URL Document", ""):
+                meta["document_title"] = doc_title
+
             if existing:
                 self._logger.info("Updating existing analysis record", {
                     "analysis_id": analysis.analysis_id
@@ -2059,7 +2153,7 @@ class AnalysisService:
                 
                 existing.document_id = analysis.document_id
                 existing.timestamp = analysis.timestamp
-                existing.status = "completed"
+                existing.status = analysis.status or existing.status or "pending"
                 existing.components = components_dict
                 existing.threats = threats_dict
                 existing.findings = findings_dict
@@ -2067,8 +2161,9 @@ class AnalysisService:
                 existing.gap_analysis = gap_analysis_dict
                 existing.summary = analysis.summary or {}
                 existing.confidence_score = analysis.confidence_score
-                existing.analysis_metadata = analysis.analysis_metadata or {}
-                existing.completed_at = datetime.utcnow()
+                existing.analysis_metadata = meta
+                if (analysis.status or "").lower() in {"completed", "failed"}:
+                    existing.completed_at = datetime.utcnow()
                 
             else:
                 self._logger.info("Creating new analysis record", {
@@ -2079,7 +2174,7 @@ class AnalysisService:
                     id=analysis.analysis_id,
                     document_id=analysis.document_id,
                     timestamp=analysis.timestamp,
-                    status="completed",
+                    status=analysis.status or "pending",
                     components=components_dict,
                     threats=threats_dict,
                     findings=findings_dict,
@@ -2087,8 +2182,8 @@ class AnalysisService:
                     gap_analysis=gap_analysis_dict,
                     summary=analysis.summary or {},
                     confidence_score=analysis.confidence_score,
-                    analysis_metadata=analysis.analysis_metadata or {},
-                    completed_at=datetime.utcnow()
+                    analysis_metadata=meta,
+                    completed_at=datetime.utcnow() if (analysis.status or "").lower() in {"completed", "failed"} else None
                 )
                 self.db.add(db_analysis)
 
@@ -2102,6 +2197,75 @@ class AnalysisService:
                 "confidence_score": analysis.confidence_score,
                 "operation": "update" if existing else "create"
             })
+
+            # Index in Pinecone for semantic search (non-blocking; do not fail save)
+            if self.vector_service and getattr(self.vector_service, "enabled", False):
+                try:
+                    summary = analysis.summary or {}
+                    exec_summary = (summary.get("executive_summary") or "") if isinstance(summary, dict) else ""
+                    risk_overview = summary.get("risk_overview") if isinstance(summary, dict) else {}
+                    overall_risk = (risk_overview.get("overall_risk_level") or "unknown") if isinstance(risk_overview, dict) else "unknown"
+                    findings_text = " ".join(
+                        (f.title or "") + " " + (f.description or "")
+                        for f in (analysis.findings or [])
+                    )[:8000]
+                    text_to_embed = (exec_summary + " " + findings_text).strip() or f"Analysis {analysis.analysis_id}"
+                    doc_title = (analysis.analysis_metadata or {}).get("document_title") if isinstance(analysis.analysis_metadata, dict) else ""
+                    meta = {
+                        "analysis_id": analysis.analysis_id,
+                        "document_id": analysis.document_id,
+                        "timestamp": analysis.timestamp.isoformat() if hasattr(analysis.timestamp, "isoformat") else str(analysis.timestamp),
+                        "status": analysis.status or "pending",
+                        "overall_risk_level": overall_risk,
+                        "document_title": doc_title or analysis.document_id,
+                        "executive_summary": (exec_summary or "")[:3000],
+                        "finding_count": len(analysis.findings or []),
+                        "component_count": len(analysis.components or []),
+                    }
+                    # Store full analysis as gzip+base64 in metadata when under Pinecone limit (~36KB to stay under 40KB total)
+                    try:
+                        def _serialize(obj: Any) -> Any:
+                            if hasattr(obj, "model_dump"):
+                                d = obj.model_dump()
+                                for k, v in list(d.items()):
+                                    d[k] = _serialize(v)
+                                return d
+                            if isinstance(obj, dict):
+                                return {k: _serialize(v) for k, v in obj.items()}
+                            if isinstance(obj, list):
+                                return [_serialize(x) for x in obj]
+                            if isinstance(obj, datetime):
+                                return obj.isoformat()
+                            return obj
+                        analysis_dict = _serialize(analysis)
+                        payload_json = json.dumps(analysis_dict, default=str)
+                        payload_gz = base64.b64encode(gzip.compress(payload_json.encode("utf-8"))).decode("ascii")
+                        if len(payload_gz) < 36000:
+                            meta["analysis_payload_gz"] = payload_gz
+                    except Exception as payload_err:
+                        self._logger.debug("Could not attach full analysis payload to Pinecone: %s", payload_err)
+                    await self.vector_service.upsert_analysis(
+                        analysis_id=analysis.analysis_id,
+                        document_id=analysis.document_id,
+                        text_to_embed=text_to_embed,
+                        metadata=meta,
+                    )
+                    # Replace finding vectors (delete old so updates don't accumulate stale findings)
+                    try:
+                        await self.vector_service.delete_analysis_findings(analysis.analysis_id)
+                    except Exception:
+                        pass
+                    if analysis.findings:
+                        try:
+                            await self.vector_service.upsert_analysis_findings(
+                                analysis_id=analysis.analysis_id,
+                                document_id=analysis.document_id,
+                                findings=analysis.findings,
+                            )
+                        except Exception as findings_err:
+                            self._logger.warning("Pinecone analysis findings upsert failed (non-fatal): %s", findings_err)
+                except Exception as idx_err:
+                    self._logger.warning("Pinecone analysis index upsert failed (non-fatal): %s", idx_err)
             
         except Exception as e:
             self._logger.error(f"❌ Failed to save analysis to database", {
@@ -2180,14 +2344,13 @@ class AnalysisService:
                 except Exception as pinecone_error:
                     logger.warning(f"Failed to get title from Pinecone for {db_analysis.document_id}: {pinecone_error}")
             else:
-                # For non-URL documents, try SQL database
+                # Pinecone only: get document title for non-URL docs
                 try:
-                    from app.database import DocumentTable
-                    document_record = self.db.query(DocumentTable).filter(DocumentTable.id == db_analysis.document_id).first()
-                    if document_record and document_record.filename:
-                        document_title = document_record.filename
+                    doc = await self.document_service.get_document(db_analysis.document_id)
+                    if doc and doc.filename:
+                        document_title = doc.filename
                 except Exception as e:
-                    logger.error(f"Failed to get document from SQL: {e}")
+                    logger.debug(f"Failed to get document title from Pinecone: {e}")
 
         components = db_analysis.components or []
         threats = db_analysis.threats or []
@@ -2292,78 +2455,74 @@ class AnalysisService:
             "confidence_score": analysis.confidence_score
         }
 
+    async def get_analyses_count(self) -> int:
+        """Get total count of all analyses"""
+        try:
+            from app.database import AnalysisTable
+            
+            # Use efficient count query
+            count = self.db.query(AnalysisTable).count()
+            return count
+            
+        except Exception as e:
+            self._logger.error(f"Failed to get analyses count: {e}")
+            return 0
+
     async def list_analyses(self, skip: int = 0, limit: int = 50) -> List[AnalysisResponse]:
-        """List all analyses - OPTIMIZED version with proper indexing and no Pinecone fallbacks"""
-        # Use indexed query with proper ordering for fast pagination
-        from app.database import DocumentTable
-        
-        # OPTIMIZED: Use indexed columns and avoid expensive joins when possible
+        """List all analyses. Titles from analysis_metadata; resolve missing in parallel and cache."""
         db_analyses = (self.db.query(AnalysisTable)
                       .order_by(AnalysisTable.timestamp.desc())  # Uses idx_analyses_timestamp_desc
                       .offset(skip)
                       .limit(limit)
                       .all())
 
-        analyses = []
-        for analysis in db_analyses:
-            # FAST: Use document title from analysis metadata if available, avoid Pinecone calls
+        # Resolve document_title for each row (from cache or generic)
+        title_by_idx: Dict[int, str] = {}
+        generic_indices: List[int] = []
+        for i, analysis in enumerate(db_analyses):
             document_title = f"Document {analysis.document_id}"
-            
-            # Try to get title from analysis metadata first (fastest)
             if analysis.analysis_metadata and isinstance(analysis.analysis_metadata, dict):
-                document_title = analysis.analysis_metadata.get('document_title', document_title)
-
-            is_generic_title = (
+                document_title = analysis.analysis_metadata.get("document_title", document_title)
+            title_by_idx[i] = document_title
+            is_generic = (
                 document_title == f"Document {analysis.document_id}"
                 or document_title.startswith("Document url-")
                 or document_title == "URL Document"
             )
-            
-            # Fallback to SQL join only if needed (still faster than Pinecone)
-            if is_generic_title:
-                try:
-                    document = self.db.query(DocumentTable).filter(DocumentTable.id == analysis.document_id).first()
-                    if document:
-                        document_title = document.filename
-                    else:
-                        # For URL documents not found in SQL, check Pinecone for the title
-                        if analysis.document_id.startswith("url-") and self.vector_service:
-                            try:
-                                pinecone_doc = None
-                                for ns in ("documents", "url-fetches", "confluence-main", "default"):
-                                    pinecone_doc = await self.vector_service.get_document_by_id(
-                                        analysis.document_id,
-                                        namespace=ns,
-                                        max_retries=1,
-                                        retry_delay=0.1
-                                    )
-                                    if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
-                                        break
+            if is_generic:
+                generic_indices.append(i)
 
-                                if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
-                                    document_title = pinecone_doc["metadata"]["title"]
-                                    logger.debug(
-                                        f"Retrieved document title from Pinecone for {analysis.document_id}: {document_title}"
-                                    )
-                                    
-                                    # Store the title in analysis metadata to prevent future Pinecone lookups
-                                    if not analysis.analysis_metadata:
-                                        analysis.analysis_metadata = {"document_title": document_title}
-                                    elif isinstance(analysis.analysis_metadata, dict):
-                                        analysis.analysis_metadata["document_title"] = document_title
-                                    
-                                    # Commit the metadata update to SQL
-                                    try:
-                                        self.db.commit()
-                                        logger.debug(f"Stored document title in analysis metadata for {analysis.document_id}")
-                                    except Exception as commit_error:
-                                        logger.debug(f"Could not commit metadata update: {commit_error}")
-                                        
-                            except Exception as pinecone_error:
-                                logger.debug(f"Could not get document title from Pinecone: {pinecone_error}")
-                except Exception as e:
-                    logger.debug(f"Could not get document title from SQL: {e}")
-            
+        # Resolve generic titles in parallel (one batch of Pinecone lookups)
+        if generic_indices and self.document_service:
+            doc_ids = [db_analyses[i].document_id for i in generic_indices]
+            try:
+                resolved = await asyncio.gather(
+                    *[self.document_service.get_document(doc_id) for doc_id in doc_ids],
+                    return_exceptions=True,
+                )
+                for idx, doc_or_err in zip(generic_indices, resolved):
+                    if isinstance(doc_or_err, Exception):
+                        continue
+                    doc = doc_or_err
+                    if doc and getattr(doc, "filename", None):
+                        title_by_idx[idx] = doc.filename
+                        # Cache in DB so next list is fast
+                        ra = db_analyses[idx]
+                        meta = dict(ra.analysis_metadata or {})
+                        meta["document_title"] = doc.filename
+                        ra.analysis_metadata = meta
+                if generic_indices:
+                    try:
+                        self.db.commit()
+                    except Exception:
+                        pass
+            except Exception as e:
+                logger.debug("List analyses: could not resolve document titles: %s", e)
+
+        analyses = []
+        for i, analysis in enumerate(db_analyses):
+            document_title = title_by_idx.get(i, f"Document {analysis.document_id}")
+
             # OPTIMIZED: Pre-convert findings to avoid repeated processing
             findings = []
             for f in (analysis.findings or []):
@@ -2409,17 +2568,27 @@ class AnalysisService:
                 )
             )
         
-        logger.info(f"Retrieved {len(analyses)} analyses from SQL only (no Pinecone calls)")
+        logger.info(f"Retrieved {len(analyses)} analyses (titles from metadata or parallel Pinecone resolve)")
         return analyses
 
     async def delete_analysis(self, analysis_id: str) -> bool:
-        """Delete an analysis"""
+        """Delete an analysis from SQL and from Pinecone analyses index."""
         db_analysis = self.db.query(AnalysisTable).filter(
             AnalysisTable.id == analysis_id
         ).first()
         
         if not db_analysis:
             return False
+
+        if self.vector_service and getattr(self.vector_service, "enabled", False):
+            try:
+                await self.vector_service.delete_documents(
+                    [analysis_id],
+                    namespace=getattr(self.vector_service, "ANALYSES_NAMESPACE", "analyses"),
+                )
+                await self.vector_service.delete_analysis_findings(analysis_id)
+            except Exception as e:
+                logger.warning("Pinecone analysis index delete failed (non-fatal): %s", e)
         
         self.db.delete(db_analysis)
         self.db.commit()
@@ -2624,3 +2793,62 @@ class AnalysisService:
             priority='P3',
             source_type='best_practice'
         )
+
+    def _parse_llm_error(self, error: Exception) -> str:
+        """Parse structured LLM errors and return user-friendly message"""
+        error_str = str(error)
+        
+        # Check for structured error format
+        if "GEMINI_QUOTA_EXCEEDED:" in error_str:
+            try:
+                # Extract the error details from the structured error
+                import json
+                error_details_str = error_str.split("GEMINI_QUOTA_EXCEEDED:")[1]
+                error_details = json.loads(error_details_str)
+                return error_details.get("user_message", "Gemini AI quota exceeded. Please check your billing settings.")
+            except:
+                return "Gemini AI quota exceeded. Please check your billing settings or upgrade your plan."
+        
+        elif "GEMINI_API_ERROR:" in error_str:
+            try:
+                error_details_str = error_str.split("GEMINI_API_ERROR:")[1]
+                error_details = json.loads(error_details_str)
+                return error_details.get("user_message", "Gemini AI service is temporarily unavailable. Please try again later.")
+            except:
+                return "Gemini AI service is temporarily unavailable. Please try again later."
+        
+        elif "GEMINI_API_METHOD_ERROR:" in error_str:
+            try:
+                error_details_str = error_str.split("GEMINI_API_METHOD_ERROR:")[1]
+                error_details = json.loads(error_details_str)
+                return error_details.get("user_message", "Gemini AI embeddings service is not available. Please try again later.")
+            except:
+                return "Gemini AI embeddings service is not available. Please try again later."
+        
+        elif "GEMINI_EMBEDDINGS_ERROR:" in error_str:
+            try:
+                error_details_str = error_str.split("GEMINI_EMBEDDINGS_ERROR:")[1]
+                error_details = json.loads(error_details_str)
+                return error_details.get("user_message", "Gemini AI embeddings service is temporarily unavailable. Please try again later.")
+            except:
+                return "Gemini AI embeddings service is temporarily unavailable. Please try again later."
+        
+        # Default error message
+        return f"AI service error: {error_str}"
+
+    def _get_error_recommendation(self, user_friendly_error: str) -> str:
+        """Get user-friendly recommendation based on error type"""
+        if "quota" in user_friendly_error.lower() or "billing" in user_friendly_error.lower():
+            return "Check your Gemini AI billing settings at https://ai.dev/rate-limit and upgrade your plan if needed."
+        elif "temporarily unavailable" in user_friendly_error.lower():
+            return "Please try again in a few minutes. If the issue persists, contact support."
+        elif "not available" in user_friendly_error.lower():
+            return "Try using a different AI provider or contact support for assistance."
+        else:
+            return "Please try again later or contact support if the issue persists."
+
+    def _finding_value(self, finding: Any, key: str, default: Any = None) -> Any:
+        """Read a field from either a finding dict or a Pydantic Finding model."""
+        if isinstance(finding, dict):
+            return finding.get(key, default)
+        return getattr(finding, key, default)

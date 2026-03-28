@@ -5,11 +5,11 @@ from typing import List, Optional
 
 from app.database import get_db
 from app.logging_config import get_logger
-from app.models import Document, DocumentType, DocumentResponse
+from app.models import Document, DocumentType, DocumentResponse, IndexedDocumentsListResponse
 from app.services.auto_analysis_service import AutoAnalysisService
 from app.services.document_service import DocumentService
 from app.services.llm_service import LLMService
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 logger = get_logger(__name__)
 
@@ -105,19 +105,16 @@ async def upload_document(
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 @router.get("/documents", response_model=List[DocumentResponse])
-async def list_documents(
+async def list_documents_api(
     skip: int = 0,
     limit: int = 50,
+    document_type: Optional[str] = None,
     db=Depends(get_db)
 ):
-    """List all documents - FAST SQL-only version"""
+    """List all documents from Pinecone (no SQL)."""
     try:
-        # Direct SQL query - no Pinecone calls for list views
-        from app.database import DocumentTable
-        
-        documents = (db.query(DocumentTable)
-                     .offset(skip).limit(limit).all())
-        
+        doc_service = DocumentService(db)
+        documents = await doc_service.list_documents(skip=skip, limit=limit, document_type=document_type)
         return [
             DocumentResponse(
                 id=doc.id,
@@ -130,12 +127,53 @@ async def list_documents(
             )
             for doc in documents
         ]
-        
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Failed to list documents: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to list documents: {str(e)}")
+
+
+@router.get("/indexed", response_model=IndexedDocumentsListResponse)
+async def list_all_indexed_documents(
+    skip: int = 0,
+    limit: int = 100,
+    document_type: Optional[str] = None,
+    q: Optional[str] = Query(None, description="Filter by substring: title, id, URL, or uploaded filename"),
+    db=Depends(get_db),
+):
+    """List unique documents from the documents table (excludes analysis/review rows)."""
+    try:
+        limit = min(max(limit, 1), 500)
+        skip = max(skip, 0)
+        doc_service = DocumentService(db)
+        documents, total = await doc_service.list_all_indexed_documents(
+            skip=skip, limit=limit, document_type=document_type, q=q
+        )
+        return IndexedDocumentsListResponse(
+            total=total,
+            skip=skip,
+            limit=limit,
+            documents=[
+                DocumentResponse(
+                    id=doc.id,
+                    filename=doc.filename,
+                    document_type=str(doc.document_type.value if hasattr(doc.document_type, "value") else doc.document_type),
+                    uploaded_at=doc.uploaded_at,
+                    size_bytes=doc.size_bytes or 0,
+                    status=doc.status or "indexed",
+                    source_url=doc.source_url or "",
+                    pinecone_namespace=(doc.metadata or {}).get("pinecone_namespace"),
+                )
+                for doc in documents
+            ],
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to list indexed documents: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to list indexed documents: {str(e)}")
+
 
 @router.get("/search")
 async def search_documents(
@@ -203,20 +241,16 @@ async def search_documents(
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
 
 @router.get("/", response_model=List[Document])
-async def list_documents(
+async def list_documents_root(
     skip: int = 0,
     limit: int = 50,
     document_type: Optional[str] = None,
     db=Depends(get_db)
 ):
-    """
-    List uploaded documents
-    """
+    """List uploaded documents (Pinecone-backed; same source as GET /documents)."""
     try:
         doc_service = DocumentService(db)
-        documents = await doc_service.list_documents(skip, limit, document_type)
-        return documents
-        
+        return await doc_service.list_documents(skip=skip, limit=limit, document_type=document_type)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to list documents: {str(e)}")
 
@@ -322,6 +356,25 @@ async def generate_document_summary(
         
         # Generate summary using LLM
         llm_service = LLMService()
+        # Apply user's saved LLM provider from settings (parity with analysis)
+        try:
+            from app.database import UserSettingsTable
+            setting = db.query(UserSettingsTable).filter(
+                UserSettingsTable.user_id == "default",
+                UserSettingsTable.setting_key == "llm_provider"
+            ).first()
+            if setting and setting.setting_value:
+                chosen = setting.setting_value.strip().lower()
+                if chosen in ("openai", "anthropic", "gemini"):
+                    has_client = (
+                        (chosen == "openai" and llm_service.openai_client) or
+                        (chosen == "anthropic" and llm_service.anthropic_client) or
+                        (chosen == "gemini" and llm_service.gemini_client)
+                    )
+                    if has_client:
+                        llm_service.default_provider = chosen
+        except Exception:
+            pass
         summary = await llm_service.generate_document_summary(content, document_title)
         
         if not summary:
@@ -372,15 +425,8 @@ async def update_document_source_url(
                 # Delete old document and ingest updated one
                 await doc_service.vector_service.delete_documents([document_id], namespace="documents")
                 await doc_service.vector_service.process_and_ingest_document(updated_data, namespace="documents")
-                
-                # Update minimal metadata in SQL
-                from app.database import DocumentTable
-                db_document = db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
-                if db_document:
-                    db_document.source_url = source_url
-                    db.commit()
-                
-                # Get updated document
+
+                # Get updated document (Pinecone only; no SQL sync)
                 updated_document = await doc_service.get_document(document_id)
                 return {"message": "Source URL updated successfully", "document": updated_document}
             else:

@@ -1,50 +1,63 @@
 #!/usr/bin/env python3
 """
-Test database connection and provide debugging info
+Test database connection and provide debugging info (MySQL via Cloud SQL Auth Proxy).
 """
 import os
 import sys
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+# MySQL via Cloud SQL Auth Proxy on localhost:3306 (override with DATABASE_URL env if needed)
+DATABASE_URL = (
+    os.getenv("DATABASE_URL")
+    or "mysql+pymysql://user:***REDACTED***@127.0.0.1:3306/security_review"
+)
+
+
+def _redact_url(url: str) -> str:
+    """Redact password in connection URL for safe logging."""
+    if "@" in url and "://" in url:
+        prefix, rest = url.split("://", 1)
+        if "@" in rest:
+            user_part, host_part = rest.rsplit("@", 1)
+            if ":" in user_part:
+                user = user_part.split(":")[0] + ":****"
+            else:
+                user = user_part
+            return f"{prefix}://{user}@{host_part}"
+    return url
+
+
 def test_database():
     """Test database connection with detailed logging"""
-    
-    # Get database URL from environment
-    database_url = os.getenv("DATABASE_URL", "postgresql://postgres:password@localhost:5432/security_review")
-    
-    print(f"🔍 Testing database connection...")
-    print(f"Database URL: {database_url}")
-    
+    print("🔍 Testing database connection (MySQL)...")
+    print(f"   URL (redacted): {_redact_url(DATABASE_URL)}")
+
     try:
-        # Create engine
-        engine = create_engine(database_url)
-        
-        # Test connection
+        engine = create_engine(DATABASE_URL)
         with engine.connect() as conn:
-            result = conn.execute(text("SELECT 1 as test"))
+            result = conn.execute(text("SELECT 1 AS test"))
             row = result.fetchone()
             print(f"✅ Database connection successful: {row}")
-            
-            # Check if tables exist
+
+            # List tables (MySQL information_schema)
             result = conn.execute(text("""
-                SELECT table_name FROM information_schema.tables 
-                WHERE table_schema = 'public' 
-                ORDER BY table_name
+                SELECT TABLE_NAME FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE()
+                ORDER BY TABLE_NAME
             """))
             tables = [row[0] for row in result.fetchall()]
             print(f"📋 Tables found: {tables}")
-            
-            # Check analyses count
-            if 'analysis' in tables:
-                result = conn.execute(text("SELECT COUNT(*) FROM analysis"))
+
+            if "analyses" in tables:
+                result = conn.execute(text("SELECT COUNT(*) FROM analyses"))
                 count = result.fetchone()[0]
-                print(f"📊 Analyses in database: {count}")
+                print(f"📊 Rows in analyses: {count}")
             else:
-                print("⚠️  'analysis' table not found")
-                
+                print("⚠️  'analyses' table not found (ok if DB just created)")
+
         return True
-        
+
     except SQLAlchemyError as e:
         print(f"❌ Database connection failed: {e}")
         print(f"Error type: {type(e).__name__}")
@@ -52,6 +65,7 @@ def test_database():
     except Exception as e:
         print(f"❌ Unexpected error: {e}")
         return False
+
 
 if __name__ == "__main__":
     success = test_database()

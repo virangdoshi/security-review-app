@@ -40,7 +40,7 @@ export default function JiraTicketOptions({ analysis, onTicketsCreated }: JiraTi
 
   const loadProjects = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/integrations/jira-projects`)
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/jira/jira-projects`)
       if (response.ok) {
         const data = await response.json()
         setProjects(data.projects || [])
@@ -72,7 +72,7 @@ export default function JiraTicketOptions({ analysis, onTicketsCreated }: JiraTi
         labels: labels.split(',').map(l => l.trim()).filter(l => l) || undefined
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/integrations/create-jira-tickets`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/jira/create-jira-tickets`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

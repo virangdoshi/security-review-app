@@ -343,21 +343,25 @@ class OptimizedSecurityAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a cybersecurity expert specializing in comprehensive security analysis across OWASP, MITRE ATT&CK, NIST CSF, and CIS Controls. Provide detailed, actionable analysis with specific evidence. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"}
+            # Use the provider-agnostic analyze_security method from LLMService
+            # This will automatically route to the configured provider (OpenAI, Gemini, etc.)
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=content,
+                user_id="optimized_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
-            llm_findings = result.get("llm_findings", [])
-            logger.info(f"Consolidated framework analysis completed - OWASP 2025: {len(result.get('owasp_findings', []))}, MITRE: {len(result.get('mitre_threats', []))}, NIST: {len(result.get('nist_gaps', []))}, CIS: {len(result.get('cis_gaps', []))}, LLM: {len(llm_findings)}")
+            # Extract findings from the analysis result
+            result = {
+                "owasp_findings": analysis_result.get("findings", []),
+                "llm_findings": [f for f in analysis_result.get("findings", []) if f.get("ai_related", False)],
+                "mitre_threats": [],  # Threats are handled separately in the main analysis
+                "nist_gaps": [],
+                "cis_gaps": [],
+                "vulnerabilities": []
+            }
+            
+            logger.info(f"Consolidated framework analysis completed using {self.llm_service.default_provider} - OWASP 2025: {len(result.get('owasp_findings', []))}, LLM-specific: {len(result.get('llm_findings', []))}")
             return result
             
         except Exception as e:
@@ -432,21 +436,13 @@ class OptimizedSecurityAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a risk management expert. Synthesize security findings into actionable risk assessments with business impact analysis. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"}
+            # Use provider-agnostic analyze_security for risk synthesis
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=f"Risk Synthesis:\n{prompt}",
+                user_id="optimized_risk_synthesizer"
             )
-            
-            result = json.loads(response.choices[0].message.content)
-            logger.info(f"Risk synthesis completed - Top risks: {len(result.get('top_risks', []))}")
-            return result
+            return analysis_result
             
         except Exception as e:
             logger.error(f"Risk synthesis failed: {e}")
