@@ -1,3 +1,8 @@
+"""
+Minimal standalone server with mock endpoints.
+NOT used by start-debug.sh or production (which use app.main:app).
+For real API with DB/Pinecone, run: uvicorn app.main:app --host 0.0.0.0 --port 8000
+"""
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -8,8 +13,8 @@ class FetchRequest(BaseModel):
     url: str
 
 app = FastAPI(
-    title="Security Design Review Assistant API",
-    description="AI-powered automated security architecture review system",
+    title="Security Design Review Assistant API (minimal mock)",
+    description="Minimal mock server. Use app.main for full API.",
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc"

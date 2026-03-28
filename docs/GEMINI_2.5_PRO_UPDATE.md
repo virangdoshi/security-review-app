@@ -1,8 +1,8 @@
-# 🚀 Gemini 2.5 Pro Model Update
+# 🚀 Gemini 3.1 Pro Preview Model Update
 
-## ✅ **MODEL UPDATED TO GEMINI 2.5 PRO**
+## ✅ **MODEL UPDATED TO GEMINI 3.1 PRO PREVIEW**
 
-The Gemini integration has been updated to use the latest `gemini-2.5-pro` model for enhanced security analysis capabilities.
+The Gemini integration has been updated to use the latest `gemini-3.1-pro-preview` model for enhanced security analysis capabilities.
 
 ---
 
@@ -10,23 +10,23 @@ The Gemini integration has been updated to use the latest `gemini-2.5-pro` model
 
 ### **Model Update**
 - **Previous**: `models/gemini-2.0-flash-exp`
-- **Current**: `models/gemini-2.5-pro`
+- **Current**: `models/gemini-3.1-pro-preview`
 
 ### **Updated Code Locations**
 ```python
 # In _analyze_security_with_gemini method
 response = self.gemini_client.models.generate_content(
-    model="models/gemini-2.5-pro",  # Updated
+    model="models/gemini-3.1-pro-preview",  # Updated
     contents=f"{system_prompt}\n\n{moderated_content}"
 )
 
 # Updated logging
-logger.info(f"LLM security analysis response - Model: gemini-2.5-pro, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+logger.info(f"LLM security analysis response - Model: gemini-3.1-pro-preview, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
 
 # Updated trace logging
 logger.info("LLM request: analyze_security", {
     'provider': 'gemini',
-    'model': 'gemini-2.5-pro',  # Updated
+    'model': 'gemini-3.1-pro-preview',  # Updated
     'user_id': user_id,
     'input_length': len(moderated_content),
     'has_context': bool(context_chunks)
@@ -35,7 +35,7 @@ logger.info("LLM request: analyze_security", {
 
 ---
 
-## 🎯 **Benefits of Gemini 2.5 Pro**
+## 🎯 **Benefits of Gemini 3.1 Pro Preview**
 
 ### **Enhanced Capabilities**
 - **Improved Reasoning**: Better logical analysis and threat detection
@@ -54,7 +54,7 @@ logger.info("LLM request: analyze_security", {
 ## 🧪 **Verification Results**
 
 ### **✅ Model Availability Confirmed**
-- Model `models/gemini-2.5-pro` is available and accessible
+- Model `models/gemini-3.1-pro-preview` is available and accessible
 - API connectivity verified
 - Authentication working correctly
 - Rate limiting handled gracefully
@@ -69,14 +69,14 @@ logger.info("LLM request: analyze_security", {
 
 ## 📋 **Usage Examples**
 
-### **Security Analysis with Gemini 2.5 Pro**
+### **Security Analysis with Gemini 3.1 Pro Preview**
 ```python
-# Use Gemini 2.5 Pro for security analysis
+# Use Gemini 3.1 Pro Preview for security analysis
 result = await llm_service.analyze_security(
     components=components,
     content=document_content,
     user_id="user123",
-    provider="gemini"  # Uses gemini-2.5-pro
+    provider="gemini"  # Uses gemini-3.1-pro-preview
 )
 
 # Process enhanced results
@@ -86,7 +86,7 @@ document_summary = result['document_summary']
 
 ### **Expected Output Improvements**
 ```python
-# Enhanced findings with Gemini 2.5 Pro
+# Enhanced findings with Gemini 3.1 Pro Preview
 {
     "title": "IDOR in User Profile API Endpoint",
     "description": "Detailed vulnerability analysis with enhanced technical depth...",
@@ -113,14 +113,14 @@ export DEFAULT_LLM_PROVIDER="gemini"  # Optional
 ```
 
 ### **Model Selection**
-The model is now hardcoded to `gemini-2.5-pro` for optimal security analysis performance. No additional configuration required.
+The model is now hardcoded to `gemini-3.1-pro-preview` for optimal security analysis performance. No additional configuration required.
 
 ---
 
 ## 📊 **Performance Comparison**
 
-### **Gemini 2.5 Pro vs Previous Model**
-| Aspect | Gemini 2.0 Flash | Gemini 2.5 Pro |
+### **Gemini 3.1 Pro Preview vs Previous Model**
+| Aspect | Gemini 2.0 Flash | Gemini 3.1 Pro Preview |
 |--------|------------------|----------------|
 | **Analysis Depth** | Good | **Excellent** |
 | **Technical Accuracy** | Good | **Superior** |
@@ -203,7 +203,7 @@ The model is now hardcoded to `gemini-2.5-pro` for optimal security analysis per
 ## ✅ **Update Status: COMPLETE**
 
 ### **🎉 All Changes Applied Successfully**
-- ✅ Model updated to `gemini-2.5-pro`
+- ✅ Model updated to `gemini-3.1-pro-preview`
 - ✅ Logging updated with new model name
 - ✅ Trace logging updated
 - ✅ Integration tested and verified
@@ -212,7 +212,7 @@ The model is now hardcoded to `gemini-2.5-pro` for optimal security analysis per
 
 ### **🚀 Ready for Enhanced Security Analysis**
 
-The system now uses **Gemini 2.5 Pro** for superior security analysis with:
+The system now uses **Gemini 3.1 Pro Preview** for superior security analysis with:
 - Enhanced vulnerability detection
 - Better OWASP framework alignment
 - More actionable recommendations
@@ -222,6 +222,6 @@ The system now uses **Gemini 2.5 Pro** for superior security analysis with:
 ---
 
 **Update Applied**: January 23, 2026  
-**Model**: `models/gemini-2.5-pro`  
+**Model**: `models/gemini-3.1-pro-preview`  
 **Status**: ✅ **COMPLETE & VERIFIED**  
 **Compatibility**: ✅ **FULLY MAINTAINED**

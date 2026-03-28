@@ -280,7 +280,7 @@ class OWASP2025Analyzer:
             'total_findings': len(findings),
             'categories_analyzed': len(self.OWASP_2025_CATEGORIES),
             'ai_components_detected': has_ai_components,
-            'llm_findings': len([f for f in findings if f.get('id', '').startswith('llm-')])
+            'llm_findings': len([f for f in findings if ((f.get('id', '') if isinstance(f, dict) else getattr(f, 'id', ''))).startswith('llm-')])
         })
         
         return {
@@ -288,8 +288,8 @@ class OWASP2025Analyzer:
             "risk_summary": risk_summary,
             "analysis_timestamp": datetime.utcnow().isoformat(),
             "total_findings": len(findings),
-            "critical_findings": len([f for f in findings if f.get('severity') == 'critical']),
-            "high_findings": len([f for f in findings if f.get('severity') == 'high']),
+            "critical_findings": len([f for f in findings if (f.get('severity') if isinstance(f, dict) else getattr(f, 'severity', None)) == 'critical']),
+            "high_findings": len([f for f in findings if (f.get('severity') if isinstance(f, dict) else getattr(f, 'severity', None)) == 'high']),
             "owasp_version": "2025",
             "ai_components": ai_components,
             "llm_security_enabled": has_ai_components
@@ -404,19 +404,14 @@ class OWASP2025Analyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a cybersecurity expert specializing in OWASP Top 10 2025 vulnerabilities. Provide detailed, actionable security analysis with AI/ML awareness. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"}
+            # Use provider-agnostic analyze_security method from LLMService
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=content,
+                user_id="owasp_2025_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            result = {"findings": analysis_result.get("findings", [])}
             findings = []
             
             for finding_data in result.get("findings", []):
@@ -490,22 +485,17 @@ class OWASP2025Analyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are an AI security expert specializing in LLM/ML security risks. Provide detailed analysis of AI-specific vulnerabilities. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"}
+            # Use provider-agnostic analyze_security for LLM-specific risks
+            analysis_result = await self.llm_service.analyze_security(
+                components=ai_components,
+                content=content,
+                user_id="owasp_2025_llm_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            result = {"findings": [f for f in analysis_result.get("findings", []) if f.get("ai_related", False)]}
             findings = []
             
-            for finding_data in result.get("llm_findings", []):
+            for finding_data in result.get("findings", []):
                 finding = {
                     "id": finding_data.get("id", f"llm-{len(findings)}"),
                     "title": finding_data.get("title", ""),

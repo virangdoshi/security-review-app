@@ -16,14 +16,18 @@ interface DocumentWorkflowProps {
   onDocumentReady: (document: Document) => void
   onAnalysisStarted?: (analysis: { analysis_id: string; status: string; message: string }) => void
   darkMode?: boolean
+  /** When true, idle-mode options switch inline mode instead of navigating to /upload, /search, /fetch */
+  inlineMode?: boolean
+  /** Initial mode when inlineMode is true (e.g. from /documents?mode=upload) */
+  initialMode?: FlowMode
 }
 
 type FlowMode = 'upload' | 'search' | 'fetch' | 'idle'
 
 import { useRouter } from 'next/navigation'
 
-export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, darkMode = false }: DocumentWorkflowProps) {
-  const [mode, setMode] = useState<FlowMode>('idle')
+export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, darkMode = false, inlineMode = false, initialMode = 'idle' }: DocumentWorkflowProps) {
+  const [mode, setMode] = useState<FlowMode>(initialMode)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [mounted, setMounted] = useState(false)
@@ -38,6 +42,12 @@ export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, d
   useEffect(() => {
     setMounted(true)
   }, [])
+
+  useEffect(() => {
+    if (inlineMode && initialMode !== 'idle') {
+      setMode(initialMode)
+    }
+  }, [inlineMode, initialMode])
 
   // Each dedicated page handles its own recent items storage
 
@@ -194,14 +204,14 @@ export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, d
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
           {/* Upload Option */}
           <button
-            onClick={() => router?.push('/upload')}
+            onClick={() => inlineMode ? setMode('upload') : router?.push('/documents?mode=upload')}
             className={`p-6 rounded-lg border-2 border-dashed transition-all hover:scale-105 ${
               darkMode 
                 ? 'border-gray-600 hover:border-primary-500 bg-gray-700' 
                 : 'border-gray-300 hover:border-primary-500 bg-gray-50'
             }`}
           >
-            <CloudArrowUpIcon className={`h-12 w-12 mx-auto mb-4 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
+            <CloudArrowUpIcon className={`h-8 w-8 mx-auto mb-3 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
             <h3 className={`font-semibold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
               📄 Upload Document
             </h3>
@@ -214,14 +224,14 @@ export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, d
 
           {/* Search Option */}
           <button
-            onClick={() => router?.push('/search')}
+            onClick={() => inlineMode ? setMode('search') : router?.push('/documents?mode=search')}
             className={`p-6 rounded-lg border-2 border-dashed transition-all hover:scale-105 ${
               darkMode 
                 ? 'border-gray-600 hover:border-primary-500 bg-gray-700' 
                 : 'border-gray-300 hover:border-primary-500 bg-gray-50'
             }`}
           >
-            <MagnifyingGlassIcon className={`h-12 w-12 mx-auto mb-4 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
+            <MagnifyingGlassIcon className={`h-8 w-8 mx-auto mb-3 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
             <h3 className={`font-semibold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
               🔍 Search Documents
             </h3>
@@ -234,14 +244,14 @@ export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, d
 
           {/* Fetch from URL Option */}
           <button
-            onClick={() => router?.push('/fetch')}
+            onClick={() => inlineMode ? setMode('fetch') : router?.push('/documents?mode=fetch')}
             className={`p-6 rounded-lg border-2 border-dashed transition-all hover:scale-105 ${
               darkMode 
                 ? 'border-gray-600 hover:border-primary-500 bg-gray-700' 
                 : 'border-gray-300 hover:border-primary-500 bg-gray-50'
             }`}
           >
-            <ArrowRightIcon className={`h-12 w-12 mx-auto mb-4 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
+            <ArrowRightIcon className={`h-8 w-8 mx-auto mb-3 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
             <h3 className={`font-semibold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
               🌐 Fetch from URL
             </h3>
@@ -286,7 +296,7 @@ export default function DocumentWorkflow({ onDocumentReady, onAnalysisStarted, d
             </div>
           ) : (
             <div className="space-y-4">
-              <CloudArrowUpIcon className={`h-16 w-16 mx-auto ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} />
+              <CloudArrowUpIcon className={`h-10 w-10 mx-auto ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} />
               <div>
                 <h3 className={`font-semibold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
                 {isDragActive ? 'Drop your document here!' : '📁 Upload for Security Analysis'}

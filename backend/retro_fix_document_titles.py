@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 async def retroactive_title_fix():
     """Fix all URL document titles that are currently generic"""
     
-    # Connect to database
-    DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql://postgres:password@localhost:5432/security_review')
+    # Connect to database (MySQL via Cloud SQL proxy on 127.0.0.1:3306)
+    DATABASE_URL = os.getenv('DATABASE_URL', 'mysql+pymysql://user:QJ5%2AzBV%2Cy%7DX%5EP0x%40@127.0.0.1:3306/security_review')
     engine = create_engine(DATABASE_URL)
     Session = sessionmaker(bind=engine)
     session = Session()
@@ -96,9 +96,6 @@ async def retroactive_title_fix():
         session.close()
 
 if __name__ == "__main__":
-    # Set required environment variables
-    os.environ['PINECONE_API_KEY'] = 'pcsk_2rHQsP_McM8QHMa8J1uYhGmr2EnTvByZkNTsFSz3oL2MhchnxCsYB4jxJuWaHwZGyaUtwq'
-    os.environ['DATABASE_URL'] = 'postgresql://postgres:password@localhost:5432/security_review'
-    
-    # Run the fix
+    # Use existing environment configuration (DATABASE_URL, PINECONE_API_KEY, etc.)
+    # so this script runs against the same database and vector store as the app.
     asyncio.run(retroactive_title_fix())

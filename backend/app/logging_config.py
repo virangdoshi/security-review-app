@@ -165,7 +165,7 @@ def setup_production_logging():
     logging.getLogger("openai").setLevel(logging.WARNING)
 
 def setup_development_logging():
-    """Setup development logging with detailed debug information"""
+    """Setup development logging with essential database information"""
     setup_logging(
         level="DEBUG",
         console_output=True,
@@ -173,12 +173,14 @@ def setup_development_logging():
         structured_output=False
     )
     
-    # Enable debug logging for key components
+    # Enable debug logging for key components but reduce database noise
     logging.getLogger("uvicorn").setLevel(logging.INFO)
-    logging.getLogger("sqlalchemy").setLevel(logging.INFO)
+    logging.getLogger("sqlalchemy").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
 
 def setup_debug_logging():
-    """Setup debug logging with maximum verbosity"""
+    """Setup debug logging with reduced database noise"""
     setup_logging(
         level="DEBUG",
         console_output=True,
@@ -187,12 +189,17 @@ def setup_debug_logging():
         log_file="logs/debug.log"
     )
     
-    # Enable verbose logging for all components
+    # Enable verbose logging for application components
     logging.getLogger("uvicorn").setLevel(logging.DEBUG)
-    logging.getLogger("sqlalchemy").setLevel(logging.DEBUG)
     logging.getLogger("httpx").setLevel(logging.DEBUG)
     logging.getLogger("anthropic").setLevel(logging.DEBUG)
     logging.getLogger("openai").setLevel(logging.DEBUG)
+    
+    # Reduce database noise - only show warnings and errors
+    logging.getLogger("sqlalchemy").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.dialects").setLevel(logging.WARNING)
 
 # Performance monitoring decorator
 def log_performance(func_name: Optional[str] = None):

@@ -128,7 +128,7 @@ EOF
         cd backend
         cat > .env << EOF
 # Database
-DATABASE_URL=postgresql://postgres:password@localhost:5432/security_review
+DATABASE_URL=mysql+pymysql://user:QJ5%2AzBV%2Cy%7DX%5EP0x%40@127.0.0.1:3306/security_review
 REDIS_URL=redis://localhost:6379
 
 # Debug Mode Configuration
