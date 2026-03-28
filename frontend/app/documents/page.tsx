@@ -29,7 +29,12 @@ export default function DocumentsPage() {
 
   const redirectToAnalysis = (document: Document) => {
     if (document.id) {
-      router.push(`/analysis?documentId=${document.id}`)
+      const params = new URLSearchParams({ documentId: document.id })
+      const auto = document.auto_analysis
+      if (auto?.started && auto.analysis_id) {
+        params.set('analysisId', auto.analysis_id)
+      }
+      router.push(`/analysis?${params.toString()}`)
     } else {
       const fetchDocumentId = async () => {
         try {
