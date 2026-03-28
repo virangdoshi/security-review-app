@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { ShieldCheckIcon, CheckCircleIcon, XCircleIcon, ExclamationTriangleIcon, Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
+import { ShieldCheckIcon, CheckCircleIcon, XCircleIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 import Header from '@/components/Header';
-import Sidebar from '@/components/Sidebar';
+import SidebarNavigation from '@/components/SidebarNavigation';
 import BreadcrumbNav from '@/components/BreadcrumbNav';
 import PageTransition from '@/components/PageTransition';
 import { useDarkMode } from '@/contexts/DarkModeContext';
@@ -36,7 +36,6 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const { darkMode } = useDarkMode();
 
   const fetchProviders = async () => {
@@ -191,20 +190,16 @@ export default function SettingsPage() {
   if (loading) {
     return (
       <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'}`}>
-        <Header />
-        {/* Mobile menu button */}
-        <div className="lg:hidden fixed top-16 left-4 z-50">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className={`p-2.5 rounded-lg ${darkMode ? 'bg-gray-800 text-white' : 'bg-white text-gray-900'} shadow-lg border ${darkMode ? 'border-gray-700' : 'border-gray-200'} transition-all duration-200 hover:scale-105`}
-          >
-            {sidebarOpen ? <XMarkIcon className="h-5 w-5" /> : <Bars3Icon className="h-5 w-5" />}
-          </button>
-        </div>
-        <div className="flex items-center justify-center h-96">
-          <div className="text-center">
-            <div className="w-8 h-8 border-4 border-primary-200 rounded-full animate-spin border-t-primary-600 mx-auto mb-4"></div>
-            <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>Loading settings...</p>
+        <div className="flex h-screen overflow-hidden">
+          <SidebarNavigation />
+          <div className="flex-1 flex flex-col overflow-hidden">
+            <Header />
+            <div className="flex-1 flex items-center justify-center">
+              <div className="text-center">
+                <div className="w-8 h-8 border-4 border-primary-200 rounded-full animate-spin border-t-primary-600 mx-auto mb-4"></div>
+                <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>Loading settings...</p>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -213,35 +208,13 @@ export default function SettingsPage() {
 
   return (
     <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'}`}>
-      <Header />
-      
-      {/* Mobile menu button */}
-      <div className="lg:hidden fixed top-16 left-4 z-50">
-        <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className={`p-2.5 rounded-lg ${darkMode ? 'bg-gray-800 text-white' : 'bg-white text-gray-900'} shadow-lg border ${darkMode ? 'border-gray-700' : 'border-gray-200'} transition-all duration-200 hover:scale-105`}
-        >
-          {sidebarOpen ? <XMarkIcon className="h-5 w-5" /> : <Bars3Icon className="h-5 w-5" />}
-        </button>
-      </div>
-
-      {/* Responsive Container */}
-      <div className="w-full max-w-full mx-auto px-3 sm:px-4 lg:px-6 py-2 lg:py-4">
-        {/* Responsive Layout Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 relative">
-          {/* Sidebar - Responsive */}
-          <div className="lg:col-span-3 xl:col-span-2 lg:sticky lg:top-20 h-fit lg:max-h-[calc(100vh-5rem)] overflow-y-auto">
-            <Sidebar
-              activeTab="settings"
-              darkMode={darkMode}
-              sidebarOpen={sidebarOpen}
-              setSidebarOpen={setSidebarOpen}
-              useRouting={true}
-            />
-          </div>
-            
-          {/* Main Content Area - Responsive */}
-          <div className={`lg:col-span-9 xl:col-span-10 ${darkMode ? 'text-white' : 'text-gray-900'} min-w-0`}>
+      <div className="flex h-screen overflow-hidden">
+        <SidebarNavigation />
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <Header />
+          <div className="flex-1 overflow-y-auto">
+            <div className="w-full max-w-full mx-auto px-3 sm:px-4 lg:px-6 py-2 lg:py-4">
+              <div className={`${darkMode ? 'text-white' : 'text-gray-900'} min-w-0`}>
             {/* Breadcrumb Navigation */}
             <div className="mb-4">
               <BreadcrumbNav 
@@ -377,6 +350,8 @@ export default function SettingsPage() {
                 Last updated: {formatToLocalDateTime(providers.timestamp)}
               </div>
             )}
+              </div>
+            </div>
           </div>
         </div>
       </div>

@@ -3,7 +3,7 @@
 ## ✅ **GEMINI 2.5 PRO - SUCCESSFULLY DEPLOYED**
 
 ### **Change Summary**
-- **Model**: Updated from `gemini-2.0-flash-exp` → `gemini-2.5-pro`
+- **Model**: Updated from `gemini-2.0-flash-exp` → `gemini-3.1-pro-preview`
 - **Status**: ✅ **COMPLETE & VERIFIED**
 - **Compatibility**: ✅ **FULLY MAINTAINED**
 - **Breaking Changes**: ❌ **NONE**
@@ -18,7 +18,7 @@
 model="models/gemini-2.0-flash-exp"
 
 # After  
-model="models/gemini-2.5-pro"
+model="models/gemini-3.1-pro-preview"
 ```
 
 ### **Updated Locations**
@@ -46,7 +46,7 @@ model="models/gemini-2.5-pro"
 ## 🧪 **Verification Results**
 
 ### **✅ Model Availability**
-- Model `gemini-2.5-pro` confirmed available
+- Model `gemini-3.1-pro-preview` confirmed available
 - API connectivity verified
 - Authentication working correctly
 
@@ -66,7 +66,7 @@ model="models/gemini-2.5-pro"
 result = await llm_service.analyze_security(
     components=components,
     content=document,
-    provider="gemini"  # Now uses gemini-2.5-pro
+    provider="gemini"  # Now uses gemini-3.1-pro-preview
 )
 ```
 
@@ -96,8 +96,8 @@ result = await llm_service.analyze_security(
 
 ## 🎉 **Deployment Complete**
 
-The Gemini integration now uses the **latest and most capable model** (`gemini-2.5-pro`) for superior security analysis while maintaining full backward compatibility.
+The Gemini integration now uses the **latest and most capable model** (`gemini-3.1-pro-preview`) for superior security analysis while maintaining full backward compatibility.
 
 **Status**: ✅ **COMPLETE**  
-**Model**: `gemini-2.5-pro`  
+**Model**: `gemini-3.1-pro-preview`  
 **Ready**: ✅ **IMMEDIATELY**

@@ -1,6 +1,0 @@
-{
-  "/not-found": "app/not-found.js",
-  "/reviews/page": "app/reviews/page.js",
-  "/page": "app/page.js",
-  "/review/[id]/page": "app/review/[id]/page.js"
-}

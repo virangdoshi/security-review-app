@@ -59,7 +59,7 @@ export default function ManageReviews({ darkMode }: ManageReviewsProps) {
         throw new Error('NEXT_PUBLIC_API_URL is not set')
       }
       
-      const response = await fetch(`${apiBaseUrl}/api/analysis/analyze/${analysisId}`, {
+      const response = await fetch(`${apiBaseUrl}/api/analysis/analyses/${analysisId}`, {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',

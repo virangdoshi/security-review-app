@@ -11,6 +11,14 @@ import sys
 # Add the parent directory to the path so we can import from app
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+# Load .env from backend or project root so DATABASE_URL is set
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+    load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+except ImportError:
+    pass
+
 from app.database import Base, engine
 from app.migration_manager import get_migration_manager
 from sqlalchemy import text
@@ -52,14 +60,14 @@ async def initialize_database():
             result = connection.execute(text("SELECT 1"))
             print(f"✅ Database connection successful: {result.fetchone()}")
         
-        # List all tables
+        # List all tables (MySQL: TABLE_SCHEMA = DATABASE(); PostgreSQL: 'public')
         print("📊 Database tables created:")
         with engine.connect() as connection:
-            result = connection.execute(text("""
-                SELECT table_name 
-                FROM information_schema.tables 
-                WHERE table_schema = 'public' 
-                ORDER BY table_name
+            schema_filter = "DATABASE()" if "mysql" in os.getenv("DATABASE_URL", "") else "'public'"
+            result = connection.execute(text(f"""
+                SELECT TABLE_NAME FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = {schema_filter}
+                ORDER BY TABLE_NAME
             """))
             tables = result.fetchall()
             for table in tables:

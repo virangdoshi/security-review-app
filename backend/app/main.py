@@ -17,8 +17,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
-# Load environment variables from .env file FIRST
+# Load environment variables from .env file FIRST (root and backend/.env)
 load_dotenv()
+_load_backend_env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
+if os.path.isfile(_load_backend_env):
+    load_dotenv(_load_backend_env)
 
 # Configure logging
 log_level = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -50,6 +53,21 @@ async def lifespan(app: FastAPI):
         from app.database import init_db
         await init_db()
         logger.info("✅ Database initialized successfully")
+
+        # Index knowledge integrations and Pinecone; re-ingest SQL uploads missing from vectors
+        skip_indexing = os.getenv("SKIP_STARTUP_INDEXING", "false").lower() in (
+            "1", "true", "yes",
+        )
+        if skip_indexing:
+            logger.warning(
+                "SKIP_STARTUP_INDEXING is set — skipping startup document indexing (Pinecone/integrations)"
+            )
+        else:
+            from app.services.indexing_service import IndexingService
+
+            startup_stats = await IndexingService.perform_startup_indexing()
+            summary = IndexingService.get_indexing_summary(startup_stats)
+            logger.info("✅ Startup indexing complete: %s", summary)
         
         logger.info("🌐 Application ready to serve requests")
         
@@ -159,7 +177,9 @@ async def log_requests(request: Request, call_next):
     }
     
     # Log request body for non-GET requests (be careful with sensitive data)
+    # DISABLED: Consuming body causes issues with FastAPI request parsing
     body_info = {}
+    """
     if request.method in ["POST", "PUT", "PATCH"]:
         try:
             body = await request.body()
@@ -182,6 +202,7 @@ async def log_requests(request: Request, call_next):
                     body_info["body_preview"] = f"[Non-JSON data, {len(body)} bytes]"
         except Exception as e:
             body_info["body_error"] = str(e)
+    """
     
     logger.info(f"API Request Started: {request.method} {request.url.path}", {
         "request_id": request_id,
@@ -305,63 +326,8 @@ async def health_check(request: Request):
         logger.error(f"Health check failed: {e}")
         raise HTTPException(status_code=503, detail="Service unavailable")
 
-# Integrations endpoints
-@app.get("/api/integrations")
-@limiter.limit("30/minute")
-async def get_integrations(request: Request):
-    """Get available integrations"""
-    return {
-        "integrations": [
-            {
-                "id": "confluence-main",
-                "name": "Confluence",
-                "type": "knowledge_base", 
-                "status": "connected",
-                "description": "Knowledge base integration",
-                "icon": "C",
-                "color": "blue"
-            },
-            {
-                "id": "jira-main",
-                "name": "JIRA", 
-                "type": "issue_tracking",
-                "status": "connected",
-                "description": "Issue tracking integration",
-                "icon": "J",
-                "color": "orange"
-            }
-        ]
-    }
-
-@app.get("/api/integrations/document-types")
-@limiter.limit("30/minute")
-async def get_document_types(request: Request):
-    """Get available document types"""
-    return {
-        "document_types": [
-            {"value": "prd", "label": "Prd", "description": "Product Requirements Documents"},
-            {"value": "design_doc", "label": "Design Doc", "description": "Technical Design Documents"},
-            {"value": "architecture_diagram", "label": "Architecture Diagram", "description": "Architecture Diagrams and Infrastructure Docs"},
-            {"value": "technical_spec", "label": "Technical Spec", "description": "Technical Specifications"},
-            {"value": "api_doc", "label": "Api Doc", "description": "API Documentation"},
-            {"value": "security_policy", "label": "Security Policy", "description": "Security Policies and Guidelines"},
-            {"value": "compliance_doc", "label": "Compliance Doc", "description": "Compliance and Regulatory Documents"},
-            {"value": "unknown", "label": "Unknown", "description": "Unclassified Documents"}
-        ]
-    }
-
-@app.get("/api/integrations/index-stats")
-@limiter.limit("30/minute")
-async def get_index_stats(request: Request):
-    """Get indexing statistics"""
-    return {
-        "total_documents": 1247,
-        "indexed_documents": 1198,
-        "pending_documents": 49,
-        "last_indexed": "2026-01-29T01:30:00.000Z",
-        "index_size_mb": 256.7,
-        "processing_queue": 12
-    }
+# Integrations endpoints are served by knowledge_integrations router at /api/integrations
+# (list, document-types, index-stats) to ensure real data from DB and Pinecone.
 
 # Global exception handler with enhanced logging
 @app.exception_handler(Exception)

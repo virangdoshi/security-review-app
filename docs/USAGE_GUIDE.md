@@ -63,8 +63,8 @@ npm run dev
    PINECONE_API_KEY=your_pinecone_key
    PINECONE_ENVIRONMENT=your_pinecone_env
    
-   # Database
-   DATABASE_URL=postgresql://user:pass@localhost/security_review
+   # Database (Cloud SQL proxy: 127.0.0.1:3306)
+   DATABASE_URL=mysql+pymysql://user:pass@127.0.0.1:3306/security_review
    ```
 
 2. **Access the Application**: Open http://localhost:3000

@@ -83,13 +83,39 @@ class CircuitBreaker:
             self.state = 'OPEN'
             logger.warning(f"Circuit breaker OPEN after {self.failure_count} failures")
 
+
+def _embedding_input_for_upsert(doc: Dict[str, Any], max_chars: int = 12000) -> str:
+    """
+    Text sent to the embedding model for each chunk. Prefixes title and URL so semantic
+    search matches title-like queries; metadata still stores raw chunk in ``content`` for display.
+    """
+    body = (doc.get("content") or "").strip()
+    title = (doc.get("title") or "").strip() or (doc.get("filename") or "").strip()
+    url = (doc.get("url") or "").strip()
+    lines: List[str] = []
+    if title:
+        lines.append(f"Title: {title}")
+    if url:
+        lines.append(f"URL: {url}")
+    if lines:
+        combined = "\n".join(lines) + "\n\n" + body
+    else:
+        combined = body
+    if len(combined) > max_chars:
+        return combined[:max_chars]
+    return combined
+
+
 class VectorService:
-    def __init__(self):
+    """Document service with Pinecone vector database as primary storage"""
+    
+    def __init__(self, llm_service=None):
         # Initialize with error handling
         self.openai_api_key = os.getenv("OPENAI_API_KEY")
         self.pinecone_api_key = os.getenv("PINECONE_API_KEY")
         self.index = None
         self.enabled = False
+        self.llm_service = llm_service  # LLMService for embeddings
         self.index_name = "security-knowledge"
         
         # Thread safety and connection management
@@ -111,10 +137,19 @@ class VectorService:
         # Initialize OpenAI client with error handling
         try:
             if self.openai_api_key:
+                # Try to initialize OpenAI client
                 self.openai_client = OpenAI(api_key=self.openai_api_key)
                 logger.info("OpenAI client initialized successfully")
             else:
                 logger.warning("OpenAI API key not found - embedding generation disabled")
+                self.openai_client = None
+        except TypeError as e:
+            if "proxies" in str(e):
+                logger.warning(f"OpenAI client initialization failed due to proxies argument: {e}")
+                logger.warning("This is likely a version compatibility issue. Embedding generation will be disabled.")
+                self.openai_client = None
+            else:
+                logger.error(f"Failed to initialize OpenAI client (TypeError): {e}")
                 self.openai_client = None
         except Exception as e:
             logger.error(f"Failed to initialize OpenAI client: {e}")
@@ -179,7 +214,7 @@ class VectorService:
                 logger.info(f"Creating new Pinecone index: {self.index_name}")
                 self.pc.create_index(
                     name=self.index_name,
-                    dimension=1536,
+                    dimension=1536,  # Use OpenAI dimension (larger) to accommodate both providers
                     metric="cosine",
                     spec=ServerlessSpec(
                         cloud="aws",
@@ -684,7 +719,7 @@ class VectorService:
                 # Create serverless index
                 self.pc.create_index(
                     name=self.index_name,
-                    dimension=1536,  # OpenAI embedding dimension
+                    dimension=1536,  # Use OpenAI dimension (larger) to accommodate both providers
                     metric="cosine",
                     spec=ServerlessSpec(
                         cloud="aws",
@@ -704,8 +739,37 @@ class VectorService:
                 print(f"Error ensuring Pinecone index exists: {error_msg}")
             raise
 
+    def _resolve_embedding_provider(self) -> Optional[str]:
+        """Resolve which embedding provider to use. Works with or without LLMService."""
+        if self.llm_service:
+            p = self.llm_service.default_provider
+            if p == "gemini" and os.getenv("GEMINI_API_KEY"):
+                return "gemini"
+            if p == "openai" and self.openai_client:
+                return "openai"
+        # Standalone (no llm_service or no match): try env-based order
+        if os.getenv("GEMINI_API_KEY"):
+            return "gemini"
+        if self.openai_client:
+            return "openai"
+        return None
+
     async def create_embeddings(self, texts: List[str]) -> List[List[float]]:
-        """Create embeddings for a list of texts"""
+        """Create embeddings using resolved provider (LLMService when injected, else env-based)."""
+        try:
+            provider = self._resolve_embedding_provider()
+            if provider == "gemini":
+                return await self._create_gemini_embeddings(texts)
+            if provider == "openai":
+                return await self._create_openai_embeddings(texts)
+            logger.warning("No embedding service available (set GEMINI_API_KEY or OPENAI_API_KEY)")
+            return []
+        except Exception as e:
+            logger.error(f"Error creating embeddings: {str(e)}", exc_info=True)
+            return []
+    
+    async def _create_openai_embeddings(self, texts: List[str]) -> List[List[float]]:
+        """Create embeddings using OpenAI"""
         try:
             response = self.openai_client.embeddings.create(
                 model="text-embedding-3-small",
@@ -713,9 +777,114 @@ class VectorService:
             )
             return [embedding.embedding for embedding in response.data]
         except Exception as e:
-            print(f"Error creating embeddings: {str(e)}")
-            logger.error(f"Error creating embeddings: {str(e)}", exc_info=True)
+            error_str = str(e)
+            if "quota" in error_str.lower() or "429" in error_str:
+                logger.warning(f"OpenAI API quota exceeded: {error_str}")
+                logger.warning("Please check your OpenAI billing and quota limits")
+            elif "rate" in error_str.lower() or "rate_limit" in error_str.lower():
+                logger.warning(f"OpenAI API rate limit exceeded: {error_str}")
+                logger.warning("Please wait and try again, or upgrade your plan")
+            else:
+                logger.error(f"Error creating OpenAI embeddings: {error_str}")
             return []
+    
+    async def _create_gemini_embeddings(self, texts: List[str]) -> List[List[float]]:
+        """Create embeddings using Gemini with full parity with OpenAI implementation"""
+        try:
+            # Import here to avoid circular imports
+            import google.genai as genai
+            from google.genai import types
+            from dotenv import load_dotenv
+            import os
+            
+            # Load environment variables
+            load_dotenv()
+            gemini_key = os.getenv("GEMINI_API_KEY")
+            
+            if not gemini_key:
+                logger.warning("Gemini API key not found, falling back to OpenAI")
+                if self.openai_client:
+                    return await self._create_openai_embeddings(texts)
+                return []
+            
+            # Initialize Gemini client
+            client = genai.Client(api_key=gemini_key)
+            
+            # Format contents for Gemini (using simple text format)
+            # The current google-genai version accepts simple text strings
+            contents = texts
+            
+            # Create embeddings using Gemini with configurable output dimensions
+            try:
+                # Use output_dimensionality to match OpenAI's 1536 dimensions
+                response = client.models.embed_content(
+                    model="gemini-embedding-001",
+                    contents=contents,
+                    config={
+                        "output_dimensionality": 1536  # Match OpenAI dimensions exactly
+                    }
+                )
+            except Exception as api_error:
+                error_msg = str(api_error)
+                if "unexpected keyword argument" in error_msg:
+                    logger.error(f"❌ GEMINI EMBEDDINGS API CONFIGURATION ERROR: {error_msg}")
+                    logger.error("🔧 FIX: The Gemini API configuration format is incompatible with the current google-genai version")
+                    logger.error("🔧 ACTION: Update the API call parameters or check google-genai version compatibility")
+                    raise ValueError(f"Gemini embeddings API configuration error: {error_msg}")
+                elif "RESOURCE_EXHAUSTED" in error_msg or "quota" in error_msg.lower() or "429" in error_msg:
+                    logger.error(f"❌ GEMINI EMBEDDINGS API QUOTA EXHAUSTED: {error_msg}")
+                    logger.error("🔧 ACTION: Check Gemini billing at https://ai.dev/rate-limit")
+                    error_details = {
+                        "error_type": "quota_exceeded",
+                        "provider": "gemini",
+                        "message": "Gemini API quota exceeded during embedding generation.",
+                        "user_message": "Gemini AI quota exceeded. Please check your billing settings or upgrade your plan to continue.",
+                        "action_required": "billing",
+                        "help_url": "https://ai.dev/rate-limit"
+                    }
+                    raise ValueError(f"GEMINI_QUOTA_EXCEEDED:{error_details}")
+                elif "embed_content" in error_msg.lower():
+                    logger.error(f"❌ GEMINI EMBEDDINGS API METHOD ERROR: {error_msg}")
+                    logger.error("🔧 FIX: The embed_content method may not be available in the current google-genai version")
+                    logger.error("🔧 ACTION: Check google-genai version or use alternative embedding method")
+                    error_details = {
+                        "error_type": "api_method_error",
+                        "provider": "gemini",
+                        "message": "Gemini embeddings API method not available in current version.",
+                        "user_message": "Gemini AI embeddings service is not available. Please try again later.",
+                        "action_required": "retry",
+                        "help_url": "https://ai.google.dev/gemini-api/docs"
+                    }
+                    raise ValueError(f"GEMINI_API_METHOD_ERROR:{error_details}")
+                else:
+                    logger.error(f"❌ GEMINI EMBEDDINGS API ERROR: {error_msg}")
+                    error_details = {
+                        "error_type": "api_error",
+                        "provider": "gemini", 
+                        "message": f"Gemini embeddings API error: {error_msg}",
+                        "user_message": "Gemini AI embeddings service is temporarily unavailable. Please try again later.",
+                        "action_required": "retry",
+                        "help_url": "https://ai.google.dev/gemini-api/docs"
+                    }
+                    raise ValueError(f"GEMINI_EMBEDDINGS_ERROR:{error_details}")
+            
+            # Extract embeddings from response (already 1536 dimensions)
+            embeddings = []
+            for embedding in response.embeddings:
+                embeddings.append(embedding.values)
+            
+            logger.info(f"✅ Successfully created {len(embeddings)} Gemini embeddings (output_dimensionality=1536 - native)")
+            return embeddings
+            
+        except Exception as e:
+            logger.error(f"Error creating Gemini embeddings: {str(e)}")
+            # Fall back to OpenAI if available
+            if self.openai_client:
+                logger.info("Gemini embeddings failed, falling back to OpenAI")
+                return await self._create_openai_embeddings(texts)
+            else:
+                logger.warning("Gemini embeddings failed and OpenAI client not available")
+                return []
 
     async def upsert_documents(
         self,
@@ -733,10 +902,18 @@ class VectorService:
             # Prepare vectors for upsert
             vectors = []
             
+            empty_embedding_count = 0
             for i, doc in enumerate(documents):
-                # Create embedding for document content
-                embedding = await self.create_embeddings([doc["content"]])
+                # Embed title + URL + chunk body so queries that match the page title retrieve well
+                embed_text = _embedding_input_for_upsert(doc)
+                embedding = await self.create_embeddings([embed_text])
                 if not embedding:
+                    empty_embedding_count += 1
+                    if empty_embedding_count == 1:
+                        logger.warning(
+                            "create_embeddings returned empty for chunk (embedding API may be unavailable or quota exceeded)",
+                            extra={"chunk_index": i, "doc_id": doc.get("id", "")},
+                        )
                     continue
                 
                 # Use document type as-is, no complex classification
@@ -773,6 +950,12 @@ class VectorService:
                     }
                 })
             
+            if not vectors and documents:
+                logger.error(
+                    "No vectors produced: create_embeddings returned empty for all %d chunks (check embedding API key and quota)",
+                    len(documents),
+                    extra={"namespace": namespace},
+                )
             if vectors:
                 # Batch upsert (Pinecone limit is 100 vectors per request)
                 batch_size = 100
@@ -1009,6 +1192,238 @@ class VectorService:
             print(f"Error searching similar documents: {str(e)}")
             return []
 
+    ANALYSES_NAMESPACE = "analyses"
+
+    async def upsert_analysis(
+        self,
+        analysis_id: str,
+        document_id: str,
+        text_to_embed: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Index one analysis in Pinecone namespace 'analyses' for semantic search. SQL remains source of truth."""
+        if not self.enabled or not self.index:
+            return False
+        if not text_to_embed or not text_to_embed.strip():
+            text_to_embed = f"Analysis {analysis_id} for document {document_id}"
+        try:
+            embedding = await self.create_embeddings([text_to_embed[:12000]])
+            if not embedding:
+                return False
+            meta = dict(metadata or {})
+            meta.setdefault("analysis_id", analysis_id)
+            meta.setdefault("document_id", document_id)
+            # Pinecone metadata values must be str, number, bool, or list of str
+            for k, v in list(meta.items()):
+                if isinstance(v, datetime):
+                    meta[k] = v.isoformat()
+            index = self.index
+            index.upsert(
+                vectors=[{
+                    "id": analysis_id,
+                    "values": embedding[0],
+                    "metadata": meta,
+                }],
+                namespace=self.ANALYSES_NAMESPACE,
+            )
+            logger.debug("Upserted analysis to Pinecone", {"analysis_id": analysis_id, "namespace": self.ANALYSES_NAMESPACE})
+            return True
+        except Exception as e:
+            logger.warning("upsert_analysis failed: %s", e)
+            return False
+
+    async def search_analyses(
+        self,
+        query: str,
+        top_k: int = 20,
+        filter_metadata: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Semantic search over analyses in namespace 'analyses'. Returns analysis_id, score, metadata."""
+        if not self.enabled or not self.index:
+            return []
+        try:
+            query_embedding = await self.create_embeddings([query])
+            if not query_embedding:
+                return []
+            response = self.index.query(
+                vector=query_embedding[0],
+                top_k=top_k,
+                namespace=self.ANALYSES_NAMESPACE,
+                include_metadata=True,
+                filter=filter_metadata if filter_metadata else None,
+            )
+            results = []
+            for match in response.get("matches", []):
+                results.append({
+                    "analysis_id": match.get("id"),
+                    "score": match.get("score", 0.0),
+                    "metadata": match.get("metadata", {}),
+                })
+            return results
+        except Exception as e:
+            logger.warning("search_analyses failed: %s", e)
+            return []
+
+    ANALYSES_FINDINGS_NAMESPACE = "analysis_findings"
+
+    def _finding_meta(self, finding: Any, analysis_id: str, document_id: str) -> tuple[str, str, Dict[str, Any]]:
+        """Extract (text_to_embed, vector_id, metadata) from a Finding or dict. Metadata values are strings for Pinecone."""
+        fid = finding.get("id", "") if isinstance(finding, dict) else getattr(finding, "id", "")
+        title = (finding.get("title") or "") if isinstance(finding, dict) else (getattr(finding, "title", None) or "")
+        desc = (finding.get("description") or "") if isinstance(finding, dict) else (getattr(finding, "description", None) or "")
+        rec = (finding.get("recommendation") or "") if isinstance(finding, dict) else (getattr(finding, "recommendation", None) or "")
+        comp = (finding.get("component") or "") if isinstance(finding, dict) else (getattr(finding, "component", None) or "")
+        sev = (finding.get("severity") or "") if isinstance(finding, dict) else (getattr(finding, "severity", None) or "")
+        prio = (finding.get("priority") or "") if isinstance(finding, dict) else (getattr(finding, "priority", None) or "")
+        stype = (finding.get("source_type") or "") if isinstance(finding, dict) else (getattr(finding, "source_type", None) or "")
+        text_to_embed = (title + " " + desc).strip()[:8000] or str(fid)
+        vector_id = f"{analysis_id}_finding_{fid}" if fid else f"{analysis_id}_finding_{id(finding)}"
+        meta: Dict[str, Any] = {
+            "analysis_id": analysis_id,
+            "document_id": document_id,
+            "finding_id": str(fid),
+            "title": title[:500],
+            "description": desc[:3000],
+            "severity": sev[:64],
+            "priority": prio[:32],
+            "recommendation": rec[:2000],
+            "component": comp[:500],
+            "source_type": stype[:64],
+        }
+        return text_to_embed, vector_id, meta
+
+    async def upsert_analysis_findings(
+        self,
+        analysis_id: str,
+        document_id: str,
+        findings: List[Any],
+    ) -> bool:
+        """Store each finding as a vector in namespace 'analysis_findings' so other processes can read by analysis_id."""
+        if not self.enabled or not self.index or not findings:
+            return True
+        try:
+            vectors: List[Dict[str, Any]] = []
+            for f in findings:
+                text_to_embed, vector_id, meta = self._finding_meta(f, analysis_id, document_id)
+                embedding = await self.create_embeddings([text_to_embed])
+                if not embedding:
+                    continue
+                vectors.append({
+                    "id": vector_id,
+                    "values": embedding[0],
+                    "metadata": meta,
+                })
+            if not vectors:
+                return True
+            batch_size = 100
+            for i in range(0, len(vectors), batch_size):
+                batch = vectors[i : i + batch_size]
+                self.index.upsert(vectors=batch, namespace=self.ANALYSES_FINDINGS_NAMESPACE)
+            logger.debug(
+                "Upserted analysis findings to Pinecone",
+                {"analysis_id": analysis_id, "count": len(vectors), "namespace": self.ANALYSES_FINDINGS_NAMESPACE},
+            )
+            return True
+        except Exception as e:
+            logger.warning("upsert_analysis_findings failed: %s", e)
+            return False
+
+    async def delete_analysis_findings(self, analysis_id: str) -> bool:
+        """Delete all finding vectors for an analysis from namespace 'analysis_findings'."""
+        if not self.enabled or not self.index:
+            return True
+        try:
+            self.index.delete(
+                namespace=self.ANALYSES_FINDINGS_NAMESPACE,
+                filter={"analysis_id": {"$eq": analysis_id}},
+            )
+            logger.debug("Deleted analysis findings from Pinecone", {"analysis_id": analysis_id})
+            return True
+        except Exception as e:
+            # Some Pinecone deployments accept filter {"analysis_id": analysis_id} (no $eq)
+            try:
+                self.index.delete(
+                    namespace=self.ANALYSES_FINDINGS_NAMESPACE,
+                    filter={"analysis_id": analysis_id},
+                )
+                logger.debug("Deleted analysis findings from Pinecone (fallback filter)", {"analysis_id": analysis_id})
+                return True
+            except Exception:
+                logger.warning("delete_analysis_findings failed: %s", e)
+                return False
+
+    async def get_analysis_findings_from_pinecone(
+        self, analysis_id: str, limit: int = 500
+    ) -> List[Dict[str, Any]]:
+        """Return all findings for an analysis from Pinecone (for external processes). Metadata only."""
+        if not self.enabled or not self.index:
+            return []
+        try:
+            resp = self.index.query(
+                vector=[0.0] * 1536,
+                top_k=limit,
+                namespace=self.ANALYSES_FINDINGS_NAMESPACE,
+                include_metadata=True,
+                filter={"analysis_id": {"$eq": analysis_id}},
+            )
+            out = []
+            matches = resp.get("matches", []) if isinstance(resp, dict) else getattr(resp, "matches", []) or []
+            for m in matches:
+                meta = m.get("metadata", {}) if isinstance(m, dict) else getattr(m, "metadata", {}) or {}
+                if meta:
+                    out.append(meta)
+            return out
+        except Exception as e:
+            # Fallback for filter syntax differences
+            try:
+                resp = self.index.query(
+                    vector=[0.0] * 1536,
+                    top_k=limit,
+                    namespace=self.ANALYSES_FINDINGS_NAMESPACE,
+                    include_metadata=True,
+                    filter={"analysis_id": analysis_id},
+                )
+                out = []
+                matches = resp.get("matches", []) if isinstance(resp, dict) else getattr(resp, "matches", []) or []
+                for m in matches:
+                    meta = m.get("metadata", {}) if isinstance(m, dict) else getattr(m, "metadata", {}) or {}
+                    if meta:
+                        out.append(meta)
+                return out
+            except Exception:
+                logger.warning("get_analysis_findings_from_pinecone failed: %s", e)
+                return []
+
+    def get_analysis_from_pinecone(self, analysis_id: str) -> Optional[Dict[str, Any]]:
+        """Return full analysis from Pinecone if stored (analysis_payload_gz in metadata). Decompresses and parses JSON."""
+        if not self.enabled or not self.index:
+            return None
+        try:
+            resp = self.index.fetch(
+                ids=[analysis_id],
+                namespace=self.ANALYSES_NAMESPACE,
+            )
+            # Pinecone SDK response shape can be dict-like or object-like
+            if isinstance(resp, dict):
+                vectors = resp.get("vectors", {}) or {}
+            else:
+                vectors = getattr(resp, "vectors", None) or {}
+            rec = vectors.get(analysis_id) if isinstance(vectors, dict) else getattr(vectors, analysis_id, None)
+            if not rec:
+                return None
+            meta = rec.get("metadata", {}) if isinstance(rec, dict) else getattr(rec, "metadata", {}) or {}
+            payload_b64 = meta.get("analysis_payload_gz")
+            if not payload_b64:
+                return None
+            import base64
+            import gzip
+            import json
+            payload_bytes = gzip.decompress(base64.b64decode(payload_b64))
+            return json.loads(payload_bytes.decode("utf-8"))
+        except Exception as e:
+            logger.warning("get_analysis_from_pinecone failed: %s", e)
+            return None
+
     def _generate_better_title(self, original_title: str, content: str, url: str) -> str:
         """Generate a better title from content if original title is poor"""
         # Poor title indicators
@@ -1177,6 +1592,21 @@ class VectorService:
             print(f"Error deleting documents: {str(e)}")
             return False
 
+    async def delete_documents_by_metadata(
+        self,
+        namespace: str = "default",
+        filter_dict: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Delete vectors matching a metadata filter (e.g. original_doc_id for chunked docs)."""
+        if not self.enabled or not self.index or not filter_dict:
+            return False
+        try:
+            self.index.delete(namespace=namespace, filter=filter_dict)
+            return True
+        except Exception as e:
+            logger.warning("delete_documents_by_metadata failed: %s", e)
+            return False
+
     async def delete_namespace(self, namespace: str) -> bool:
         """Delete all documents in a namespace"""
         if not self.enabled or not self.index:
@@ -1189,6 +1619,160 @@ class VectorService:
         except Exception as e:
             print(f"Error deleting namespace: {str(e)}")
             return False
+
+    def list_vector_ids(
+        self,
+        namespace: str = "default",
+        limit: int = 1000,
+        prefix: Optional[str] = None
+    ) -> List[str]:
+        """
+        List vector IDs in a namespace (serverless indexes only).
+        Uses list_paginated in a loop to collect IDs up to limit.
+        """
+        if not self.enabled or not self.index:
+            return []
+        index = self.index
+        out: List[str] = []
+        pagination_token: Optional[str] = None
+        page_limit = min(100, limit)
+        try:
+            list_fn = getattr(index, "list_paginated", None) or getattr(index, "list", None)
+            if list_fn is None:
+                logger.warning("Pinecone index has no list/list_paginated (serverless only); listing disabled")
+                return []
+            # Prefer list_paginated for explicit pagination
+            if hasattr(index, "list_paginated"):
+                while len(out) < limit:
+                    kwargs = {"namespace": namespace, "limit": page_limit}
+                    if prefix is not None:
+                        kwargs["prefix"] = prefix
+                    if pagination_token is not None:
+                        kwargs["pagination_token"] = pagination_token
+                    resp = index.list_paginated(**kwargs)
+                    # Response: vectors (list of {id: str}), pagination (dict with next token)
+                    vectors = resp.get("vectors") if isinstance(resp, dict) else getattr(resp, "vectors", [])
+                    if not vectors:
+                        break
+                    for v in vectors:
+                        vid = v.get("id") if isinstance(v, dict) else getattr(v, "id", None)
+                        if vid:
+                            out.append(vid)
+                            if len(out) >= limit:
+                                break
+                    pagination = resp.get("pagination") if isinstance(resp, dict) else getattr(resp, "pagination", None)
+                    next_token = None
+                    if isinstance(pagination, dict):
+                        next_token = pagination.get("next") or pagination.get("pagination_token")
+                    elif pagination is not None:
+                        next_token = getattr(pagination, "next", None) or getattr(pagination, "pagination_token", None)
+                    if not next_token and isinstance(resp, dict):
+                        next_token = resp.get("pagination_token")
+                    if not next_token:
+                        break
+                    pagination_token = next_token
+                return out[:limit]
+            # Generator API: index.list(namespace=..., prefix=...)
+            if hasattr(index, "list"):
+                gen = index.list(namespace=namespace, limit=page_limit, prefix=prefix) if prefix is not None else index.list(namespace=namespace, limit=page_limit)
+                for batch in gen:
+                    if not batch:
+                        continue
+                    for item in batch:
+                        vid = item.get("id") if isinstance(item, dict) else (item if isinstance(item, str) else getattr(item, "id", None))
+                        if vid:
+                            out.append(vid)
+                            if len(out) >= limit:
+                                return out[:limit]
+                return out[:limit]
+        except Exception as e:
+            logger.warning("list_vector_ids failed (serverless only): %s", e)
+            return []
+        return out[:limit]
+
+    async def list_documents_page(
+        self,
+        namespace: str = "documents",
+        skip: int = 0,
+        limit: int = 50,
+        document_type_filter: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        List documents in a namespace with pagination. Deduplicates by original_doc_id
+        (one record per document when chunked). Returns list of dicts with id, title,
+        document_type, created_at, url, and metadata for compatibility with search_similar.
+        """
+        if not self.enabled or not self.index:
+            return []
+        # List enough vector IDs so that after dedup by document we have at least skip+limit docs
+        ids_limit = min(5000, max(500, (skip + limit) * 15))
+        ids = self.list_vector_ids(namespace=namespace, limit=ids_limit)
+        if not ids:
+            return []
+        # Fetch metadata in batches (Pinecone fetch limit 1000 per call)
+        batch_size = 100
+        all_meta: List[Dict[str, Any]] = []
+        for i in range(0, len(ids), batch_size):
+            batch_ids = ids[i : i + batch_size]
+            try:
+                response = self.index.fetch(ids=batch_ids, namespace=namespace)
+                vectors = response.get("vectors", {})
+                for vid, vec in vectors.items():
+                    meta = vec.get("metadata", {})
+                    orig_id = meta.get("original_doc_id") or vid
+                    raw_title = (meta.get("title") or meta.get("filename") or "").strip()
+                    all_meta.append({
+                        "vector_id": vid,
+                        "id": orig_id,
+                        "title": raw_title,
+                        "document_type": meta.get("document_type", "unknown"),
+                        "created_at": meta.get("created_at", ""),
+                        "url": meta.get("url", ""),
+                        "content": meta.get("content", ""),
+                        "metadata": meta,
+                    })
+            except Exception as e:
+                logger.warning("Fetch batch failed in list_documents_page: %s", e)
+        # Deduplicate by document id: merge chunks and keep the best title + richest content for display
+        from collections import defaultdict
+
+        by_doc: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for m in all_meta:
+            by_doc[m["id"]].append(m)
+
+        def _pick_best_chunk(metas: List[Dict[str, Any]]) -> Dict[str, Any]:
+            if len(metas) == 1:
+                return metas[0]
+
+            def title_score(row: Dict[str, Any]) -> int:
+                meta = row.get("metadata") or {}
+                t = (row.get("title") or meta.get("filename") or meta.get("title") or "").strip()
+                return len(t)
+
+            best = max(metas, key=lambda r: (title_score(r), len(r.get("content") or "")))
+            return best
+
+        unique_list = [_pick_best_chunk(metas) for metas in by_doc.values()]
+        # Sort by created_at for stable pagination
+        def _created_key(x: Dict[str, Any]) -> str:
+            return x.get("created_at") or ""
+        unique_list.sort(key=_created_key)
+        # Apply document_type filter
+        if document_type_filter:
+            unique_list = [u for u in unique_list if (u.get("document_type") or "").lower() == (document_type_filter or "").lower()]
+        # Page
+        page = unique_list[skip : skip + limit]
+        # Return shape compatible with search_similar (title, url, created_at, metadata.document_type)
+        return [
+            {
+                "id": p["id"],
+                "title": self._generate_better_title(p.get("title", ""), p.get("content", "") or "", p.get("url", "")),
+                "url": p.get("url", ""),
+                "created_at": p.get("created_at", ""),
+                "metadata": {"document_type": p.get("document_type", "unknown")},
+            }
+            for p in page
+        ]
 
     async def get_document_by_id(
         self,
@@ -1286,10 +1870,11 @@ class VectorService:
             try:
                 index = self.index
                 
-                # Search for documents with matching original_doc_id in metadata
+                # Search for documents with matching original_doc_id in metadata.
+                # Use top_k high enough to retrieve full document (100 chunks = ~80k chars at 1k chunk_size; 1000 = ~1M).
                 response = index.query(
                     vector=[0.1] * 1536,  # Dummy vector for metadata search
-                    top_k=100,  # Get all chunks
+                    top_k=1000,
                     namespace=namespace,
                     include_metadata=True,
                     filter={"original_doc_id": original_doc_id}
@@ -1343,6 +1928,55 @@ class VectorService:
                     logger.error(f"Error getting document chunks for {original_doc_id} after {max_retries} attempts: {str(e)}", exc_info=True)
         
         return None
+
+    async def document_exists_in_namespace(
+        self,
+        document_id: str,
+        namespace: str = "default",
+    ) -> bool:
+        """
+        Return True if Pinecone already has vectors for this logical document in the namespace.
+        Integration ingest uses chunked vectors with metadata original_doc_id; vector IDs may differ.
+        """
+        if not self.enabled or not self.index or not document_id:
+            return False
+        try:
+            index = self.index
+            doc_key = str(document_id)
+            response = index.fetch(ids=[doc_key], namespace=namespace)
+            if isinstance(response, dict):
+                vectors = response.get("vectors", {}) or {}
+            else:
+                vectors = getattr(response, "vectors", None) or {}
+            if isinstance(vectors, dict):
+                rec = vectors.get(doc_key)
+            else:
+                rec = getattr(vectors, doc_key, None)
+            if rec is not None:
+                return True
+            q = index.query(
+                vector=[0.1] * 1536,
+                top_k=5,
+                namespace=namespace,
+                include_metadata=True,
+                filter={"original_doc_id": doc_key},
+            )
+            matches = q.get("matches", []) if isinstance(q, dict) else getattr(q, "matches", None) or []
+            for m in matches:
+                meta = m.get("metadata") if isinstance(m, dict) else getattr(m, "metadata", None)
+                if not isinstance(meta, dict):
+                    continue
+                if str(meta.get("original_doc_id", "")) == doc_key:
+                    return True
+            return False
+        except Exception as e:
+            logger.warning(
+                "document_exists_in_namespace failed for %s in %s: %s (proceeding as not indexed)",
+                document_id,
+                namespace,
+                e,
+            )
+            return False
 
     async def update_document(
         self,
@@ -1419,10 +2053,14 @@ class VectorService:
         chunk_size: int = 1000,
         process_images: bool = True,
         confluence_client=None,
-        pinecone_index=None
+        pinecone_index=None,
+        verify: bool = True,
     ) -> Dict[str, Any]:
-        """Process document into chunks and ingest into vector database with optional image processing"""
+        """Process document into chunks and ingest into vector database with optional image processing.
+        If verify=False, skips post-upsert fetch verification (faster; use for URL-fetch where propagation delay can cause false failures)."""
         try:
+            if not self.enabled or not self.index:
+                return {"success": False, "error": "Pinecone not available (disabled or index not initialized)"}
             content = document.get("content", "")
             if not content:
                 return {"success": False, "error": "No content to process"}
@@ -1459,11 +2097,31 @@ class VectorService:
                 }
                 chunk_documents.append(chunk_doc)
             
-            # Upsert chunks
-            success = await self.upsert_documents(chunk_documents, namespace)
+            # Probe embedding once so we can return a clear error if embedding API is unavailable
+            if chunk_documents:
+                probe_embedding = await self.create_embeddings(
+                    [_embedding_input_for_upsert(chunk_documents[0])]
+                )
+                if not probe_embedding:
+                    return {
+                        "success": False,
+                        "error": "Embedding API returned empty (check GEMINI_API_KEY or OPENAI_API_KEY and quota)",
+                        "chunks_processed": len(chunks),
+                        "image_analysis": image_analysis,
+                    }
             
+            # Upsert chunks (verify=False skips post-upsert fetch verification)
+            success = await self.upsert_documents(chunk_documents, namespace, verify=verify)
+            
+            if not success:
+                return {
+                    "success": False,
+                    "error": "Upsert failed after embeddings (Pinecone write or verification failed)",
+                    "chunks_processed": len(chunks),
+                    "image_analysis": image_analysis,
+                }
             return {
-                "success": success,
+                "success": True,
                 "chunks_processed": len(chunks),
                 "image_analysis": image_analysis
             }

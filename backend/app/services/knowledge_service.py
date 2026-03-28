@@ -104,25 +104,16 @@ class KnowledgeService:
         include_documents: bool = False,
         include_stats: bool = False
     ) -> List[Dict[str, Any]]:
-        """Enhanced method with eager loading to prevent N+1 queries"""
-        from app.database import DocumentTable
+        """List knowledge sources. Document counts and document lists come from Pinecone (not SQL)."""
         from sqlalchemy.orm import joinedload
-        
-        # Base query
+
         query = self.db.query(KnowledgeSourceTable)
-        
         if source_type:
             query = query.filter(KnowledgeSourceTable.type == source_type)
-        
-        # Eager load related data if requested to prevent N+1 queries
-        if include_documents:
-            # Use joinedload to fetch documents in the same query
+        if include_documents and hasattr(KnowledgeSourceTable, "documents"):
             query = query.options(joinedload(KnowledgeSourceTable.documents))
-        
-        # Apply pagination
+
         db_sources = query.offset(skip).limit(limit).all()
-        
-        # Build comprehensive response in single pass
         results = []
         for source in db_sources:
             source_data = {
@@ -132,38 +123,26 @@ class KnowledgeService:
                 "url": source.url,
                 "source_type": source.source_type,
                 "last_updated": source.last_updated,
-                "status": source.status
+                "status": source.status,
             }
-            
-            # Include related data if eager loaded
-            if include_documents and hasattr(source, 'documents'):
+            # Document index is Pinecone-only: do not use SQL document list or count
+            if include_documents and hasattr(source, "documents") and source.documents:
                 source_data["documents"] = [
-                    {
-                        "id": doc.id,
-                        "filename": doc.filename,
-                        "document_type": doc.document_type,
-                        "uploaded_at": doc.uploaded_at
-                    }
+                    {"id": doc.id, "filename": doc.filename, "document_type": doc.document_type, "uploaded_at": doc.uploaded_at}
                     for doc in source.documents
                 ]
                 source_data["document_count"] = len(source.documents)
-            
+            elif include_stats or include_documents:
+                source_data["document_count"] = 0
+
             if include_stats:
-                # Get document count in a single query if not already loaded
-                if not include_documents:
-                    doc_count = self.db.query(DocumentTable).filter(
-                        DocumentTable.source_url == source.url
-                    ).count()
-                    source_data["document_count"] = doc_count
-                
-                # Add other stats in single queries
+                if "document_count" not in source_data:
+                    source_data["document_count"] = 0
                 source_data["stats"] = {
                     "last_activity": source.last_updated,
-                    "status_summary": "active" if source.status == "active" else "inactive"
+                    "status_summary": "active" if source.status == "active" else "inactive",
                 }
-            
             results.append(source_data)
-        
         return results
 
     def get_knowledge_sources_batch(self, source_ids: List[str]) -> List[KnowledgeSource]:

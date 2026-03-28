@@ -89,8 +89,7 @@ def register_session(session_id: int, session_info: Dict):
         
         logger.debug("Database session registered", {
             "session_id": session_id,
-            "active_count": current_active,
-            "thread_id": threading.get_ident()
+            "active_count": current_active
         })
         
         # Periodic cleanup check
@@ -118,8 +117,7 @@ def unregister_session(session_id: int, closed_properly: bool = True):
             else:
                 _connection_pool_stats["total_closed"] += 1
                 logger.debug("Database session closed properly", {
-                    "session_id": session_id,
-                    "duration_seconds": session_duration
+                    "session_id": session_id
                 })
         else:
             logger.warning("Attempted to unregister unknown session", {
@@ -207,31 +205,31 @@ def managed_session(session_factory):
 
 # Database connection event listeners
 def log_connection_connect(dbapi_connection, connection_record):
-    """Log new database connections"""
-    logger.info("Database connection established", {
+    """Log new database connections - reduced verbosity"""
+    logger.debug("Database connection established", {
         "connection_id": id(dbapi_connection),
-        "pool_size": connection_record.pool.size() if hasattr(connection_record, 'pool') else 'unknown',
-        "pool_checked_out": connection_record.pool.checkedout() if hasattr(connection_record, 'pool') else 'unknown'
+        "pool_size": connection_record.pool.size() if hasattr(connection_record, 'pool') else 'unknown'
     })
 
 def log_connection_checkout(dbapi_connection, connection_record, connection_proxy):
-    """Log connection checkout"""
-    logger.debug("Database connection checked out", {
-        "connection_id": id(dbapi_connection),
-        "pool_size": connection_record.pool.size() if hasattr(connection_record, 'pool') else 'unknown',
-        "pool_checked_out": connection_record.pool.checkedout() if hasattr(connection_record, 'pool') else 'unknown'
-    })
+    """Log connection checkout - reduced verbosity"""
+    # Only log on checkout issues or high pool usage
+    pool = connection_record.pool
+    if hasattr(pool, 'checkedout') and hasattr(pool, 'size'):
+        if pool.checkedout() > pool.size() * 0.8:  # Log only when pool is getting full
+            logger.debug("Database connection checkout (high pool usage)", {
+                "connection_id": id(dbapi_connection),
+                "checked_out": pool.checkedout(),
+                "pool_size": pool.size()
+            })
 
 def log_connection_checkin(dbapi_connection, connection_record):
-    """Log connection checkin"""
-    logger.debug("Database connection checked in", {
-        "connection_id": id(dbapi_connection),
-        "pool_size": connection_record.pool.size() if hasattr(connection_record, 'pool') else 'unknown',
-        "pool_checked_out": connection_record.pool.checkedout() if hasattr(connection_record, 'pool') else 'unknown'
-    })
+    """Log connection checkin - reduced verbosity"""
+    # Minimal logging for checkin events
+    pass  # Disabled to reduce noise
 
 def log_connection_invalidate(dbapi_connection, connection_record, exception):
-    """Log connection invalidation"""
+    """Log connection invalidation - keep this as it's important"""
     logger.warning("Database connection invalidated", {
         "connection_id": id(dbapi_connection),
         "exception": str(exception) if exception else None,
@@ -243,7 +241,11 @@ if not DATABASE_URL:
     raise ValueError("DATABASE_URL environment variable must be set")
 
 # Create engine with connection logging
-engine = create_engine(DATABASE_URL)
+# MySQL: no sslmode. PostgreSQL (legacy): disable SSL for local proxy.
+_connect_args = {}
+if DATABASE_URL and "127.0.0.1" in DATABASE_URL and "postgresql" in DATABASE_URL:
+    _connect_args = {"sslmode": "disable"}
+engine = create_engine(DATABASE_URL, connect_args=_connect_args)
 
 # Register event listeners for connection pool
 if hasattr(engine.pool, 'add_listener'):
@@ -260,23 +262,23 @@ Base = declarative_base()
 class DocumentTable(Base):
     __tablename__ = "documents"
     
-    id = Column(String, primary_key=True)
-    filename = Column(String, nullable=False)
-    document_type = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    filename = Column(String(255), nullable=False)
+    document_type = Column(String(64), nullable=False)
     content = Column(Text)
-    file_path = Column(String)
+    file_path = Column(String(1024))
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     size_bytes = Column(Integer)
-    status = Column(String, default="uploaded")
-    source_url = Column(String)  # KB link (Confluence, SharePoint, etc.)
+    status = Column(String(64), default="uploaded")
+    source_url = Column(String(2048))  # KB link (Confluence, SharePoint, etc.)
 
 class AnalysisTable(Base):
     __tablename__ = "analyses"
     
-    id = Column(String, primary_key=True)
-    document_id = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    document_id = Column(String(36), nullable=False)
     timestamp = Column(DateTime, default=datetime.utcnow)
-    status = Column(String, default="pending")  # pending, in_progress, completed, failed
+    status = Column(String(64), default="pending")  # pending, in_progress, completed, failed
     components = Column(JSON)
     threats = Column(JSON)
     findings = Column(JSON)
@@ -297,19 +299,19 @@ class AnalysisTable(Base):
 class KnowledgeSourceTable(Base):
     __tablename__ = "knowledge_sources"
     
-    id = Column(String, primary_key=True)
-    name = Column(String, nullable=False)
-    type = Column(String, nullable=False)
-    url = Column(String)
-    source_type = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    name = Column(String(255), nullable=False)
+    type = Column(String(64), nullable=False)
+    url = Column(String(2048))
+    source_type = Column(String(64), nullable=False)
     last_updated = Column(DateTime, default=datetime.utcnow)
-    status = Column(String, default="active")
+    status = Column(String(64), default="active")
 
 class ChatSessionTable(Base):
     __tablename__ = "chat_sessions"
     
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_activity = Column(DateTime, default=datetime.utcnow)
     analysis_context = Column(JSON)
@@ -317,9 +319,9 @@ class ChatSessionTable(Base):
 class ChatMessageTable(Base):
     __tablename__ = "chat_messages"
     
-    id = Column(String, primary_key=True)
-    session_id = Column(String, nullable=False)
-    role = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    session_id = Column(String(36), nullable=False)
+    role = Column(String(64), nullable=False)
     content = Column(Text, nullable=False)
     timestamp = Column(DateTime, default=datetime.utcnow)
     analysis_context = Column(JSON)
@@ -327,82 +329,82 @@ class ChatMessageTable(Base):
 class FeedbackTable(Base):
     __tablename__ = "feedback"
     
-    id = Column(String, primary_key=True)
-    finding_id = Column(String, nullable=False)
-    session_id = Column(String, nullable=False)
-    feedback_type = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    finding_id = Column(String(36), nullable=False)
+    session_id = Column(String(36), nullable=False)
+    feedback_type = Column(String(64), nullable=False)
     comment = Column(Text)
     timestamp = Column(DateTime, default=datetime.utcnow)
 
 class UserTable(Base):
     __tablename__ = "users"
     
-    id = Column(String, primary_key=True)
-    email = Column(String, unique=True, nullable=False)
-    name = Column(String, nullable=False)
-    role = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    email = Column(String(255), unique=True, nullable=False)
+    name = Column(String(255), nullable=False)
+    role = Column(String(64), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_login = Column(DateTime)
 
 class IntegrationCredentialsTable(Base):
     __tablename__ = "integration_credentials"
     
-    id = Column(String, primary_key=True)
-    integration_name = Column(String, nullable=False)
-    integration_type = Column(String, nullable=False)  # confluence, notion, sharepoint
+    id = Column(String(36), primary_key=True)
+    integration_name = Column(String(255), nullable=False)
+    integration_type = Column(String(64), nullable=False)  # confluence, notion, sharepoint
     encrypted_credentials = Column(Text, nullable=False)  # Encrypted JSON credentials
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_tested = Column(DateTime)
-    connection_status = Column(String, default="unknown")  # connected, failed, unknown
+    connection_status = Column(String(64), default="unknown")  # connected, failed, unknown
     test_results = Column(JSON)  # Store last test results
 
 class IntegrationStateTable(Base):
     __tablename__ = "integration_states"
     
-    integration_name = Column(String, primary_key=True)
-    integration_type = Column(String, nullable=False)
+    integration_name = Column(String(255), primary_key=True)
+    integration_type = Column(String(64), nullable=False)
     is_active = Column(Boolean, default=True)
     last_connected = Column(DateTime)
     document_count = Column(Integer, default=0)
     last_sync = Column(DateTime)
-    sync_status = Column(String, default="pending")  # pending, in_progress, completed, failed
+    sync_status = Column(String(64), default="pending")  # pending, in_progress, completed, failed
     sync_error = Column(Text)  # Last sync error message
     integration_metadata = Column(JSON)  # Additional integration metadata
 
 class DocumentIndexTable(Base):
     __tablename__ = "document_indices"
     
-    id = Column(String, primary_key=True)
-    integration_name = Column(String, nullable=False)
-    source_document_id = Column(String, nullable=False)  # Original document ID from integration
-    title = Column(String, nullable=False)
-    content_hash = Column(String)  # Hash of content for change detection
+    id = Column(String(36), primary_key=True)
+    integration_name = Column(String(255), nullable=False)
+    source_document_id = Column(String(255), nullable=False)  # Original document ID from integration
+    title = Column(String(512), nullable=False)
+    content_hash = Column(String(64))  # Hash of content for change detection
     indexed_at = Column(DateTime, default=datetime.utcnow)
     last_updated = Column(DateTime, default=datetime.utcnow)
-    vector_id = Column(String)  # Pinecone vector ID
+    vector_id = Column(String(256))  # Pinecone vector ID
     document_metadata = Column(JSON)  # Document metadata (type, tags, etc.)
     is_active = Column(Boolean, default=True)
 
 class UserSettingsTable(Base):
     __tablename__ = "user_settings"
     
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
-    setting_key = Column(String, nullable=False)
-    setting_value = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), nullable=False)
+    setting_key = Column(String(255), nullable=False)
+    setting_value = Column(String(4096), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 class UserApiKeysTable(Base):
     __tablename__ = "user_api_keys"
     
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
-    provider = Column(String, nullable=False)  # openai, anthropic
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), nullable=False)
+    provider = Column(String(64), nullable=False)  # openai, anthropic
     encrypted_api_key = Column(Text, nullable=False)
-    key_name = Column(String, nullable=False)  # User-friendly name for the key
+    key_name = Column(String(255), nullable=False)  # User-friendly name for the key
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_used = Column(DateTime)
@@ -411,15 +413,15 @@ class UserApiKeysTable(Base):
 class CustomKnowledgeSourceTable(Base):
     __tablename__ = "custom_knowledge_sources"
     
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
-    name = Column(String, nullable=False)
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), nullable=False)
+    name = Column(String(255), nullable=False)
     description = Column(Text)
-    source_type = Column(String, nullable=False)  # owasp_top10, asvs, custom, etc.
+    source_type = Column(String(64), nullable=False)  # owasp_top10, asvs, custom, etc.
     content = Column(Text, nullable=False)  # The actual knowledge content
-    url = Column(String)  # Optional URL for online sources
+    url = Column(String(2048))  # Optional URL for online sources
     tags = Column(JSON)  # Tags for categorization
-    security_category = Column(String)  # authentication, authorization, etc.
+    security_category = Column(String(128))  # authentication, authorization, etc.
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -429,9 +431,9 @@ class CustomKnowledgeSourceTable(Base):
 class ThreatModelConfigTable(Base):
     __tablename__ = "threat_model_configs"
     
-    id = Column(String, primary_key=True)
-    user_id = Column(String, nullable=False)
-    threat_model = Column(String, nullable=False)  # stride, pasta, custom
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), nullable=False)
+    threat_model = Column(String(64), nullable=False)  # stride, pasta, custom
     is_enabled = Column(Boolean, default=True)
     config = Column(JSON)  # Model-specific configuration
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -440,7 +442,7 @@ class ThreatModelConfigTable(Base):
 class SystemSettingsTable(Base):
     __tablename__ = "system_settings"
     
-    setting_key = Column(String, primary_key=True)
+    setting_key = Column(String(255), primary_key=True)
     setting_value = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -453,17 +455,46 @@ class CredentialManager:
         self.cipher = Fernet(self.key)
     
     def _get_or_create_key(self) -> bytes:
-        """Get existing encryption key or create a new one"""
+        """Get existing encryption key or create a new one.
+
+        Preference order:
+        1. Google Secret Manager (if configured via env vars)
+        2. Local encryption.key file (current behavior)
+        3. Generate a new key and persist to encryption.key
+        """
+        # 1) Try Google Secret Manager if configured
+        secret_project = os.getenv("GCP_ENCRYPTION_KEY_PROJECT")
+        secret_name = os.getenv("GCP_ENCRYPTION_KEY_SECRET")
+        if secret_project and secret_name:
+            try:
+                from google.cloud import secretmanager
+
+                client = secretmanager.SecretManagerServiceClient()
+                secret_path = (
+                    f"projects/{secret_project}/secrets/{secret_name}/versions/latest"
+                )
+                response = client.access_secret_version(name=secret_path)
+                key_bytes = response.payload.data
+                # Expect the secret to store the raw Fernet key bytes or its base64 form
+                return key_bytes
+            except Exception as e:
+                logger.error(
+                    "Failed to load encryption key from Google Secret Manager, "
+                    "falling back to local key file",
+                    {"error": str(e), "project": secret_project, "secret": secret_name},
+                )
+
+        # 2) Fall back to local file
         key_file = "encryption.key"
-        
         if os.path.exists(key_file):
-            with open(key_file, 'rb') as f:
+            with open(key_file, "rb") as f:
                 return f.read()
-        else:
-            key = Fernet.generate_key()
-            with open(key_file, 'wb') as f:
-                f.write(key)
-            return key
+
+        # 3) Generate and persist a new key locally
+        key = Fernet.generate_key()
+        with open(key_file, "wb") as f:
+            f.write(key)
+        return key
     
     def encrypt_credentials(self, credentials: dict) -> str:
         """Encrypt credentials dictionary"""
@@ -499,13 +530,13 @@ async def init_db():
             conn.execute(text("UPDATE analyses SET raw_llm_output = '' WHERE raw_llm_output IS NULL"))
             conn.commit()
     
-    # Add performance tracking columns if missing
+    # Add performance tracking columns if missing (MySQL: DATETIME for nullable timestamps)
     performance_columns = ['started_at', 'completed_at', 'duration_seconds', 'processing_duration_seconds', 'setup_duration_seconds']
     for column in performance_columns:
         if column not in existing_columns:
-            column_type = "TIMESTAMP" if column.endswith('_at') else "FLOAT"
+            column_type = "DATETIME" if column.endswith('_at') else "DOUBLE"
             with engine.connect() as conn:
-                conn.execute(text(f"ALTER TABLE analyses ADD COLUMN {column} {column_type}"))
+                conn.execute(text(f"ALTER TABLE analyses ADD COLUMN `{column}` {column_type}"))
                 conn.commit()
                 logger.info(f"Added {column} column to analyses table")
 

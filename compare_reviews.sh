@@ -2,17 +2,18 @@
 
 # Security Review Comparison Script
 # Compare two security reviews to identify quality differences
+# Uses MySQL (Cloud SQL or local on port 3306).
 
 echo "🔍 Security Review Quality Comparison"
 echo "====================================="
 echo ""
 
-# Database connection parameters
-DB_HOST="localhost"
-DB_PORT="5432"
+# Database connection parameters (MySQL)
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3306}"
 DB_NAME="security_review"
-DB_USER="postgres"
-DB_PASSWORD="password"
+DB_USER="${DB_USER:-user}"
+DB_PASSWORD="${DB_PASSWORD:-}"
 
 # Review IDs to compare
 NEW_REVIEW="e10344d6-f59b-4930-a51b-ea2729b47abc"
@@ -30,8 +31,13 @@ echo "New Review: $NEW_REVIEW"
 echo "Old Review: $OLD_REVIEW"
 echo ""
 
-# Set PGPASSWORD environment variable
-export PGPASSWORD=$DB_PASSWORD
+_run_mysql() {
+    if [ -n "$DB_PASSWORD" ]; then
+        MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "$1" 2>/dev/null
+    else
+        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "$1" 2>/dev/null
+    fi
+}
 
 # Function to get review details
 get_review_details() {
@@ -39,20 +45,20 @@ get_review_details() {
     echo -e "${YELLOW}🔍 Review Details for: $review_id${NC}"
     echo "----------------------------------------"
     
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "
+    _run_mysql "
         SELECT 
             id,
             document_id,
             timestamp,
             confidence_score,
             status,
-            LENGTH(CAST(findings AS TEXT)) as findings_length,
-            LENGTH(CAST(summary AS TEXT)) as summary_length,
-            LENGTH(CAST(threats AS TEXT)) as threats_length,
-            LENGTH(CAST(components AS TEXT)) as components_length
+            LENGTH(CAST(findings AS CHAR)) as findings_length,
+            LENGTH(CAST(summary AS CHAR)) as summary_length,
+            LENGTH(CAST(threats AS CHAR)) as threats_length,
+            LENGTH(CAST(components AS CHAR)) as components_length
         FROM analyses 
         WHERE id = '$review_id';
-    " 2>/dev/null
+    "
     
     echo ""
 }
@@ -63,26 +69,23 @@ get_findings_details() {
     echo -e "${YELLOW}📋 Findings Details for: $review_id${NC}"
     echo "----------------------------------------"
     
-    # Get findings count
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "
+    _run_mysql "
         SELECT 
-            json_array_length(CAST(findings AS JSON)) as findings_count
+            JSON_LENGTH(findings) as findings_count
         FROM analyses 
-        WHERE id = '$review_id';
-    " 2>/dev/null
+        WHERE id = '$review_id' AND findings IS NOT NULL;
+    "
     
-    # Get sample of findings (first 2)
-    echo ""
     echo "Sample findings:"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "
+    _run_mysql "
         SELECT 
-            json_extract_path_text(CAST(findings AS JSON), '0', 'title') as finding_1_title,
-            json_extract_path_text(CAST(findings AS JSON), '0', 'severity') as finding_1_severity,
-            json_extract_path_text(CAST(findings AS JSON), '1', 'title') as finding_2_title,
-            json_extract_path_text(CAST(findings AS JSON), '1', 'severity') as finding_2_severity
+            JSON_UNQUOTE(JSON_EXTRACT(findings, '\$[0].title')) as finding_1_title,
+            JSON_UNQUOTE(JSON_EXTRACT(findings, '\$[0].severity')) as finding_1_severity,
+            JSON_UNQUOTE(JSON_EXTRACT(findings, '\$[1].title')) as finding_2_title,
+            JSON_UNQUOTE(JSON_EXTRACT(findings, '\$[1].severity')) as finding_2_severity
         FROM analyses 
-        WHERE id = '$review_id';
-    " 2>/dev/null
+        WHERE id = '$review_id' AND findings IS NOT NULL;
+    "
     
     echo ""
 }
@@ -93,12 +96,12 @@ get_summary_content() {
     echo -e "${YELLOW}📝 Summary Content for: $review_id${NC}"
     echo "----------------------------------------"
     
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "
+    _run_mysql "
         SELECT 
-            LEFT(CAST(summary AS TEXT), 500) as summary_preview
+            LEFT(CAST(summary AS CHAR), 500) as summary_preview
         FROM analyses 
         WHERE id = '$review_id';
-    " 2>/dev/null
+    "
     
     echo ""
 }
@@ -109,12 +112,12 @@ get_raw_output() {
     echo -e "${YELLOW}🤖 Raw LLM Output for: $review_id${NC}"
     echo "----------------------------------------"
     
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "
+    _run_mysql "
         SELECT 
             LEFT(raw_llm_output, 1000) as raw_output_preview
         FROM analyses 
         WHERE id = '$review_id' AND raw_llm_output IS NOT NULL;
-    " 2>/dev/null
+    "
     
     echo ""
 }
@@ -125,20 +128,20 @@ compare_metrics() {
     echo "=================================="
     echo ""
     
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "
+    _run_mysql "
         SELECT 
             id,
             timestamp,
             confidence_score,
-            LENGTH(CAST(findings AS TEXT)) as findings_length,
-            LENGTH(CAST(summary AS TEXT)) as summary_length,
-            json_array_length(CAST(findings AS JSON)) as findings_count,
-            json_array_length(CAST(threats AS JSON)) as threats_count,
-            json_array_length(CAST(components AS JSON)) as components_count
+            LENGTH(CAST(findings AS CHAR)) as findings_length,
+            LENGTH(CAST(summary AS CHAR)) as summary_length,
+            JSON_LENGTH(findings) as findings_count,
+            JSON_LENGTH(threats) as threats_count,
+            JSON_LENGTH(components) as components_count
         FROM analyses 
         WHERE id IN ('$NEW_REVIEW', '$OLD_REVIEW')
         ORDER BY timestamp;
-    " 2>/dev/null
+    "
     
     echo ""
 }
@@ -148,27 +151,21 @@ main() {
     echo "Getting review details..."
     echo ""
     
-    # Get details for both reviews
     get_review_details "$NEW_REVIEW"
     get_review_details "$OLD_REVIEW"
     
-    # Get findings details
     get_findings_details "$NEW_REVIEW"
     get_findings_details "$OLD_REVIEW"
     
-    # Get summary content
     get_summary_content "$NEW_REVIEW"
     get_summary_content "$OLD_REVIEW"
     
-    # Get raw LLM output
     get_raw_output "$NEW_REVIEW"
     get_raw_output "$OLD_REVIEW"
     
-    # Compare metrics side by side
     compare_metrics
     
     echo -e "${GREEN}✅ Review comparison completed!${NC}"
 }
 
-# Run main function
 main
