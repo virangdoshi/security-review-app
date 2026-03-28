@@ -21,7 +21,7 @@ python-jose[cryptography]==3.5.0
 slowapi==0.1.9
 
 # File Processing
-python-multipart==0.0.21
+python-multipart==0.0.22
 pypdf2==3.0.1
 html2text==2020.1.16
 python-docx==0.8.11
@@ -30,7 +30,7 @@ reportlab==4.0.4
 # Web Scraping & HTTP
 beautifulsoup4==4.12.2
 aiohttp==3.13.3
-requests==2.31.0
+requests==2.33.0
 
 # AI/ML
 openai==2.16.0
@@ -42,13 +42,13 @@ google-genai==1.61.0
 pinecone==3.2.2
 
 # Security & Encryption
-cryptography==41.0.7
+cryptography==46.0.6
 
 # Scheduling
 schedule==1.2.0
 
 # Essential Build Tools
-setuptools==69.0.2
-wheel==0.42.0
+setuptools==78.1.1
+wheel==0.46.2
 build==1.2.1
-pip==24.0
+pip==26.0.1
