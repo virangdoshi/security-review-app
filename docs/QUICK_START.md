@@ -135,8 +135,8 @@ ANTHROPIC_API_KEY=***REMOVED-API-KEY***
 PINECONE_API_KEY=your-pinecone-key
 PINECONE_ENVIRONMENT=your-pinecone-env
 
-# Database
-DATABASE_URL=postgresql://user:pass@localhost/security_review
+# Database (Cloud SQL proxy: run ./start-cloud-sql-proxy.sh, then use 127.0.0.1:3306)
+DATABASE_URL=mysql+pymysql://user:pass@127.0.0.1:3306/security_review
 
 # Frontend URL
 NEXT_PUBLIC_API_URL=http://localhost:8000
@@ -147,7 +147,7 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 For quick testing, you only need:
 - One LLM API key (OpenAI OR Anthropic)
 - Pinecone API key (for vector search)
-- PostgreSQL database (included in Docker)
+- MySQL database (Cloud SQL or local on port 3306)
 
 ## 📚 Documentation
 

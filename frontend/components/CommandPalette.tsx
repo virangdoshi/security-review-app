@@ -55,11 +55,11 @@ export default function CommandPalette({
     },
     {
       id: 'chat',
-      title: 'AI Chat',
-      description: 'Chat with AI security expert',
+      title: 'AI assistant',
+      description: 'Primary StackAI security assistant',
       icon: ChatBubbleLeftRightIcon,
       action: () => {
-        setActiveTab('chat')
+        if (typeof window !== 'undefined') window.location.href = '/managed-chat'
         onClose()
       },
       category: 'analysis',

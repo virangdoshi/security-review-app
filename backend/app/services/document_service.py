@@ -1,11 +1,11 @@
 import os
 import weakref
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Sequence, Tuple
 
 import PyPDF2
 from app.logging_config import get_request_aware_logger, log_performance
-from app.models import Document
+from app.models import Document, DocumentType
 from app.services.vector_service import VectorService
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,14 @@ logger = get_request_aware_logger(__name__)
 
 # Track DocumentService instances for debugging
 _active_services = weakref.WeakSet()
+
+def _coerce_document_type(value: Optional[str]) -> DocumentType:
+    if not value:
+        return DocumentType.DOCUMENT
+    try:
+        return DocumentType(str(value).lower())
+    except ValueError:
+        return DocumentType.DOCUMENT
 
 def get_active_document_services_count():
     """Get count of active DocumentService instances (for debugging)"""
@@ -125,8 +133,8 @@ class DocumentService:
                 'namespace': 'documents'
             })
             
-            # Store document metadata and content in SQL for reference
-            await self._store_document_metadata(id, filename, document_type, file_size_bytes, file_path, source_url, content)
+            # Store minimal SQL metadata (file_path for delete cleanup only; no content - Pinecone is source of truth)
+            await self._store_document_metadata(id, filename, document_type, file_size_bytes, file_path, source_url, content=None)
             
             logger.info(f"Document created successfully", {
                 'document_id': id,
@@ -154,26 +162,107 @@ class DocumentService:
             })
             raise
 
-    async def _store_document_metadata(self, id: str, filename: str, document_type: str, file_size_bytes: int, file_path: Optional[str], source_url: Optional[str], content: Optional[str] = None) -> None:
-        """Store document metadata and content in SQL for reference"""
+    def ensure_integration_catalog_row(
+        self,
+        *,
+        doc_id: str,
+        title: str,
+        source_url: str,
+        document_type_label: str,
+        content_for_size: str,
+        pinecone_namespace: str,
+    ) -> None:
+        """
+        Ensure a row exists in `documents` so GET /api/documents/indexed can list KB-sourced pages.
+        Pinecone namespace is stored in file_path when it starts with 'integrations_' (not a disk path).
+        """
         try:
             from app.database import DocumentTable
 
-            # Check if document already exists
-            existing = self.db.query(DocumentTable).filter(DocumentTable.id == id).first()
-            
+            sid = str(doc_id)
+            if len(sid) > 36:
+                logger.warning(
+                    "Skipping SQL catalog row: document id longer than 36 characters",
+                    extra={"doc_id_prefix": sid[:16]},
+                )
+                return
+
+            safe_filename = (title or sid)[:255]
+            safe_type = (document_type_label or "integration_document")[:64]
+            size_b = len((content_for_size or "").encode("utf-8"))
+            url = (source_url or "")[:2048]
+            ns = (pinecone_namespace or "").strip()[:1024]
+
+            existing = self.db.query(DocumentTable).filter(DocumentTable.id == sid).first()
             if existing:
-                # Update existing document
+                existing.filename = safe_filename
+                existing.document_type = safe_type
+                existing.size_bytes = size_b
+                existing.source_url = url
+                existing.file_path = ns
+                existing.uploaded_at = datetime.utcnow()
+                existing.status = "indexed"
+            else:
+                self.db.add(
+                    DocumentTable(
+                        id=sid,
+                        filename=safe_filename,
+                        document_type=safe_type,
+                        content=None,
+                        file_path=ns,
+                        uploaded_at=datetime.utcnow(),
+                        size_bytes=size_b,
+                        status="indexed",
+                        source_url=url,
+                    )
+                )
+            self.db.commit()
+        except Exception as e:
+            logger.warning("Failed to ensure integration catalog row for %s: %s", doc_id, e)
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
+
+    def _pinecone_namespaces_for_lookup(self, document_id: str) -> Sequence[str]:
+        """Order namespaces: SQL hint for integration rows first, then defaults."""
+        from app.database import DocumentTable
+
+        base = [
+            "documents",
+            "confluence-main",
+            "url-fetches",
+            "default",
+        ]
+        try:
+            row = (
+                self.db.query(DocumentTable)
+                .filter(DocumentTable.id == document_id)
+                .first()
+            )
+            fp = (row.file_path or "").strip() if row else ""
+            if fp.startswith("integrations_"):
+                return [fp] + [n for n in base if n != fp]
+        except Exception:
+            pass
+        return base
+
+    async def _store_document_metadata(self, id: str, filename: str, document_type: str, file_size_bytes: int, file_path: Optional[str], source_url: Optional[str], content: Optional[str] = None) -> None:
+        """Store minimal document metadata in SQL (file_path for delete cleanup only). Content is not stored; Pinecone is the index."""
+        try:
+            from app.database import DocumentTable
+
+            existing = self.db.query(DocumentTable).filter(DocumentTable.id == id).first()
+            if existing:
                 existing.filename = filename
                 existing.document_type = document_type
                 existing.size_bytes = file_size_bytes
                 existing.file_path = file_path
                 existing.source_url = source_url
-                existing.content = content
                 existing.uploaded_at = datetime.utcnow()
                 existing.status = "uploaded"
+                # Do not set existing.content - keep Pinecone as sole content store
             else:
-                # Create new record with content
                 db_document = DocumentTable(
                     id=id,
                     filename=filename,
@@ -183,63 +272,21 @@ class DocumentService:
                     status="uploaded",
                     file_path=file_path,
                     source_url=source_url,
-                    content=content
+                    content=None,
                 )
                 self.db.add(db_document)
-            
             self.db.commit()
-            
         except Exception as e:
             logger.error(f"Failed to store minimal metadata for document {id}: {e}")
             # Don't raise - this is non-critical
 
-    async def get_document_metadata_sql(self, document_id: str) -> Optional[Document]:
-        """Get document metadata from SQL database only (no Pinecone lookup)"""
-        try:
-            from app.database import DocumentTable
-            
-            db_document = self.db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
-            
-            if db_document:
-                return Document(
-                    id=db_document.id,
-                    filename=db_document.filename,
-                    document_type=db_document.document_type,
-                    uploaded_at=db_document.uploaded_at,
-                    size_bytes=db_document.size_bytes or 0,
-                    status=db_document.status,
-                    source_url=db_document.source_url or ''
-                )
-            
-            return None
-            
-        except Exception as e:
-            logger.error(f"Failed to get document metadata from SQL {document_id}: {e}", exc_info=True)
-            return None
-
     async def get_document(self, document_id: str) -> Optional[Document]:
-        """Get a document by ID - FAST SQL-first, then Pinecone with reduced retries"""
+        """Get a document by ID - Pinecone only (no SQL fallback)."""
         try:
-            # FAST PATH: Try SQL first (no network calls)
-            from app.database import DocumentTable
-            db_document = self.db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
-            if db_document:
-                logger.debug(f"Document {document_id} found in SQL (fast path)")
-                return Document(
-                    id=db_document.id,
-                    filename=db_document.filename,
-                    document_type=db_document.document_type,
-                    uploaded_at=db_document.uploaded_at,
-                    size_bytes=db_document.size_bytes or 0,
-                    status=db_document.status,
-                    source_url=db_document.source_url or ''
-                )
-            
-            # SLOW PATH: Try Pinecone with reduced retries
-            namespaces_to_try = ["documents", "confluence-main", "url-fetches", "default"]
+            namespaces_to_try = list(self._pinecone_namespaces_for_lookup(document_id))
             document = None
             found_namespace = None
-            
+
             for namespace in namespaces_to_try:
                 # REDUCED RETRIES: Only 1 retry instead of 5 for faster response
                 document = await self.vector_service.get_document_by_id(
@@ -378,25 +425,7 @@ class DocumentService:
                         source_url=url
                     )
             
-            # Fallback to SQL database for non-URL documents
-            logger.info(f"Document {document_id} not found in Pinecone namespaces {namespaces_to_try}, checking SQL database")
-            from app.database import DocumentTable
-            
-            db_document = self.db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
-            
-            if db_document:
-                logger.info(f"Document {document_id} found in SQL database")
-                return Document(
-                    id=db_document.id,
-                    filename=db_document.filename,
-                    document_type=db_document.document_type,
-                    uploaded_at=db_document.uploaded_at,
-                    size_bytes=db_document.size_bytes or 0,
-                    status=db_document.status,
-                    source_url=db_document.source_url or ''
-                )
-            
-            logger.warning(f"Document {document_id} not found in Pinecone (tried namespaces: {namespaces_to_try}) or SQL database")
+            logger.debug(f"Document {document_id} not found in Pinecone (tried namespaces: {namespaces_to_try})")
             return None
             
         except Exception as e:
@@ -409,107 +438,162 @@ class DocumentService:
         limit: int = 50,
         document_type: Optional[str] = None
     ) -> List[Document]:
-        """List documents from Pinecone vector database with optional filtering"""
+        """List documents from Pinecone only (no SQL). Uses list_documents_page."""
         try:
-            # Search for all documents in Pinecone
-            results = await self.vector_service.search_similar(
-                query="",  # Empty query to get all documents
-                top_k=limit + skip,
-                namespace="documents"
+            results = await self.vector_service.list_documents_page(
+                namespace="documents",
+                skip=skip,
+                limit=limit,
+                document_type_filter=document_type
             )
-            
-            # Convert to Document objects
             documents = []
-            for result in results[skip:skip + limit]:
+            for result in results:
                 doc_type = result.get('metadata', {}).get('document_type', 'unknown')
-                
-                # Filter by document type if specified
-                if document_type and doc_type != document_type:
-                    continue
-                
+                created_at_str = result.get('created_at') or ''
+                try:
+                    uploaded_at = datetime.fromisoformat(created_at_str) if created_at_str else datetime.utcnow()
+                except ValueError:
+                    try:
+                        from email.utils import parsedate_to_datetime
+                        uploaded_at = parsedate_to_datetime(created_at_str)
+                    except (ValueError, TypeError):
+                        uploaded_at = datetime.utcnow()
                 documents.append(Document(
                     id=result.get('id'),
                     filename=result.get('title', ''),
                     document_type=doc_type,
-                    uploaded_at=datetime.fromisoformat(result.get('created_at', datetime.utcnow().isoformat())),
-                    size_bytes=0,  # Not stored in Pinecone
+                    uploaded_at=uploaded_at,
+                    size_bytes=0,
                     status="uploaded",
                     source_url=result.get('url', '')
                 ))
-            
             return documents
-            
         except Exception as e:
-            logger.error(f"Failed to list documents: {e}")
+            logger.error(f"Failed to list documents: {e}", exc_info=True)
             return []
 
-    async def get_document_content_sql(self, document_id: str) -> Optional[str]:
-        """Get document content from SQL database only (no Pinecone lookup)"""
+    async def list_all_indexed_documents(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+        document_type: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> Tuple[List[Document], int]:
+        """
+        List documents from the `documents` table with one visible row per logical item.
+
+        The table often has multiple rows for the same thing: re-uploads (new UUID each time)
+        or the same source URL indexed again. We dedupe by (source_url) when set, else by
+        normalized filename, keeping the newest uploaded_at. Reviews/analyses are not listed.
+        """
         try:
             from app.database import DocumentTable
-            
-            db_document = self.db.query(DocumentTable).filter(DocumentTable.id == document_id).first()
-            
-            if db_document and db_document.content:
-                return db_document.content
-            
-            # If no content in SQL, try to fetch from original source for Confluence documents
-            if db_document and db_document.source_url and 'atlassian.net' in db_document.source_url:
-                logger.info(f"Content missing from SQL, attempting to fetch from Confluence for {document_id}")
-                try:
-                    # Try to fetch content from Confluence
-                    from app.services.knowledge_integrations import ConfluenceIntegration
-                    confluence = ConfluenceIntegration()
-                    # Extract page ID from URL
-                    import re
-                    page_id_match = re.search(r'/pages/(\d+)', db_document.source_url)
-                    if page_id_match:
-                        page_id = page_id_match.group(1)
-                        confluence_doc = await confluence.get_document(f"confluence-{page_id}")
-                        if confluence_doc and confluence_doc.content:
-                            logger.info(f"Successfully fetched content from Confluence for {document_id}")
-                            return confluence_doc.content
-                except Exception as e:
-                    logger.warning(f"Failed to fetch content from Confluence for {document_id}: {e}")
-            
-            return None
-            
+            from sqlalchemy import desc, func, or_
+
+            qry = self.db.query(DocumentTable)
+            if document_type and str(document_type).strip():
+                qry = qry.filter(
+                    func.lower(DocumentTable.document_type)
+                    == str(document_type).strip().lower()
+                )
+            qtxt = (q or "").strip()
+            if qtxt:
+                qpat = f"%{qtxt}%"
+                qry = qry.filter(
+                    or_(
+                        DocumentTable.id.like(qpat),
+                        DocumentTable.filename.like(qpat),
+                        DocumentTable.source_url.like(qpat),
+                    )
+                )
+
+            # Newest first, then collapse duplicates that look like the same document
+            candidates = qry.order_by(desc(DocumentTable.uploaded_at)).all()
+            seen_keys: set = set()
+            ordered_ids: List[str] = []
+            for row in candidates:
+                url = (row.source_url or "").strip()
+                if url:
+                    key = ("url", url.lower())
+                else:
+                    name = (row.filename or "").strip().lower()
+                    key = ("name", name) if name else ("id", row.id)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                ordered_ids.append(row.id)
+
+            total = len(ordered_ids)
+            page_ids = ordered_ids[skip : skip + limit]
+            if not page_ids:
+                return [], total
+
+            rows = self.db.query(DocumentTable).filter(DocumentTable.id.in_(page_ids)).all()
+            order_index = {pid: i for i, pid in enumerate(page_ids)}
+            rows.sort(key=lambda r: order_index[r.id])
+
+            documents: List[Document] = []
+            for row in rows:
+                fp = (row.file_path or "").strip()
+                pinecone_ns = (
+                    fp if fp.startswith("integrations_") else "documents"
+                )
+                documents.append(
+                    Document(
+                        id=row.id,
+                        filename=row.filename or row.id,
+                        document_type=_coerce_document_type(row.document_type),
+                        uploaded_at=row.uploaded_at or datetime.utcnow(),
+                        size_bytes=row.size_bytes or 0,
+                        status=row.status or "uploaded",
+                        source_url=row.source_url or "",
+                        metadata={"pinecone_namespace": pinecone_ns},
+                    )
+                )
+            return documents, total
         except Exception as e:
-            logger.error(f"Failed to get document content from SQL {document_id}: {e}", exc_info=True)
-            return None
+            logger.error(f"Failed to list all indexed documents: {e}", exc_info=True)
+            return [], 0
 
     async def get_document_content(self, document_id: str) -> Optional[str]:
-        """Extract and return document content (tries SQL first, then Pinecone)"""
+        """Get document content from Pinecone only (no SQL)."""
         try:
-            # First try SQL database (faster and more reliable)
-            logger.debug(f"Trying to get document content from SQL for {document_id}")
-            sql_content = await self.get_document_content_sql(document_id)
-            if sql_content:
-                logger.debug(f"Successfully retrieved content from SQL for {document_id}")
-                return sql_content
-            
-            # If SQL fails, try Pinecone as fallback
-            logger.debug(f"SQL content not found, trying Pinecone for {document_id}")
-            if self.vector_service:
-                document = await self.vector_service.get_document_by_id(document_id, namespace="documents")
-                
+            if not self.vector_service:
+                return None
+            namespaces = list(self._pinecone_namespaces_for_lookup(document_id))
+            # Single-vector document (try hinted namespace first, then documents)
+            for namespace in namespaces:
+                document = await self.vector_service.get_document_by_id(
+                    document_id, namespace=namespace, max_retries=2, retry_delay=0.2
+                )
                 if document and document.get('content'):
-                    logger.debug(f"Successfully retrieved content from Pinecone for {document_id}")
                     return document.get('content', '')
-            
-            logger.warning(f"Could not find document content in either SQL or Pinecone for {document_id}")
+            # Chunked document: try namespaces and combine chunks
+            for namespace in namespaces:
+                chunks = await self.vector_service.get_document_chunks_by_original_id(
+                    document_id, namespace=namespace, max_retries=1, retry_delay=0.1
+                )
+                if chunks:
+                    sorted_chunks = sorted(chunks, key=lambda c: c.get('chunk_index', 0))
+                    return "\n".join(c.get('content', '') for c in sorted_chunks).strip() or None
+            logger.debug(f"Document content not found in Pinecone for {document_id}")
             return None
-            
         except Exception as e:
-            logger.error(f"Failed to get document content {document_id}: {e}")
+            logger.error(f"Failed to get document content {document_id}: {e}", exc_info=True)
             return None
 
     async def get_document_original_html(self, document_id: str) -> Optional[str]:
         """Extract and return original HTML from document metadata for image processing"""
         try:
-            # Get document from Pinecone
-            document = await self.vector_service.get_document_by_id(document_id, namespace="documents")
-            
+            # Get document from Pinecone (integration rows store namespace in file_path)
+            document = None
+            for namespace in self._pinecone_namespaces_for_lookup(document_id):
+                document = await self.vector_service.get_document_by_id(
+                    document_id, namespace=namespace, max_retries=1, retry_delay=0.1
+                )
+                if document:
+                    break
+
             if not document:
                 return None
             
@@ -551,18 +635,17 @@ class DocumentService:
             return False
 
     async def delete_document(self, document_id: str) -> bool:
-        """Delete a document from Pinecone vector database"""
+        """Delete a document from Pinecone (by id and by chunk metadata) and remove SQL row + file."""
         try:
-            # Delete from Pinecone
-            success = await self.vector_service.delete_documents([document_id], namespace="documents")
-            
-            if not success:
-                logger.error(f"Failed to delete document {document_id} from Pinecone")
-                return False
-            
-            # Delete minimal metadata from SQL
+            namespaces = list(self._pinecone_namespaces_for_lookup(document_id))
+            for namespace in namespaces:
+                await self.vector_service.delete_documents([document_id], namespace=namespace)
+                await self.vector_service.delete_documents_by_metadata(
+                    namespace=namespace,
+                    filter_dict={"original_doc_id": {"$eq": document_id}},
+                )
+            # Delete minimal metadata from SQL and physical file
             await self._delete_document_metadata(document_id)
-            
             return True
             
         except Exception as e:

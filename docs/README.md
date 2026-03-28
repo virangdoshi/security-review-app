@@ -83,17 +83,19 @@ An AI-powered automated security architecture review system that leverages multi
 ## 🏗️ Technology Stack
 
 - **Frontend**: Next.js 14 with React 18 and TailwindCSS
-- **Backend**: FastAPI with Python 3.12+
-- **Vector Database**: Pinecone for RAG and semantic search
-- **Database**: PostgreSQL with encrypted credential storage
-- **LLM Integration**: OpenAI GPT-4o-mini and Anthropic Claude 3.5 Sonnet
-- **Moderation**: OpenAI omni-moderation with custom guardrails
-- **File Processing**: PDF and Markdown parsing with metadata extraction
-- **Knowledge Integration**: Confluence, Notion, SharePoint APIs
-- **Document Classification**: Intelligent engineering document categorization
-- **Containerization**: Docker and Docker Compose for deployment
-- **Threat Modeling**: Multiple industry-standard frameworks
-- **API Key Management**: Secure user-provided API key storage
+- **Backend**: FastAPI with Python 3.12+ and async/await patterns
+- **Vector Database**: Pinecone for RAG and semantic search with namespace isolation
+- **Database**: PostgreSQL with enhanced session management and connection pooling
+- **LLM Integration**: OpenAI GPT-4o-mini and Anthropic Claude 3.5 Sonnet with fallback support
+- **Moderation**: OpenAI omni-moderation with custom guardrails and PII protection
+- **File Processing**: PDF and Markdown parsing with metadata extraction and classification
+- **Knowledge Integration**: Confluence, Notion, SharePoint APIs with unified adapter pattern
+- **Document Classification**: Intelligent engineering document categorization with security scoring
+- **Containerization**: Docker and Docker Compose for deployment with health checks
+- **Threat Modeling**: Multiple industry-standard frameworks (STRIDE, PASTA, DREAD, TRIKE, VAST, OCTAVE)
+- **API Key Management**: Secure user-provided API key storage with Fernet encryption
+- **Performance Monitoring**: Request tracking, session management, and comprehensive logging
+- **Security**: Content moderation, PII redaction, encrypted storage, and audit trails
 
 ## Quick Start
 
@@ -190,6 +192,12 @@ DEFAULT_LLM_PROVIDER=openai
 - **[Complete Usage Guide](docs/USAGE_GUIDE.md)** - Comprehensive feature documentation
 - **[Installation Guide](docs/INSTALLATION.md)** - Detailed setup instructions
 - **[New Features Guide](docs/NEW_FEATURES_GUIDE.md)** - Latest features documentation
+
+### 🏗️ Architecture & System Design
+- **[Architecture Overview](docs/ARCHITECTURE_OVERVIEW.md)** - Complete system architecture and design patterns
+- **[Data Flow Diagram](docs/DATA_FLOW_DIAGRAM.md)** - Complete system data flow with Mermaid diagrams
+- **[Database Relationships](docs/DATABASE_RELATIONSHIPS.md)** - Database schema and relationship diagrams
+- **[Architectural Refactoring Summary](docs/ARCHITECTURAL_REFACTORING_SUMMARY.md)** - Recent architectural changes and improvements
 
 ### 🔧 Configuration & Setup
 - **[Integrations Setup](docs/KNOWLEDGE_BASE_SETUP.md)** - Confluence, Notion, SharePoint integration

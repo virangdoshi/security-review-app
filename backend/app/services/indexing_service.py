@@ -5,7 +5,8 @@ Enhanced with comprehensive vectorization and image processing.
 """
 
 import logging
-from typing import Any, Dict
+import os
+from typing import Any, Dict, List
 
 from app.credentials_service import IntegrationCredentialsService
 from app.database import get_db
@@ -83,16 +84,22 @@ class IndexingService:
                 logger.info("   No active integrations found for indexing")
                 return {
                     'total_indexed': 0,
+                    'total_skipped_existing': 0,
                     'integration_count': 0,
                     'processed_integrations': [],
                     'errors': [],
                     'operation_name': operation_name
                 }
             
-            # Initialize integration manager
+            # Initialize integration manager + catalog sync (UI lists SQL `documents` table)
+            from app.services.document_service import DocumentService
+
+            catalog = DocumentService(db)
             manager = IntegrationsManager()
             await manager.async_init()
+            index_limit = int(os.getenv("INTEGRATION_INDEX_DOC_LIMIT", "500"))
             total_indexed = 0
+            total_skipped_existing = 0
             total_images_processed = 0
             total_security_relevant_images = 0
             processed_integrations = []
@@ -135,24 +142,46 @@ class IndexingService:
                             continue
                         
                         # Search and index documents
-                        documents = await integration_obj.search_documents("", limit=100)
+                        ns = f"integrations_{integration_name}"
+                        documents = await integration_obj.search_documents("", limit=index_limit)
                         indexed_count = 0
+                        skipped_count = 0
                         
                         for doc in documents:
                             try:
-                                await manager.index_document_with_vectorization(doc, f"integrations_{integration_name}")
-                                indexed_count += 1
+                                ok, skipped = await manager.index_document_with_vectorization(
+                                    doc, ns
+                                )
+                                if ok:
+                                    catalog.ensure_integration_catalog_row(
+                                        doc_id=str(doc.id),
+                                        title=doc.title,
+                                        source_url=doc.source_url or "",
+                                        document_type_label=getattr(
+                                            doc.document_type, "value", str(doc.document_type)
+                                        ),
+                                        content_for_size=doc.content or "",
+                                        pinecone_namespace=ns,
+                                    )
+                                    if skipped:
+                                        skipped_count += 1
+                                    else:
+                                        indexed_count += 1
+                                else:
+                                    all_errors.append(f"{integration_name}: Failed to index {doc.id}")
                             except Exception as e:
                                 logger.error(f"Failed to index document {doc.id}: {e}")
                                 all_errors.append(f"{integration_name}: Failed to index {doc.id}")
                         
                         total_indexed += indexed_count
+                        total_skipped_existing += skipped_count
                         
                         # Track integration results
                         integration_result = {
                             'integration_name': integration_name,
                             'integration_type': integration_type,
                             'indexed_documents': indexed_count,
+                            'skipped_existing': skipped_count,
                             'new_documents': indexed_count,
                             'updated_documents': 0,
                             'deleted_documents': 0,
@@ -162,7 +191,10 @@ class IndexingService:
                         processed_integrations.append(integration_result)
                         
                         # Log results
-                        logger.info(f"   ✅ Indexed {indexed_count} documents from {integration_name}")
+                        logger.info(
+                            f"   ✅ {integration_name}: {indexed_count} newly indexed, "
+                            f"{skipped_count} skipped (already in Pinecone)"
+                        )
                         
                     except Exception as e:
                         error_msg = f"Failed to process integration {integration_name}: {e}"
@@ -174,11 +206,15 @@ class IndexingService:
                     all_errors.append(error_msg)
             
             # Log completion summary
-            logger.info(f"📊 {operation_name.title()} completed: {total_indexed} total documents indexed")
+            logger.info(
+                f"📊 {operation_name.title()} completed: {total_indexed} newly indexed, "
+                f"{total_skipped_existing} skipped (already indexed)"
+            )
             logger.info(f"🖼️  Vectorization summary: {total_images_processed} images processed, {total_security_relevant_images} security-relevant images")
             
             return {
                 'total_indexed': total_indexed,
+                'total_skipped_existing': total_skipped_existing,
                 'integration_count': len(processed_integrations),
                 'processed_integrations': processed_integrations,
                 'errors': all_errors,
@@ -197,19 +233,90 @@ class IndexingService:
         except Exception as e:
             logger.error(f"❌ {operation_name.title()} failed: {e}")
             raise
+
+    @staticmethod
+    async def _reindex_sql_uploads_missing_from_pinecone(db: Session) -> Dict[str, Any]:
+        """
+        Re-ingest uploads that exist in SQL and on disk but are absent from Pinecone
+        (e.g. index cleared, failed prior ingest, or DB restored without vectors).
+        """
+        from app.database import DocumentTable
+        from app.services.document_service import DocumentService
+
+        upload_dir = os.path.abspath(os.getenv("UPLOAD_DIR", "./uploads"))
+        rows = db.query(DocumentTable).filter(DocumentTable.file_path.isnot(None)).all()
+        if not rows:
+            return {"reindexed": 0, "skipped": False, "errors": []}
+
+        try:
+            ds = DocumentService(db)
+        except RuntimeError as e:
+            logger.warning("Skipping SQL upload reindex: %s", e)
+            return {"reindexed": 0, "skipped": True, "errors": [str(e)]}
+
+        reindexed = 0
+        errors: List[str] = []
+
+        for row in rows:
+            path = (row.file_path or "").strip()
+            if not path:
+                continue
+            if not os.path.isfile(path):
+                alt = os.path.join(upload_dir, os.path.basename(path))
+                if os.path.isfile(alt):
+                    path = alt
+                else:
+                    logger.debug("Upload file not on disk, skip reindex: %s", row.file_path)
+                    continue
+
+            try:
+                existing = await ds.get_document(row.id)
+                if existing:
+                    continue
+            except Exception as e:
+                errors.append(f"{row.id}: check failed: {e}")
+                continue
+
+            try:
+                await ds.create_document(
+                    id=row.id,
+                    filename=row.filename,
+                    document_type=row.document_type,
+                    file_size_bytes=row.size_bytes or 0,
+                    content=None,
+                    file_path=path,
+                    source_url=row.source_url,
+                )
+                reindexed += 1
+                logger.info("Reindexed missing upload into Pinecone: %s", row.id)
+            except Exception as e:
+                err = f"{row.id}: {e}"
+                errors.append(err)
+                logger.error("Failed to reindex upload %s: %s", row.id, e)
+
+        if reindexed or errors:
+            logger.info(
+                "SQL upload reindex: %s document(s) reindexed to Pinecone, %s error(s)",
+                reindexed,
+                len(errors),
+            )
+        return {"reindexed": reindexed, "skipped": False, "errors": errors}
     
     @staticmethod
     async def perform_startup_indexing() -> Dict[str, Any]:
-        """Perform startup indexing - wrapper around shared logic."""
+        """Perform startup indexing - integrations + any SQL uploads missing from Pinecone."""
         # Get database session
         db_gen = get_db()
         db = next(db_gen)
         
         try:
-            return await IndexingService.perform_indexing_operation(
+            stats = await IndexingService.perform_indexing_operation(
                 db=db,
                 operation_name="automatic document indexing"
             )
+            upload_stats = await IndexingService._reindex_sql_uploads_missing_from_pinecone(db)
+            stats["upload_reindex"] = upload_stats
+            return stats
         finally:
             db.close()
     
@@ -231,18 +338,28 @@ class IndexingService:
     @staticmethod
     def get_indexing_summary(stats: Dict[str, Any]) -> str:
         """Generate a human-readable summary of indexing results."""
-        if stats['integration_count'] == 0:
-            return "No integrations processed"
-        
+        ur = stats.get("upload_reindex") or {}
+        reindexed_uploads = int(ur.get("reindexed") or 0)
+
+        if stats["integration_count"] == 0:
+            base = "No integrations processed"
+            if reindexed_uploads:
+                base += f" | Reindexed {reindexed_uploads} upload(s) into Pinecone"
+            return base
+
+        skipped = int(stats.get("total_skipped_existing") or 0)
         summary_parts = [
             f"Processed {stats['integration_count']} integration(s)",
-            f"Indexed {stats['total_indexed']} total documents"
+            f"Indexed {stats['total_indexed']} new document(s)",
         ]
-        
-        if stats['errors']:
+        if skipped:
+            summary_parts.append(f"Skipped {skipped} already in Pinecone")
+        if reindexed_uploads:
+            summary_parts.append(f"Reindexed {reindexed_uploads} upload(s) into Pinecone")
+
+        if stats["errors"]:
             summary_parts.append(f"Encountered {len(stats['errors'])} errors")
-        
-        # Vector service is always required now
+
         summary_parts.append("Pinecone vector storage (required)")
-        
+
         return " | ".join(summary_parts)

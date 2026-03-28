@@ -51,7 +51,7 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
           .map(section => section)
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/analysis/export`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/export/export`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

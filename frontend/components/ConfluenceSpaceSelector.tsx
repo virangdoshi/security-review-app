@@ -33,9 +33,9 @@ const ConfluenceSpaceSelector: React.FC<ConfluenceSpaceSelectorProps> = ({
   const fetchSpaces = async () => {
     setLoading(true);
     setError('');
-    
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || '';
     try {
-      const response = await fetch(`/api/integrations/${integrationName}/spaces`);
+      const response = await fetch(`${apiBase}/api/integrations/${integrationName}/spaces`);
       const data = await response.json();
       
       if (response.ok) {

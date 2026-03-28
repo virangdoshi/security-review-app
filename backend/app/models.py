@@ -174,6 +174,14 @@ class DocumentResponse(BaseModel):
     size_bytes: int
     status: str
     source_url: str
+    pinecone_namespace: Optional[str] = None
+
+
+class IndexedDocumentsListResponse(BaseModel):
+    total: int
+    skip: int
+    limit: int
+    documents: List[DocumentResponse]
 
 class Document(BaseModel):
     id: str

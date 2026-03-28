@@ -186,8 +186,8 @@ class OWASPAnalyzer:
             "risk_summary": risk_summary,
             "analysis_timestamp": datetime.utcnow().isoformat(),
             "total_findings": len(findings),
-            "critical_findings": len([f for f in findings if f.get('severity') == 'critical']),
-            "high_findings": len([f for f in findings if f.get('severity') == 'high'])
+            "critical_findings": len([f for f in findings if (f.get('severity') if isinstance(f, dict) else getattr(f, 'severity', None)) == 'critical']),
+            "high_findings": len([f for f in findings if (f.get('severity') if isinstance(f, dict) else getattr(f, 'severity', None)) == 'high'])
         }
     
     async def _analyze_category(
@@ -242,19 +242,15 @@ class OWASPAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a cybersecurity expert specializing in OWASP Top 10 vulnerabilities. Provide detailed, actionable security analysis. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_security method from LLMService
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=content,
+                user_id="owasp_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            # Map findings to OWASP format
+            result = {"findings": analysis_result.get("findings", [])}
             findings = []
             
             for finding_data in result.get("findings", []):
@@ -284,8 +280,8 @@ class OWASPAnalyzer:
         if not findings:
             return "low"
         
-        critical_count = len([f for f in findings if f.get('severity') == 'critical'])
-        high_count = len([f for f in findings if f.get('severity') == 'high'])
+        critical_count = len([f for f in findings if (f.get('severity') if isinstance(f, dict) else getattr(f, 'severity', None)) == 'critical'])
+        high_count = len([f for f in findings if (f.get('severity') if isinstance(f, dict) else getattr(f, 'severity', None)) == 'high'])
         
         if critical_count > 0:
             return "critical"

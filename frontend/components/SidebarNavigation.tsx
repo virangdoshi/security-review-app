@@ -5,13 +5,11 @@ import { useRouter } from 'next/navigation'
 import { 
   ShieldCheckIcon,
   DocumentTextIcon,
-  ChatBubbleLeftRightIcon,
   ChartBarIcon,
   ArrowUpTrayIcon,
   MagnifyingGlassIcon,
   LinkIcon,
   Cog6ToothIcon,
-  FolderIcon,
   EyeIcon,
   Bars3Icon,
   XMarkIcon,
@@ -40,23 +38,16 @@ const navigationItems: NavItem[] = [
   {
     id: 'analysis',
     label: 'Start a security review',
-    href: '/app',
+    href: '/documents',
     icon: ChartBarIcon,
     description: 'Provide a document for review'
   },
   {
-    id: 'documents',
+    id: 'documents-list',
     label: 'Documents',
-    href: '/documents',
+    href: '/documents/indexed',
     icon: DocumentTextIcon,
-    description: 'Document management'
-  },
-  {
-    id: 'chat',
-    label: 'AI Chat',
-    href: '/chat',
-    icon: ChatBubbleLeftRightIcon,
-    description: 'AI security assistant'
+    description: 'Browse and manage your documents'
   },
   {
     id: 'upload',

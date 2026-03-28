@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 
-import psycopg2
+import os
 import json
 from datetime import datetime
 
-# Database connection parameters
-DB_HOST = "localhost"
-DB_PORT = "5432"
+import pymysql
+
+# Database connection parameters (MySQL via Cloud SQL proxy)
+DB_HOST = os.environ.get("DB_HOST", "127.0.0.1")
+DB_PORT = int(os.environ.get("DB_PORT", "3306"))
 DB_NAME = "security_review"
-DB_USER = "postgres"
-DB_PASSWORD = "password"
+DB_USER = os.environ.get("DB_USER", "user")
+DB_PASSWORD = os.environ.get("DB_PASSWORD", "password")
 
 # Review IDs to compare
 NEW_REVIEW = "e10344d6-f59b-4930-a51b-ea2729b47abc"
@@ -18,12 +20,12 @@ OLD_REVIEW = "a4514515-e8b6-476d-9e06-a4253845a1de"
 def get_review_details(review_id):
     """Get detailed information about a specific review"""
     try:
-        conn = psycopg2.connect(
+        conn = pymysql.connect(
             host=DB_HOST,
             port=DB_PORT,
             database=DB_NAME,
             user=DB_USER,
-            password=DB_PASSWORD
+            password=DB_PASSWORD,
         )
         cursor = conn.cursor()
         

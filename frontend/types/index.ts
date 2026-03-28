@@ -19,6 +19,25 @@ export interface Document {
   }
 }
 
+/** Row from GET /api/documents/indexed (documents list API) */
+export interface IndexedDocumentRow {
+  id: string
+  filename: string
+  document_type: string
+  uploaded_at: string
+  size_bytes: number
+  status: string
+  source_url: string
+  pinecone_namespace?: string | null
+}
+
+export interface IndexedDocumentsListResponse {
+  total: number
+  skip: number
+  limit: number
+  documents: IndexedDocumentRow[]
+}
+
 export interface Component {
   name: string
   type: string
@@ -79,29 +98,28 @@ export interface DetailedRisk {
 }
 
 export interface Finding {
-  id: string
-  title: string
-  description: string
-  severity: 'low' | 'medium' | 'high' | 'critical'
-  priority: 'P0' | 'P1' | 'P2' | 'P3'
-  component?: string
-  source_type: 'internal_mandatory' | 'external_recommended'
-  citation_url?: string
-  citation_text?: string
-  recommendation?: string
-  detailed_risk?: DetailedRisk
-  stride_categories?: string[]
-  owasp_categories?: string[]
-  cwe_ids?: string[]
-  mitre_techniques?: string[]
-  affected_features?: string[]
+  id: string;
+  title: string;
+  description: string;
+  severity: string;
+  priority: string;
+  component?: string;
+  source_type: string;
+  citation_url?: string;
+  citation_text?: string;
+  recommendation?: string;
+  affected_features?: string[];
+  stride_categories?: string[];
+  owasp_categories?: string[];
+  cwe_ids?: string[];
+  mitre_techniques?: string[];
   metadata?: {
-    risk_classification?: string
-    risk_justification?: string
-    file_path?: string
-    line_numbers?: string
-    asvs_category?: string
-    cwe_id?: string
+    risk_classification?: string;
+    risk_justification?: string;
+    file_path?: string;
+    line_numbers?: string;
+    asvs_category?: string;
+    cwe_id?: string;
     mitre_attack_techniques?: string[];
     estimated_effort?: string;
     estimated_hours?: string;
@@ -127,6 +145,34 @@ export interface Finding {
       fix_code?: string;
       configuration_changes?: string;
       testing_guidance?: string;
+    };
+    nist_functions?: Array<{
+      function: string;
+      description: string;
+      subcategory?: string;
+    }>;
+    cis_controls?: Array<{
+      control_id: string;
+      title: string;
+      implementation_status: 'implemented' | 'partial' | 'not_implemented';
+    }>;
+    business_context?: {
+      business_unit?: string;
+      data_classification?: 'public' | 'internal' | 'confidential' | 'restricted';
+      regulatory_requirements?: string[];
+    };
+    technical_details?: {
+      affected_systems?: string[];
+      vulnerability_type?: string;
+      exploit_maturity?: 'high' | 'medium' | 'low';
+    };
+    detailed_risk?: {
+      risk_score: number;
+      likelihood: string;
+      impact: string;
+      remediation_plan?: {
+        priority: string;
+      };
     };
   };
 }
@@ -182,6 +228,98 @@ export interface Analysis {
     reviewer_confidence: string
   }
   raw_llm_output: string  // Raw LLM analysis output for debugging/transparency
+  
+  // Backend-specific fields from OptimizedSecurityAnalyzer
+  architecture_analysis?: {
+    data_flows: Array<{
+      from: string
+      to: string
+      data_type: string
+      security_level: string
+      encryption_required: boolean
+      authentication_required: boolean
+    }>
+    trust_boundaries: Array<{
+      name: string
+      components: string[]
+      security_controls: string[]
+      gaps: string[]
+    }>
+    attack_surfaces: Array<{
+      name: string
+      components: string[]
+      exposure_level: string
+      potential_threats: string[]
+    }>
+    architecture_assessment: {
+      strengths: string[]
+      weaknesses: string[]
+      recommendations: string[]
+    }
+  }
+  framework_analysis?: {
+    owasp_findings: any[]
+    llm_findings: any[]
+    mitre_threats: any[]
+    nist_gaps: any[]
+    cis_gaps: any[]
+    vulnerabilities: any[]
+  }
+  risk_summary?: {
+    top_risks: Array<{
+      rank: number
+      title: string
+      description: string
+      risk_score: number
+      business_impact: string
+      affected_components: string[]
+      remediation_priority: string
+      estimated_effort: string
+      quick_wins: string[]
+      frameworks: string[]
+    }>
+    remediation_roadmap: {
+      immediate: string[]
+      short_term: string[]
+      long_term: string[]
+    }
+    overall_risk_level: string
+    risk_metrics: {
+      average_risk_score: number
+      critical_count: number
+      high_count: number
+      medium_count: number
+      low_count: number
+      total_risks: number
+    }
+    business_impact_summary: string
+  }
+  compliance_gaps?: Array<{
+    id: string
+    function?: string
+    category?: string
+    control_id?: string
+    title: string
+    description: string
+    compliance_status: 'compliant' | 'partial' | 'non-compliant'
+    recommendation: string
+    implementation_effort?: 'low' | 'medium' | 'high'
+    priority?: string
+    estimated_cost?: 'low' | 'medium' | 'high'
+    timeline?: string
+    evidence?: string
+  }>
+  analysis_metrics?: {
+    total_findings: number
+    total_threats: number
+    total_compliance_gaps: number
+    critical_findings: number
+    high_findings: number
+    stages_completed: number
+    duration_seconds: number
+    llm_calls_used: number
+    optimization_level: string
+  }
   
   // Performance tracking fields (from backend)
   duration_seconds?: number

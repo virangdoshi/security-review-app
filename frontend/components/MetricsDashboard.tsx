@@ -45,7 +45,7 @@ export default function MetricsDashboard() {
       }
 
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/analysis/metrics?time_range=${timeRange}`
+        `${process.env.NEXT_PUBLIC_API_URL}/api/metrics/metrics?time_range=${timeRange}`
       )
       
       if (response.ok) {

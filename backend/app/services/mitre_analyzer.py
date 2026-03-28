@@ -190,19 +190,15 @@ class MitreAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a cybersecurity threat analyst specializing in MITRE ATT&CK framework. Provide detailed threat analysis with specific attack techniques and mitigations. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_threats method from LLMService
+            threats_list, _ = await self.llm_service.analyze_threats(
+                components=components,
+                content=content,
+                user_id="mitre_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            # Map threats to MITRE format
+            result = {"threats": [{"technique": t.title, "description": t.description, "severity": t.severity, "likelihood": "medium", "impact": "medium"} for t in threats_list]}
             threats = []
             
             for threat_data in result.get("threats", []):
@@ -270,20 +266,16 @@ class MitreAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a threat modeling expert. Identify realistic attack chains and sequences. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_threats method for attack chains
+            threats_list, _ = await self.llm_service.analyze_threats(
+                components=components,
+                content=content,
+                user_id="mitre_attack_chain_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
-            return result.get("attack_chains", [])
+            # Map to attack chains format
+            attack_chains = [{"chain_id": f"chain_{i}", "techniques": [t.title], "likelihood": "medium"} for i, t in enumerate(threats_list[:5])]
+            return attack_chains
             
         except Exception as e:
             logger.error(f"Error identifying attack chains: {e}")

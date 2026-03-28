@@ -34,7 +34,7 @@ A comprehensive security analysis platform that uses **one-shot LLM optimization
                               ▼
                        ┌─────────────────┐
                        │   Database      │
-                       │   (PostgreSQL)  │
+                       │   (MySQL)       │
                        └─────────────────┘
 ```
 
@@ -52,7 +52,7 @@ Document Input → Single LLM Call → Comprehensive Analysis Results
 ### Prerequisites
 - Python 3.12+
 - Node.js 18+
-- PostgreSQL 14+
+- MySQL 8+ (or Cloud SQL with Auth Proxy on port 3306)
 - OpenAI API key
 
 ### Backend Setup
@@ -92,8 +92,8 @@ npm run dev
 
 ### Environment Variables
 ```bash
-# Database
-DATABASE_URL=postgresql://user:password@localhost/dbname
+# Database (Cloud SQL proxy: ./start-cloud-sql-proxy.sh then 127.0.0.1:3306)
+DATABASE_URL=mysql+pymysql://user:password@127.0.0.1:3306/security_review
 
 # LLM Services
 OPENAI_API_KEY=your_openai_api_key
@@ -112,6 +112,22 @@ JIRA_URL=https://your-domain.atlassian.net
 JIRA_USERNAME=your_email
 JIRA_API_TOKEN=your_api_token
 ```
+
+### Copy data from local Postgres to Cloud SQL (MySQL)
+
+To migrate existing data from a local PostgreSQL database to Cloud SQL (MySQL):
+
+1. Start the Cloud SQL Auth Proxy: `./start-cloud-sql-proxy.sh`
+2. Ensure the target MySQL schema exists: set `DATABASE_URL` to the Cloud SQL URL and run `cd backend && python init_db.py`
+3. From `backend/`, run the copy script:
+
+```bash
+export SOURCE_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/security_review'
+export TARGET_DATABASE_URL='mysql+pymysql://user:password@127.0.0.1:3306/security_review'
+python copy_postgres_to_cloud_sql.py [--truncate] [--dry-run]
+```
+
+Use `--dry-run` to list table row counts; use `--truncate` to clear each target table before copying.
 
 ## 📚 Usage
 
