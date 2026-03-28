@@ -11,12 +11,21 @@ import EnhancedRawOutputViewer from './EnhancedRawOutputViewer'
 
 interface AnalysisResultsProps {
   document: Document
+  /** When set (e.g. after upload auto-analysis), poll this run instead of starting a second analysis */
+  existingAnalysisId?: string | null
   onAnalysisCompleted: (analysis: Analysis) => void
   darkMode?: boolean
 }
 
-export default function AnalysisResults({ document, onAnalysisCompleted, darkMode = false }: AnalysisResultsProps) {
-  const [analyzing, setAnalyzing] = useState(false)
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+export default function AnalysisResults({
+  document,
+  existingAnalysisId,
+  onAnalysisCompleted,
+  darkMode = false,
+}: AnalysisResultsProps) {
+  const [analyzing, setAnalyzing] = useState(() => !!existingAnalysisId?.trim())
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
@@ -26,22 +35,105 @@ export default function AnalysisResults({ document, onAnalysisCompleted, darkMod
   const [showDetailedView, setShowDetailedView] = useState(false)
   const [showRawOutput, setShowRawOutput] = useState(false)
   const isAnalyzingRef = useRef(false)
+  const pollCleanupRef = useRef<(() => void) | null>(null)
+  const onAnalysisCompletedRef = useRef(onAnalysisCompleted)
+  useEffect(() => {
+    onAnalysisCompletedRef.current = onAnalysisCompleted
+  }, [onAnalysisCompleted])
 
   useEffect(() => {
     isAnalyzingRef.current = analyzing
   }, [analyzing])
 
+  const stopPolling = () => {
+    pollCleanupRef.current?.()
+    pollCleanupRef.current = null
+  }
+
+  const scheduleStatusPolling = (analysisId: string) => {
+    stopPolling()
+    let pollCount = 0
+    const pollInterval = setInterval(async () => {
+      try {
+        pollCount += 1
+        setProgress((prev) => Math.max(prev, Math.min(90, pollCount * 8)))
+
+        const statusResponse = await fetch(`${API_BASE}/api/analysis/analyze/${analysisId}/status`)
+        if (!statusResponse.ok) {
+          throw new Error('Status check failed')
+        }
+
+        const status = await statusResponse.json()
+        const st = String(status.status ?? '').toLowerCase()
+        if (typeof status.progress === 'number' && !Number.isNaN(status.progress)) {
+          setProgress(Math.min(99, status.progress))
+        }
+
+        if (st === 'failed') {
+          stopPolling()
+          setError(typeof status.message === 'string' ? status.message : 'Analysis failed')
+          setAnalyzing(false)
+          return
+        }
+
+        if (st === 'completed') {
+          stopPolling()
+          const finalResponse = await fetch(`${API_BASE}/api/analysis/analyze/${analysisId}`)
+          if (!finalResponse.ok) {
+            throw new Error('Failed to get analysis results')
+          }
+          const finalAnalysis: Analysis = await finalResponse.json()
+          setAnalysis(finalAnalysis)
+          setAnalyzing(false)
+          onAnalysisCompletedRef.current(finalAnalysis)
+        }
+      } catch (err) {
+        console.error('Analysis poll error:', err)
+        stopPolling()
+        setError(err instanceof Error ? err.message : 'Analysis failed')
+        setAnalyzing(false)
+      }
+    }, 2000)
+
+    const timeoutId = setTimeout(() => {
+      clearInterval(pollInterval)
+      if (isAnalyzingRef.current) {
+        setError('Analysis timed out')
+        setAnalyzing(false)
+      }
+    }, 120000)
+
+    const cleanup = () => {
+      clearInterval(pollInterval)
+      clearTimeout(timeoutId)
+    }
+    pollCleanupRef.current = cleanup
+    return cleanup
+  }
+
+  useEffect(() => {
+    const aid = existingAnalysisId?.trim()
+    if (!aid) return
+
+    setAnalyzing(true)
+    setError(null)
+    setProgress(0)
+    const cleanup = scheduleStatusPolling(aid)
+    return () => {
+      cleanup()
+      pollCleanupRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only follow analysis id from URL when it appears
+  }, [existingAnalysisId])
+
   const startAnalysis = async () => {
+    stopPolling()
     setAnalyzing(true)
     setError(null)
     setProgress(0)
 
     try {
-      // Real API call only
-      console.log('📡 Making Real API Call:', process.env.NEXT_PUBLIC_API_URL);
-      
-      // Start analysis
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/analysis/analyze`, {
+      const response = await fetch(`${API_BASE}/api/analysis/analyze`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -49,7 +141,7 @@ export default function AnalysisResults({ document, onAnalysisCompleted, darkMod
         body: JSON.stringify({
           document_id: document.id,
           analysis_type: 'security_review',
-          options: {}
+          options: {},
         }),
       })
 
@@ -59,64 +151,9 @@ export default function AnalysisResults({ document, onAnalysisCompleted, darkMod
 
       const initialAnalysis: Analysis = await response.json()
       setAnalysis(initialAnalysis)
-
-      // Poll for progress
-      const pollInterval = setInterval(async () => {
-        try {
-          const statusResponse = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL}/api/analysis/analyze/${initialAnalysis.analysis_id}/status`
-          )
-          
-          if (!statusResponse.ok) {
-            throw new Error('Status check failed')
-          }
-
-          const status = await statusResponse.json()
-          setProgress(status.progress)
-
-          if (status.status === 'completed') {
-            clearInterval(pollInterval)
-            
-            // Get final results
-            const finalResponse = await fetch(
-              `${process.env.NEXT_PUBLIC_API_URL}/api/analysis/analyze/${initialAnalysis.analysis_id}`
-            )
-            
-            if (!finalResponse.ok) {
-              throw new Error('Failed to get analysis results')
-            }
-
-            const finalAnalysis: Analysis = await finalResponse.json()
-            console.log('✅ Real Analysis Complete:', {
-              analysisId: finalAnalysis.analysis_id,
-              componentsCount: finalAnalysis.components.length,
-              findingsCount: finalAnalysis.findings.length,
-              confidenceScore: finalAnalysis.confidence_score
-            });
-            
-            setAnalysis(finalAnalysis)
-            setAnalyzing(false)
-            onAnalysisCompleted(finalAnalysis)
-          }
-        } catch (err) {
-          console.error('❌ Analysis Error:', err);
-          setError(err instanceof Error ? err.message : 'Analysis failed')
-          clearInterval(pollInterval)
-          setAnalyzing(false)
-        }
-      }, 2000)
-
-      // Set timeout to prevent infinite polling
-      setTimeout(() => {
-        clearInterval(pollInterval)
-        if (isAnalyzingRef.current) {
-          setError('Analysis timed out')
-          setAnalyzing(false)
-        }
-      }, 60000) // 60 second timeout
-
+      scheduleStatusPolling(initialAnalysis.analysis_id)
     } catch (err) {
-      console.error('❌ Analysis Error:', err);
+      console.error('Analysis start error:', err)
       setError(err instanceof Error ? err.message : 'Analysis failed')
       setAnalyzing(false)
     }
@@ -316,7 +353,7 @@ export default function AnalysisResults({ document, onAnalysisCompleted, darkMod
                 Security review in progress...
               </h3>
               <p className="text-gray-600">
-                This may take up to 60 seconds depending on document complexity.
+                This may take up to a few minutes depending on document complexity.
               </p>
             </div>
 

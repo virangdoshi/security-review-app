@@ -73,13 +73,8 @@ const helpCategories: HelpCategory[] = [
       },
       {
         title: 'AI assistant (StackAI)',
-        description: 'Primary security assistant — embedded managed chat',
+        description: 'Primary security assistant — embedded chat and full assistant page',
         action: '/managed-chat'
-      },
-      {
-        title: 'In-app review chat',
-        description: 'Optional: ask questions grounded in a completed analysis',
-        action: '/chat'
       },
       {
         title: 'Document Search',
