@@ -288,4 +288,4 @@ Additional guides (Confluence, Jira, Gemini, moderation, metrics, etc.) live und
 
 ## License
 
-This repository does not include a `LICENSE` file in the workspace. Use your organization’s default policy or add a license file as appropriate.
+This project is licensed under the [MIT License](LICENSE).
