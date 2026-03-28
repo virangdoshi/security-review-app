@@ -53,15 +53,22 @@ async def upload_document(
         with open(file_path, "wb") as buffer:
             content = await file.read()
             buffer.write(content)
-        
-        # Create document record
+
+        # Text-like uploads: pass decoded text. PDF/binary: omit content so DocumentService extracts from file_path.
+        text_content = None
+        if str(document_type).lower() in ("markdown", "md", "text", "txt"):
+            try:
+                text_content = content.decode("utf-8")
+            except UnicodeDecodeError:
+                text_content = content.decode("utf-8", errors="replace")
+
         doc_service = DocumentService(db)
         document = await doc_service.create_document(
             id=file_id,
             filename=file.filename,
             document_type=document_type,
             file_size_bytes=len(content),
-            content=content.decode('utf-8'),  # Pass the actual content
+            content=text_content,
             file_path=file_path,
             source_url=source_url
         )
