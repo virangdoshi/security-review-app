@@ -1,18 +1,18 @@
 #!/bin/bash
 
-# Database Contents Checker Script
-# This script checks the contents of all tables in the security review database
+# Database Contents Checker Script (MySQL via Cloud SQL Auth Proxy)
+# Requires: mysql client. Start proxy with ./start-cloud-sql-proxy.sh first.
 
-echo "🔍 Security Design Review Assistant - Database Contents Checker"
+echo "🔍 Security Design Review Assistant - Database Contents Checker (MySQL)"
 echo "============================================================"
 echo ""
 
-# Database connection parameters
-DB_HOST="localhost"
-DB_PORT="5432"
+# Database connection parameters (MySQL, port 3306)
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3306}"
 DB_NAME="security_review"
-DB_USER="postgres"
-DB_PASSWORD="password"
+DB_USER="${DB_USER:-user}"
+DB_PASSWORD="${DB_PASSWORD:-}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -21,15 +21,32 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# Function to check if PostgreSQL is running
-check_postgres() {
-    echo "🔍 Checking PostgreSQL service status..."
-    if pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER > /dev/null 2>&1; then
-        echo -e "${GREEN}✅ PostgreSQL is running on $DB_HOST:$DB_PORT${NC}"
+# MySQL connection helper: run query, no column names (for single value)
+_mysql() {
+    if [ -n "$DB_PASSWORD" ]; then
+        MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -N -e "$1" 2>/dev/null
+    else
+        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -N -e "$1" 2>/dev/null
+    fi
+}
+# Run query and show tabular output
+_mysql_show() {
+    if [ -n "$DB_PASSWORD" ]; then
+        MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "$1" 2>/dev/null || echo "No data or table doesn't exist"
+    else
+        mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "$1" 2>/dev/null || echo "No data or table doesn't exist"
+    fi
+}
+
+# Function to check if MySQL is running
+check_mysql() {
+    echo "🔍 Checking MySQL service status..."
+    if _mysql "SELECT 1" > /dev/null 2>&1; then
+        echo -e "${GREEN}✅ MySQL is running on $DB_HOST:$DB_PORT${NC}"
         return 0
     else
-        echo -e "${RED}❌ PostgreSQL is not running or not accessible${NC}"
-        echo -e "${YELLOW}💡 Please start PostgreSQL service${NC}"
+        echo -e "${RED}❌ MySQL is not running or not accessible${NC}"
+        echo -e "${YELLOW}💡 Start Cloud SQL proxy: ./start-cloud-sql-proxy.sh${NC}"
         return 1
     fi
 }
@@ -37,20 +54,12 @@ check_postgres() {
 # Function to check if database exists
 check_database() {
     echo "🔍 Checking database '$DB_NAME'..."
-    if psql -h $DB_HOST -p $DB_PORT -U $DB_USER -lqt | cut -d \| -f 1 | grep -qw $DB_NAME; then
+    if _mysql "SELECT 1" > /dev/null 2>&1; then
         echo -e "${GREEN}✅ Database '$DB_NAME' exists${NC}"
         return 0
     else
-        echo -e "${RED}❌ Database '$DB_NAME' does not exist${NC}"
-        echo -e "${YELLOW}💡 Creating database...${NC}"
-        createdb -h $DB_HOST -p $DB_PORT -U $DB_USER $DB_NAME
-        if [ $? -eq 0 ]; then
-            echo -e "${GREEN}✅ Database '$DB_NAME' created successfully${NC}"
-            return 0
-        else
-            echo -e "${RED}❌ Failed to create database${NC}"
-            return 1
-        fi
+        echo -e "${RED}❌ Database '$DB_NAME' does not exist or not accessible${NC}"
+        return 1
     fi
 }
 
@@ -66,8 +75,8 @@ check_tables() {
     echo "-------------------"
     
     for table in "${TABLES[@]}"; do
-        count=$(psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = '$table';" 2>/dev/null | tr -d ' ')
-        if [ "$count" -gt 0 ]; then
+        count=$(_mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='$table';" | tr -d ' ')
+        if [ "$count" = "1" ]; then
             echo -e "${GREEN}✅ $table${NC}"
         else
             echo -e "${RED}❌ $table${NC}"
@@ -84,7 +93,7 @@ get_row_counts() {
     TABLES=("documents" "analyses" "knowledge_sources" "chat_sessions" "chat_messages" "feedback" "users" "integration_credentials" "integration_states" "document_indices" "user_settings" "user_api_keys" "custom_knowledge_sources" "threat_model_configs")
     
     for table in "${TABLES[@]}"; do
-        count=$(psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -t -c "SELECT COUNT(*) FROM $table;" 2>/dev/null | tr -d ' ')
+        count=$(_mysql "SELECT COUNT(*) FROM \`$table\`;" | tr -d ' ')
         if [ $? -eq 0 ]; then
             echo -e "${GREEN}$table:${NC} $count rows"
         else
@@ -102,72 +111,72 @@ show_sample_data() {
     # Documents table
     echo ""
     echo -e "${YELLOW}📄 Documents:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, filename, document_type, status, uploaded_at FROM documents LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, filename, document_type, status, uploaded_at FROM documents LIMIT 3;"
     
     # Analyses table
     echo ""
     echo -e "${YELLOW}🔬 Analyses:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, document_id, confidence_score, timestamp FROM analyses LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, document_id, confidence_score, timestamp FROM analyses LIMIT 3;"
     
     # Knowledge Sources table
     echo ""
     echo -e "${YELLOW}📚 Knowledge Sources:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, name, type, source_type, status FROM knowledge_sources LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, name, type, source_type, status FROM knowledge_sources LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Chat Sessions table
     echo ""
     echo -e "${YELLOW}💬 Chat Sessions:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, user_id, created_at, last_activity FROM chat_sessions LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, user_id, created_at, last_activity FROM chat_sessions LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Chat Messages table
     echo ""
     echo -e "${YELLOW}💭 Chat Messages:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, session_id, role, timestamp FROM chat_messages LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, session_id, role, timestamp FROM chat_messages LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Feedback table
     echo ""
     echo -e "${YELLOW}📝 Feedback:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, finding_id, session_id, feedback_type, timestamp FROM feedback LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, finding_id, session_id, feedback_type, timestamp FROM feedback LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Users table
     echo ""
     echo -e "${YELLOW}👥 Users:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, email, name, role, created_at FROM users LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, email, name, role, created_at FROM users LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Integration Credentials table
     echo ""
     echo -e "${YELLOW}🔑 Integration Credentials:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, integration_name, integration_type, is_active, created_at FROM integration_credentials LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, integration_name, integration_type, is_active, created_at FROM integration_credentials LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Integration States table
     echo ""
     echo -e "${YELLOW}📊 Integration States:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT integration_name, integration_type, is_active, last_sync, sync_status FROM integration_states LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT integration_name, integration_type, is_active, last_sync, sync_status FROM integration_states LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Document Indices table
     echo ""
     echo -e "${YELLOW}📚 Document Indices:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, integration_name, title, indexed_at, is_active FROM document_indices LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, integration_name, title, indexed_at, is_active FROM document_indices LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # User Settings table
     echo ""
     echo -e "${YELLOW}⚙️ User Settings:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, user_id, setting_key, setting_value, created_at FROM user_settings LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, user_id, setting_key, setting_value, created_at FROM user_settings LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # User API Keys table
     echo ""
     echo -e "${YELLOW}🔐 User API Keys:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, user_id, provider, key_name, is_active, created_at FROM user_api_keys LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, user_id, provider, key_name, is_active, created_at FROM user_api_keys LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Custom Knowledge Sources table
     echo ""
     echo -e "${YELLOW}📖 Custom Knowledge Sources:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, user_id, name, source_type, security_category, is_active, created_at FROM custom_knowledge_sources LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, user_id, name, source_type, security_category, is_active, created_at FROM custom_knowledge_sources LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
     
     # Threat Model Configs table
     echo ""
     echo -e "${YELLOW}🛡️ Threat Model Configs:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT id, user_id, threat_model, is_enabled, created_at FROM threat_model_configs LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
+    _mysql_show "SELECT id, user_id, threat_model, is_enabled, created_at FROM threat_model_configs LIMIT 3;" 2>/dev/null || echo "No data or table doesn't exist"
 }
 
 # Function to show recent activity
@@ -179,17 +188,17 @@ show_recent_activity() {
     # Recent documents
     echo ""
     echo -e "${YELLOW}📄 Recent Documents:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT filename, document_type, uploaded_at FROM documents WHERE uploaded_at > NOW() - INTERVAL '24 hours' ORDER BY uploaded_at DESC;" 2>/dev/null || echo "No recent documents"
+    _mysql_show "SELECT filename, document_type, uploaded_at FROM documents WHERE uploaded_at > NOW() - INTERVAL 24 HOUR ORDER BY uploaded_at DESC;" 2>/dev/null || echo "No recent documents"
     
     # Recent analyses
     echo ""
     echo -e "${YELLOW}🔬 Recent Analyses:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT document_id, confidence_score, timestamp FROM analyses WHERE timestamp > NOW() - INTERVAL '24 hours' ORDER BY timestamp DESC;" 2>/dev/null || echo "No recent analyses"
+    _mysql_show "SELECT document_id, confidence_score, timestamp FROM analyses WHERE timestamp > NOW() - INTERVAL 24 HOUR ORDER BY timestamp DESC;" 2>/dev/null || echo "No recent analyses"
     
     # Recent chat activity
     echo ""
     echo -e "${YELLOW}💬 Recent Chat Activity:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT cs.id, cm.role, cm.timestamp FROM chat_sessions cs JOIN chat_messages cm ON cs.id = cm.session_id WHERE cm.timestamp > NOW() - INTERVAL '24 hours' ORDER BY cm.timestamp DESC LIMIT 10;" 2>/dev/null || echo "No recent chat activity"
+    _mysql_show "SELECT cs.id, cm.role, cm.timestamp FROM chat_sessions cs JOIN chat_messages cm ON cs.id = cm.session_id WHERE cm.timestamp > NOW() - INTERVAL 24 HOUR ORDER BY cm.timestamp DESC LIMIT 10;" 2>/dev/null || echo "No recent chat activity"
 }
 
 # Function to show database statistics
@@ -201,12 +210,12 @@ show_database_stats() {
     # Database size
     echo ""
     echo -e "${YELLOW}📏 Database Size:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT pg_size_pretty(pg_database_size('$DB_NAME')) AS database_size;" 2>/dev/null || echo "Error getting database size"
+    _mysql_show "SELECT ROUND(SUM(data_length + index_length) / 1024/1024, 2) AS size_mb FROM information_schema.TABLES WHERE table_schema = DATABASE();" 2>/dev/null || echo "Error getting database size"
     
     # Table sizes
     echo ""
     echo -e "${YELLOW}📏 Table Sizes:${NC}"
-    psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "SELECT schemaname,tablename,pg_size_pretty(pg_total_relation_size(schemaname||'.'||tablename)) AS size FROM pg_tables WHERE schemaname = 'public' ORDER BY pg_total_relation_size(schemaname||'.'||tablename) DESC;" 2>/dev/null || echo "Error getting table sizes"
+    _mysql_show "SELECT TABLE_NAME, ROUND((data_length + index_length) / 1024/1024, 2) AS size_mb FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY (data_length + index_length) DESC;" 2>/dev/null || echo "Error getting table sizes"
 }
 
 # Function to export data to CSV
@@ -223,8 +232,12 @@ export_data() {
     
     for table in "${TABLES[@]}"; do
         echo "Exporting $table..."
-        psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME -c "COPY $table TO STDOUT WITH CSV HEADER" > "$EXPORT_DIR/$table.csv" 2>/dev/null
-        if [ $? -eq 0 ]; then
+        if [ -n "$DB_PASSWORD" ]; then
+            MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "SELECT * FROM \`$table\`" 2>/dev/null | sed 's/\t/,/g' > "$EXPORT_DIR/$table.csv"
+        else
+            mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME" -e "SELECT * FROM \`$table\`" 2>/dev/null | sed 's/\t/,/g' > "$EXPORT_DIR/$table.csv"
+        fi
+        if [ $? -eq 0 ] && [ -s "$EXPORT_DIR/$table.csv" ]; then
             echo -e "${GREEN}✅ $table exported${NC}"
         else
             echo -e "${RED}❌ Failed to export $table${NC}"
@@ -263,31 +276,31 @@ main() {
             exit 0
             ;;
         -s|--summary)
-            if check_postgres && check_database; then
+            if check_mysql && check_database; then
                 get_row_counts
             fi
             exit 0
             ;;
         -r|--recent)
-            if check_postgres && check_database; then
+            if check_mysql && check_database; then
                 show_recent_activity
             fi
             exit 0
             ;;
         -t|--stats)
-            if check_postgres && check_database; then
+            if check_mysql && check_database; then
                 show_database_stats
             fi
             exit 0
             ;;
         -e|--export)
-            if check_postgres && check_database; then
+            if check_mysql && check_database; then
                 export_data
             fi
             exit 0
             ;;
         --sample)
-            if check_postgres && check_database; then
+            if check_mysql && check_database; then
                 show_sample_data
             fi
             exit 0
@@ -303,7 +316,7 @@ main() {
     esac
     
     # Full database check
-    if check_postgres && check_database; then
+    if check_mysql && check_database; then
         check_tables
         get_row_counts
         show_sample_data
@@ -325,9 +338,6 @@ main() {
         exit 1
     fi
 }
-
-# Set PGPASSWORD environment variable to avoid password prompts
-export PGPASSWORD=$DB_PASSWORD
 
 # Run main function with all arguments
 main "$@"

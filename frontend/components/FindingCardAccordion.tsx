@@ -54,6 +54,34 @@ interface Finding {
       configuration_changes?: string;
       testing_guidance?: string;
     };
+    nist_functions?: Array<{
+      function: string;
+      description: string;
+      subcategory?: string;
+    }>;
+    cis_controls?: Array<{
+      control_id: string;
+      title: string;
+      implementation_status: 'implemented' | 'partial' | 'not_implemented';
+    }>;
+    business_context?: {
+      business_unit?: string;
+      data_classification?: 'public' | 'internal' | 'confidential' | 'restricted';
+      regulatory_requirements?: string[];
+    };
+    technical_details?: {
+      affected_systems?: string[];
+      vulnerability_type?: string;
+      exploit_maturity?: 'high' | 'medium' | 'low';
+    };
+    detailed_risk?: {
+      risk_score: number;
+      likelihood: string;
+      impact: string;
+      remediation_plan?: {
+        priority: string;
+      };
+    };
   };
 }
 
@@ -382,70 +410,230 @@ export default function FindingCardAccordion({ finding, darkMode }: FindingCardA
               </div>
             )}
 
-            {/* Threat Model Mappings */}
+            {/* Enhanced Framework Annotations */}
             {((finding.stride_categories && finding.stride_categories.length > 0) || 
               (finding.owasp_categories && finding.owasp_categories.length > 0) || 
               (finding.cwe_ids && finding.cwe_ids.length > 0) || 
               (finding.mitre_techniques && finding.mitre_techniques.length > 0)) && (
-              <div>
-                <h4 className={`text-sm font-semibold mb-3 ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                  Threat Model Mappings
+              <div className={`p-4 rounded-lg border ${darkMode ? 'bg-purple-950/20 border-purple-900/50' : 'bg-purple-50 border-purple-200'}`}>
+                <h4 className={`text-sm font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-purple-400' : 'text-purple-700'}`}>
+                  <span className="text-lg">🛡️</span>
+                  Framework Annotations
                 </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {finding.stride_categories && finding.stride_categories.length > 0 && (
-                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-slate-50'}`}>
-                      <div className={`text-xs font-semibold mb-2 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
-                        STRIDE
+                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-white'}`}>
+                      <div className={`text-xs font-semibold mb-2 flex items-center gap-1 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
+                        <span className="text-red-500">🎯</span> STRIDE Threat Model
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="space-y-1">
                         {finding.stride_categories.map((cat, idx) => (
-                          <span key={idx} className={`text-xs px-2 py-1 rounded ${darkMode ? 'bg-zinc-700 text-zinc-300' : 'bg-white text-slate-700'}`}>
+                          <div key={idx} className={`text-xs px-2 py-1 rounded ${darkMode ? 'bg-red-900/30 text-red-400' : 'bg-red-50 text-red-700'}`}>
                             {cat}
-                          </span>
+                          </div>
                         ))}
                       </div>
                     </div>
                   )}
                   {finding.owasp_categories && finding.owasp_categories.length > 0 && (
-                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-slate-50'}`}>
-                      <div className={`text-xs font-semibold mb-2 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
-                        OWASP Top 10
+                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-white'}`}>
+                      <div className={`text-xs font-semibold mb-2 flex items-center gap-1 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
+                        <span className="text-purple-500">🔒</span> OWASP 2025
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="space-y-1">
                         {finding.owasp_categories.map((cat, idx) => (
-                          <span key={idx} className={`text-xs px-2 py-1 rounded ${darkMode ? 'bg-zinc-700 text-zinc-300' : 'bg-white text-slate-700'}`}>
+                          <div key={idx} className={`text-xs px-2 py-1 rounded ${darkMode ? 'bg-purple-900/30 text-purple-400' : 'bg-purple-50 text-purple-700'}`}>
                             {cat}
-                          </span>
+                          </div>
                         ))}
                       </div>
                     </div>
                   )}
                   {finding.cwe_ids && finding.cwe_ids.length > 0 && (
-                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-slate-50'}`}>
-                      <div className={`text-xs font-semibold mb-2 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
-                        CWE
+                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-white'}`}>
+                      <div className={`text-xs font-semibold mb-2 flex items-center gap-1 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
+                        <span className="text-orange-500">⚠️</span> CWE Classification
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="space-y-1">
                         {finding.cwe_ids.map((cwe, idx) => (
-                          <span key={idx} className={`text-xs px-2 py-1 rounded font-mono ${darkMode ? 'bg-zinc-700 text-zinc-300' : 'bg-white text-slate-700'}`}>
+                          <div key={idx} className={`text-xs px-2 py-1 rounded font-mono ${darkMode ? 'bg-orange-900/30 text-orange-400' : 'bg-orange-50 text-orange-700'}`}>
                             {cwe}
-                          </span>
+                          </div>
                         ))}
                       </div>
                     </div>
                   )}
                   {finding.mitre_techniques && finding.mitre_techniques.length > 0 && (
-                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-slate-50'}`}>
-                      <div className={`text-xs font-semibold mb-2 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
-                        MITRE ATT&CK
+                    <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-white'}`}>
+                      <div className={`text-xs font-semibold mb-2 flex items-center gap-1 ${darkMode ? 'text-zinc-400' : 'text-slate-500'}`}>
+                        <span className="text-blue-500">🎭</span> MITRE ATT&CK
+                      </div>
+                      <div className="space-y-1">
+                        {finding.mitre_techniques.map((tech, idx) => (
+                          <div key={idx} className={`text-xs px-2 py-1 rounded font-mono ${darkMode ? 'bg-blue-900/30 text-blue-400' : 'bg-blue-50 text-blue-700'}`}>
+                            {tech}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* NIST CSF Mapping */}
+            {finding.metadata?.nist_functions && (
+              <div className={`p-4 rounded-lg border ${darkMode ? 'bg-blue-950/20 border-blue-900/50' : 'bg-blue-50 border-blue-200'}`}>
+                <h4 className={`text-sm font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-blue-400' : 'text-blue-700'}`}>
+                  <span className="text-lg">🏛️</span>
+                  NIST Cybersecurity Framework
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {finding.metadata.nist_functions.map((func: any, idx: number) => (
+                    <div key={idx} className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-white'}`}>
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-blue-400' : 'text-blue-700'}`}>
+                        {func.function}
+                      </div>
+                      <div className={`text-xs ${darkMode ? 'text-zinc-400' : 'text-slate-600'}`}>
+                        {func.description}
+                      </div>
+                      {func.subcategory && (
+                        <div className={`text-xs mt-1 px-2 py-1 rounded ${darkMode ? 'bg-blue-900/30 text-blue-400' : 'bg-blue-50 text-blue-700'}`}>
+                          {func.subcategory}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* CIS Controls Mapping */}
+            {finding.metadata?.cis_controls && (
+              <div className={`p-4 rounded-lg border ${darkMode ? 'bg-green-950/20 border-green-900/50' : 'bg-green-50 border-green-200'}`}>
+                <h4 className={`text-sm font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-green-400' : 'text-green-700'}`}>
+                  <span className="text-lg">🛡️</span>
+                  CIS Controls
+                </h4>
+                <div className="space-y-2">
+                  {finding.metadata.cis_controls.map((control: any, idx: number) => (
+                    <div key={idx} className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800/50' : 'bg-white'}`}>
+                      <div className="flex items-center justify-between mb-1">
+                        <div className={`text-xs font-semibold ${darkMode ? 'text-green-400' : 'text-green-700'}`}>
+                          {control.control_id}
+                        </div>
+                        <span className={`px-2 py-1 text-xs rounded ${
+                          control.implementation_status === 'implemented' ? 'bg-green-100 text-green-800' :
+                          control.implementation_status === 'partial' ? 'bg-yellow-100 text-yellow-800' :
+                          'bg-red-100 text-red-800'
+                        }`}>
+                          {control.implementation_status}
+                        </span>
+                      </div>
+                      <div className={`text-xs ${darkMode ? 'text-zinc-400' : 'text-slate-600'}`}>
+                        {control.title}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Business Context */}
+            {finding.metadata?.business_context && (
+              <div className={`p-4 rounded-lg border ${darkMode ? 'bg-yellow-950/20 border-yellow-900/50' : 'bg-yellow-50 border-yellow-200'}`}>
+                <h4 className={`text-sm font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-yellow-400' : 'text-yellow-700'}`}>
+                  <span className="text-lg">💼</span>
+                  Business Context
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {finding.metadata.business_context.business_unit && (
+                    <div>
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-zinc-500' : 'text-slate-600'}`}>
+                        Business Unit
+                      </div>
+                      <div className={`text-sm ${darkMode ? 'text-zinc-400' : 'text-slate-700'}`}>
+                        {finding.metadata.business_context.business_unit}
+                      </div>
+                    </div>
+                  )}
+                  {finding.metadata.business_context.data_classification && (
+                    <div>
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-zinc-500' : 'text-slate-600'}`}>
+                        Data Classification
+                      </div>
+                      <span className={`px-2 py-1 text-xs rounded ${
+                        finding.metadata.business_context.data_classification === 'public' ? 'bg-green-100 text-green-800' :
+                        finding.metadata.business_context.data_classification === 'internal' ? 'bg-blue-100 text-blue-800' :
+                        finding.metadata.business_context.data_classification === 'confidential' ? 'bg-orange-100 text-orange-800' :
+                        'bg-red-100 text-red-800'
+                      }`}>
+                        {finding.metadata.business_context.data_classification}
+                      </span>
+                    </div>
+                  )}
+                  {finding.metadata.business_context.regulatory_requirements && (
+                    <div className="md:col-span-2">
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-zinc-500' : 'text-slate-600'}`}>
+                        Regulatory Requirements
                       </div>
                       <div className="flex flex-wrap gap-1">
-                        {finding.mitre_techniques.map((tech, idx) => (
-                          <span key={idx} className={`text-xs px-2 py-1 rounded font-mono ${darkMode ? 'bg-zinc-700 text-zinc-300' : 'bg-white text-slate-700'}`}>
-                            {tech}
+                        {finding.metadata.business_context.regulatory_requirements.map((req: string, idx: number) => (
+                          <span key={idx} className={`text-xs px-2 py-1 rounded ${darkMode ? 'bg-zinc-700 text-zinc-300' : 'bg-zinc-100 text-zinc-700'}`}>
+                            {req}
                           </span>
                         ))}
                       </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Technical Details */}
+            {finding.metadata?.technical_details && (
+              <div className={`p-4 rounded-lg border ${darkMode ? 'bg-indigo-950/20 border-indigo-900/50' : 'bg-indigo-50 border-indigo-200'}`}>
+                <h4 className={`text-sm font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-indigo-400' : 'text-indigo-700'}`}>
+                  <span className="text-lg">⚙️</span>
+                  Technical Details
+                </h4>
+                <div className="space-y-3">
+                  {finding.metadata.technical_details.affected_systems && (
+                    <div>
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-zinc-500' : 'text-slate-600'}`}>
+                        Affected Systems
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {finding.metadata.technical_details.affected_systems.map((system: string, idx: number) => (
+                          <span key={idx} className={`text-xs px-2 py-1 rounded ${darkMode ? 'bg-indigo-900/30 text-indigo-400' : 'bg-indigo-50 text-indigo-700'}`}>
+                            {system}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {finding.metadata.technical_details.vulnerability_type && (
+                    <div>
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-zinc-500' : 'text-slate-600'}`}>
+                        Vulnerability Type
+                      </div>
+                      <span className={`px-2 py-1 text-xs rounded ${darkMode ? 'bg-red-900/30 text-red-400' : 'bg-red-50 text-red-700'}`}>
+                        {finding.metadata.technical_details.vulnerability_type}
+                      </span>
+                    </div>
+                  )}
+                  {finding.metadata.technical_details.exploit_maturity && (
+                    <div>
+                      <div className={`text-xs font-semibold mb-1 ${darkMode ? 'text-zinc-500' : 'text-slate-600'}`}>
+                        Exploit Maturity
+                      </div>
+                      <span className={`px-2 py-1 text-xs rounded ${
+                        finding.metadata.technical_details.exploit_maturity === 'high' ? 'bg-red-100 text-red-800' :
+                        finding.metadata.technical_details.exploit_maturity === 'medium' ? 'bg-yellow-100 text-yellow-800' :
+                        'bg-green-100 text-green-800'
+                      }`}>
+                        {finding.metadata.technical_details.exploit_maturity}
+                      </span>
                     </div>
                   )}
                 </div>

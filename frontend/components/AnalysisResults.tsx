@@ -7,6 +7,7 @@ import ExportOptions from './ExportOptions'
 import ConfluenceSaveOptions from './ConfluenceSaveOptions'
 import JiraTicketOptions from './JiraTicketOptions'
 import ReportView from './ReportView'
+import EnhancedRawOutputViewer from './EnhancedRawOutputViewer'
 
 interface AnalysisResultsProps {
   document: Document
@@ -209,7 +210,7 @@ export default function AnalysisResults({ document, onAnalysisCompleted, darkMod
                 onClick={() => setShowRawOutput(!showRawOutput)}
                 className="btn btn-outline"
               >
-                {showRawOutput ? 'Hide Raw Output' : 'Show Raw Output'}
+                {showRawOutput ? 'Hide Raw Output' : 'Enhanced Raw Output'}
               </button>
               <button
                 onClick={() => onAnalysisCompleted(analysis)}
@@ -252,26 +253,10 @@ export default function AnalysisResults({ document, onAnalysisCompleted, darkMod
               </div>
             )}
             
-            {/* Raw LLM Output */}
+            {/* Enhanced Raw LLM Output */}
             {showRawOutput && (
               <div className="mt-6 p-6 bg-gray-50 rounded-lg">
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="text-lg font-medium text-gray-900">Raw LLM Analysis Output</h3>
-                  <button
-                    onClick={() => setShowRawOutput(false)}
-                    className="text-gray-400 hover:text-gray-600"
-                  >
-                    ×
-                  </button>
-                </div>
-                <div className="bg-white border border-gray-200 rounded-md p-4">
-                  <pre className="text-xs text-gray-700 whitespace-pre-wrap font-mono max-h-96 overflow-y-auto">
-                    {analysis.raw_llm_output || 'No raw output available'}
-                  </pre>
-                </div>
-                <p className="text-xs text-gray-500 mt-2">
-                  This is the raw output from the LLM analysis. It may contain unstructured data and is provided for transparency and debugging purposes.
-                </p>
+                <EnhancedRawOutputViewer analysis={analysis} darkMode={darkMode} />
               </div>
             )}
           </div>

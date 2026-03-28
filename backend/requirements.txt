@@ -4,11 +4,15 @@
 # Core FastAPI Stack
 fastapi==0.128.0
 uvicorn[standard]==0.30.1
-pydantic==2.8.2
+pydantic==2.9.2
+anyio==4.8.0
 python-dotenv==1.0.0
 
-# Database
+# Database (MySQL via Cloud SQL; psycopg2 for Postgres→MySQL migration)
 sqlalchemy==2.0.23
+PyMySQL
+psycopg2-binary
+google-cloud-secret-manager
 
 # Authentication & Security
 python-jose[cryptography]==3.5.0
@@ -29,9 +33,10 @@ aiohttp==3.13.3
 requests==2.31.0
 
 # AI/ML
-openai==1.54.0
+openai==2.16.0
+json-repair>=0.7.0
 anthropic==0.40.0
-google-genai==0.8.0
+google-genai==1.61.0
 
 # Vector Database
 pinecone==3.2.2

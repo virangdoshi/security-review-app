@@ -6,7 +6,7 @@ import { formatToLocalDate } from '../lib/dateUtils';
 import DocumentOverview from './DocumentOverview'
 import FindingCard from './FindingCard'
 import PolicyContext from './PolicyContext'
-import ChatInterface from './ChatInterface'
+import Link from 'next/link'
 import { 
   ArrowDownTrayIcon, 
   ChatBubbleLeftRightIcon,
@@ -28,12 +28,12 @@ export default function SecurityDashboard({ analysis }: SecurityDashboardProps) 
     .filter(finding => filter === 'all' || finding.severity === filter)
     .sort((a, b) => {
       if (sortBy === 'severity') {
-        const severityOrder = { critical: 4, high: 3, medium: 2, low: 1 }
-        return severityOrder[b.severity] - severityOrder[a.severity]
+        const severityOrder: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 }
+        return (severityOrder[b.severity] || 0) - (severityOrder[a.severity] || 0)
       }
       if (sortBy === 'priority') {
-        const priorityOrder = { P0: 3, P1: 2, P2: 1, P3: 0 }
-        return (priorityOrder[b.priority as keyof typeof priorityOrder] || 0) - (priorityOrder[a.priority as keyof typeof priorityOrder] || 0)
+        const priorityOrder: Record<string, number> = { P0: 3, P1: 2, P2: 1, P3: 0 }
+        return (priorityOrder[b.priority] || 0) - (priorityOrder[a.priority] || 0)
       }
       return (a.component || '').localeCompare(b.component || '')
     })
@@ -285,12 +285,32 @@ export default function SecurityDashboard({ analysis }: SecurityDashboardProps) 
           </div>
         </div>
 
-        {/* Bottom Chat Interface */}
-        <div className="mt-6">
-          <ChatInterface 
-            analysis={analysis}
-            selectedFinding={selectedFinding}
-          />
+        {/* Primary assistant: StackAI (avoids duplicating in-app chat on this page) */}
+        <div className="mt-6 rounded-xl border border-primary-200 bg-primary-50/80 p-6 dark:border-primary-800 dark:bg-primary-950/40">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <ChatBubbleLeftRightIcon className="h-8 w-8 shrink-0 text-primary-600 dark:text-primary-400" />
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                  Continue with the AI assistant
+                </h3>
+                <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                  Follow-up questions are handled by our primary StackAI assistant. For optional chat grounded in{' '}
+                  <span className="font-medium">this review&apos;s</span> findings, use{' '}
+                  <Link href="/chat" className="font-medium text-primary-600 underline hover:text-primary-700 dark:text-primary-400">
+                    In-app chat
+                  </Link>
+                  .
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/managed-chat"
+              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-600"
+            >
+              Open AI assistant
+            </Link>
+          </div>
         </div>
       </div>
     </div>

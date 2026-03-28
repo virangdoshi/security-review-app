@@ -28,87 +28,58 @@ async def extract_components_comprehensive(
     Returns:
         List of Component objects
     """
-    logger.info("Starting comprehensive component extraction")
-    
-    prompt = f"""
-    Analyze the following document and extract all system components with detailed information.
-    
-    Document Content:
-    {content[:6000]}
-    
-    Extract:
-    1. All technical components (databases, APIs, services, frontends, etc.)
-    2. Infrastructure components (load balancers, firewalls, caches, etc.)
-    3. Security components (authentication, authorization, encryption, etc.)
-    4. Data components (data stores, message queues, etc.)
-    5. External integrations and third-party services
-    6. AI/ML components (LLMs, machine learning models, training pipelines, etc.)
-    
-    For each component, provide:
-    - Name
-    - Type (frontend, backend, database, cache, queue, auth, api, infrastructure, ai, llm, ml, etc.)
-    - Description
-    - Technologies used
-    - Trust boundary
-    - Data classification level
-    - Security controls mentioned
-    
-    Return a JSON object with this structure:
-    {{
-        "components": [
-            {{
-                "id": "unique_id",
-                "name": "Component Name",
-                "type": "component_type",
-                "description": "Detailed description",
-                "technologies": ["tech1", "tech2"],
-                "trust_boundary": "internal|external|dmz|secure_zone",
-                "data_classification": "public|internal|confidential|restricted",
-                "security_controls": ["control1", "control2"],
-                "interfaces": ["interface1", "interface2"],
-                "dependencies": ["dep1", "dep2"]
-            }}
-        ]
-    }}
-    """
+    logger.info("=== STARTING COMPREHENSIVE COMPONENT EXTRACTION ===")
+    logger.info(f"LLMService default provider: {llm_service.default_provider}")
+    logger.info(f"LLMService default model: {llm_service.default_model}")
+    logger.info(f"Content length: {len(content)} characters")
+    logger.info(f"Content preview: {content[:200]}...")
     
     try:
-        response = await llm_service.openai_client.chat.completions.create(
-            model="gpt-5.1",
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a systems architect expert. Extract detailed component information from technical documents. Always respond with valid JSON."
-                },
-                {"role": "user", "content": prompt}
-            ],
-            response_format={"type": "json_object"}
+        # Use the provider-agnostic extract_components method from LLMService
+        # This will automatically route to the configured provider (OpenAI, Gemini, etc.)
+        logger.info("Calling llm_service.extract_components()", {
+            "content_length": len(content),
+            "content_preview": content[:500] + "..." if len(content) > 500 else content,
+        })
+
+        result = await llm_service.extract_components(content)
+
+        # Support both (components, raw_result) and components-only return shapes
+        if isinstance(result, tuple) and len(result) == 2:
+            components, raw_result = result
+        else:
+            components = result
+            raw_result = None
+        
+        logger.info(
+            "✅ SUCCESS: LLM component extraction completed",
+            {
+                "provider": getattr(llm_service, "default_provider", None),
+                "model": getattr(llm_service, "default_model", None),
+                "component_count": len(components),
+                "raw_result_length": len(raw_result) if raw_result else 0,
+            },
         )
-        
-        result = json.loads(response.choices[0].message.content)
-        components = []
-        
-        for comp_data in result.get("components", []):
-            component = Component(
-                id=comp_data.get("id", f"comp-{len(components)}"),
-                name=comp_data.get("name", "Unknown Component"),
-                type=comp_data.get("type", "system"),
-                description=comp_data.get("description", ""),
-                technologies=comp_data.get("technologies", []),
-                trust_boundary=comp_data.get("trust_boundary", "internal"),
-                data_classification=comp_data.get("data_classification", "internal"),
-                security_controls=comp_data.get("security_controls", []),
-                interfaces=comp_data.get("interfaces", []),
-                dependencies=comp_data.get("dependencies", [])
+        if raw_result:
+            logger.debug(
+                "Component extraction raw LLM output preview",
+                {
+                    "provider": getattr(llm_service, "default_provider", None),
+                    "preview": raw_result[:500] + "..." if len(raw_result) > 500 else raw_result,
+                },
             )
-            components.append(component)
         
-        logger.info(f"Extracted {len(components)} components using LLM analysis")
         return components
         
     except Exception as e:
-        logger.error(f"Component extraction failed: {e}")
+        logger.error(f"❌ COMPONENT EXTRACTION FAILED: {e}")
+        logger.error(f"Exception type: {type(e).__name__}")
+        logger.error(f"Exception details: {str(e)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        
         # Fallback to basic extraction
+        logger.warning("Using fallback component extraction")
         return [
             Component(
                 id="comp-1",

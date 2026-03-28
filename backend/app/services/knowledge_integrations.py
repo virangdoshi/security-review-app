@@ -3,10 +3,11 @@ Integrations Services
 Integrates with various internal sources like Notion, Confluence, SharePoint
 """
 
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
 from app.database import IntegrationStateTable, get_db
@@ -141,7 +142,7 @@ class ConfluenceIntegration(IntegrationsIntegration):
                 session = None
     
     async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
-        """Search Confluence pages"""
+        """Search Confluence pages. Empty query lists recent pages (CQL type=page), not text ~ \"\"."""
         logger.info(f"Confluence search called with query: '{query}', limit: {limit}")
         
         if not self.session:
@@ -150,75 +151,104 @@ class ConfluenceIntegration(IntegrationsIntegration):
         
         try:
             search_url = f"{self.base_url}/wiki/rest/api/content/search"
-            params = {
-                'cql': f'text ~ "{query}" and type=page',
-                'limit': limit,
-                'expand': 'space,version,body.storage'
-            }
+            q = (query or "").strip()
+            if q:
+                safe = q.replace("\\", "\\\\").replace('"', '\\"')
+                cql = f'text ~ "{safe}" and type=page'
+            else:
+                # Broad listing for startup / sync indexing (empty full-text matches poorly in CQL)
+                cql = "type=page order by lastModified desc"
             
-            logger.info(f"Making Confluence search request to: {search_url}")
-            logger.info(f"Search params: {params}")
+            documents: List[KnowledgeDocument] = []
+            start = 0
+            # With body.storage expanded, Confluence caps each response (often 50); page until `limit`.
+            page_size = 50
             
-            async with self.session.get(search_url, params=params) as response:
-                logger.info(f"Confluence search response status: {response.status}")
+            while len(documents) < limit:
+                batch_limit = min(page_size, limit - len(documents))
+                params = {
+                    "cql": cql,
+                    "limit": batch_limit,
+                    "start": start,
+                    "expand": "space,version,body.storage",
+                }
                 
-                if response.status != 200:
-                    logger.warning(f"Confluence search failed with status: {response.status}")
-                    return []
+                logger.info(f"Making Confluence search request to: {search_url} start={start}")
                 
-                data = await response.json()
-                results = data.get('results', [])
-                logger.info(f"Confluence search returned {len(results)} results")
-                
-                documents = []
-                
-                for result in results:
-                    content = result.get('body', {}).get('storage', {}).get('value', '')
-                    space_key = result.get('space', {}).get('key', '')
-                    clean_content = self._clean_html(content)
+                async with self.session.get(search_url, params=params) as response:
+                    logger.info(f"Confluence search response status: {response.status}")
                     
-                    # Classify document and extract metadata
-                    document_type = self.classifier.classify_document(
-                        result['title'], 
-                        clean_content, 
-                        result.get('title', '')
-                    )
-                    document_metadata = self.classifier.extract_metadata(
-                        result['title'], 
-                        clean_content, 
-                        document_type
-                    )
+                    if response.status != 200:
+                        body = await response.text()
+                        logger.warning(
+                            "Confluence search failed with status: %s body=%s",
+                            response.status,
+                            body[:500],
+                        )
+                        if start == 0:
+                            # Fallback without order clause (some deployments reject order by)
+                            if "order by" in cql.lower():
+                                cql = "type=page"
+                                continue
+                        return documents if documents else []
                     
-                    # Calculate security relevance
-                    security_relevance = self.classifier.get_document_priority(document_type)
-                    if self.classifier.is_security_relevant(document_type, document_metadata):
-                        security_relevance = min(security_relevance + 3, 10)
+                    data = await response.json()
+                    results = data.get("results", [])
+                    logger.info(f"Confluence search returned {len(results)} results (start={start})")
                     
-                    doc = KnowledgeDocument(
-                        id=result['id'],
-                        title=result['title'],
-                        content=clean_content,
-                        source_type='confluence',
-                        source_url=f"{self.base_url}/pages/viewpage.action?pageId={result['id']}",
-                        last_modified=datetime.fromisoformat(
-                            result.get('version', {}).get('when', datetime.utcnow().isoformat())
-                        ),
-                        metadata={
-                            'space_key': space_key,
-                            'author': result.get('version', {}).get('by', {}).get('displayName', ''),
-                            'version': result.get('version', {}).get('number', 1),
-                            'document_type': document_type.value,
-                            'document_metadata': document_metadata.__dict__
-                        },
-                        tags=self._extract_tags(clean_content) + [document_type.value],
-                        document_type=document_type,
-                        document_metadata=document_metadata,
-                        security_relevance=security_relevance
-                    )
-                    documents.append(doc)
-                
-                return documents
-                
+                    if not results:
+                        break
+
+                    for result in results:
+                        content = result.get('body', {}).get('storage', {}).get('value', '')
+                        space_key = result.get('space', {}).get('key', '')
+                        clean_content = self._clean_html(content)
+
+                        document_type = self.classifier.classify_document(
+                            result['title'],
+                            clean_content,
+                            result.get('title', ''),
+                        )
+                        document_metadata = self.classifier.extract_metadata(
+                            result['title'],
+                            clean_content,
+                            document_type,
+                        )
+
+                        security_relevance = self.classifier.get_document_priority(document_type)
+                        if self.classifier.is_security_relevant(document_type, document_metadata):
+                            security_relevance = min(security_relevance + 3, 10)
+
+                        rid = str(result['id'])
+                        doc = KnowledgeDocument(
+                            id=rid,
+                            title=result['title'],
+                            content=clean_content,
+                            source_type='confluence',
+                            source_url=f"{self.base_url}/pages/viewpage.action?pageId={rid}",
+                            last_modified=datetime.fromisoformat(
+                                result.get('version', {}).get('when', datetime.utcnow().isoformat())
+                            ),
+                            metadata={
+                                'space_key': space_key,
+                                'author': result.get('version', {}).get('by', {}).get('displayName', ''),
+                                'version': result.get('version', {}).get('number', 1),
+                                'document_type': document_type.value,
+                                'document_metadata': document_metadata.__dict__,
+                            },
+                            tags=self._extract_tags(clean_content) + [document_type.value],
+                            document_type=document_type,
+                            document_metadata=document_metadata,
+                            security_relevance=security_relevance,
+                        )
+                        documents.append(doc)
+
+                    start += len(results)
+                    if len(results) < batch_limit:
+                        break
+
+            return documents
+
         except Exception as e:
             print(f"Confluence search failed: {e}")
             return []
@@ -1042,13 +1072,29 @@ class IntegrationsManager:
             logger.error(f"Failed to initialize vector service: {e}")
             self.vector_service = None
     
-    async def index_document_with_vectorization(self, document: KnowledgeDocument, namespace: str = "integrations") -> bool:
-        """Index a document with full vectorization including image processing"""
+    async def index_document_with_vectorization(
+        self, document: KnowledgeDocument, namespace: str = "integrations"
+    ) -> Tuple[bool, bool]:
+        """
+        Index a document with full vectorization including image processing.
+
+        Returns:
+            (True, True) if vectors already exist for this document id in the namespace (skipped).
+            (True, False) if ingestion succeeded.
+            (False, False) on failure or when vector service is unavailable.
+        """
         if not self.vector_service or not self.vector_service.enabled:
             logger.warning("Vector service not available - skipping document indexing")
-            return False
-        
+            return False, False
+
         try:
+            if await self.vector_service.document_exists_in_namespace(document.id, namespace):
+                logger.debug(
+                    "Skipping index; document already in Pinecone",
+                    extra={"document_id": document.id, "namespace": namespace},
+                )
+                return True, True
+
             # Prepare document data for vectorization
             document_data = {
                 'id': document.id,
@@ -1084,20 +1130,21 @@ class IntegrationsManager:
                     'images_processed': result.get('image_analysis', {}).get('images_processed', 0),
                     'security_relevant_images': result.get('image_analysis', {}).get('security_relevant_images', 0)
                 })
-                return True
+                return True, False
             else:
                 logger.error(f"Failed to index document {document.id}: {result.get('error', 'Unknown error')}")
-                return False
-                
+                return False, False
+
         except Exception as e:
             logger.error(f"Error indexing document {document.id} with vectorization: {e}")
-            return False
+            return False, False
     
     async def batch_index_documents(self, documents: List[KnowledgeDocument], namespace: str = "integrations") -> Dict[str, Any]:
         """Batch index multiple documents with vectorization"""
         results = {
             'total': len(documents),
             'successful': 0,
+            'skipped_existing': 0,
             'failed': 0,
             'images_processed': 0,
             'security_relevant_images': 0,
@@ -1108,9 +1155,11 @@ class IntegrationsManager:
         
         for document in documents:
             try:
-                success = await self.index_document_with_vectorization(document, namespace)
+                success, skipped = await self.index_document_with_vectorization(document, namespace)
                 if success:
                     results['successful'] += 1
+                    if skipped:
+                        results['skipped_existing'] += 1
                 else:
                     results['failed'] += 1
                     results['errors'].append(f"Failed to index {document.title}")
@@ -1339,7 +1388,10 @@ class IntegrationsManager:
                 logger.info(f"Indexing documents from integration: {name}")
                 
                 # Get all documents (use a broad search query)
-                documents = await integration.search_documents("", limit=100)  # Get up to 100 docs
+                documents = await integration.search_documents(
+                    "",
+                    limit=int(os.getenv("INTEGRATION_INDEX_DOC_LIMIT", "500")),
+                )
                 
                 if documents:
                     # Batch index with vectorization
@@ -1352,6 +1404,7 @@ class IntegrationsManager:
                     logger.info(f"Integration {name} indexing completed", {
                         'documents_found': len(documents),
                         'successfully_indexed': batch_result['successful'],
+                        'skipped_existing': batch_result.get('skipped_existing', 0),
                         'failed': batch_result['failed']
                     })
                 else:

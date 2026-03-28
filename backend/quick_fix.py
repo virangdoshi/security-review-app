@@ -53,8 +53,8 @@ async def main():
     else:
         print("\n❌ Issues still exist.")
         print("Common solutions:")
-        print("1. Ensure PostgreSQL is running on localhost:5432")
-        print("2. Check DATABASE_URL in .env file")
+        print("1. Start Cloud SQL proxy: ./start-cloud-sql-proxy.sh (or ensure PostgreSQL on localhost:5432)")
+        print("2. Check DATABASE_URL in .env (use 127.0.0.1:5432 with ?sslmode=disable for proxy)")
         print("3. Start services with: docker-compose up -d")
 
 if __name__ == "__main__":

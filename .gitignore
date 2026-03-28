@@ -92,3 +92,31 @@ tmp/
 temp/
 *.tmp
 *.temp
+
+# Process ID files
+*.pid
+
+# Redis dump (local dev)
+dump.rdb
+
+# Uploaded documents (runtime; keep directory with .gitkeep only)
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Encryption keys and certificates
+*.key
+*.pem
+*.crt
+*.p12
+
+# Test results and reports
+*_test_results.json
+*_test_report.json
+test_results*.json
+test_report*.json
+
+# Debug and temporary scripts
+debug_*.py
+test_*.py
+*_debug.py
+*_temp.py

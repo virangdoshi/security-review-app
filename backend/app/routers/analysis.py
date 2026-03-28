@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 import uuid
 import os
@@ -10,7 +11,8 @@ from app.models import AnalysisRequest, AnalysisResponse, Finding, Priority, Sou
 from app.rate_limit import limiter
 from app.services.analysis_service import AnalysisService
 from app.services.document_service import DocumentService
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from app.services.vector_service import VectorService
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy import text
 
 router = APIRouter()
@@ -139,7 +141,8 @@ async def _run_analysis_background(
                     recommendation="Please check the logs for more details and try again."
                 )
                 
-                analysis_record.findings = [error_finding]
+                # IMPORTANT: AnalysisTable.findings is a JSON column; store plain dicts.
+                analysis_record.findings = [error_finding.model_dump()]
                 db.commit()
                 
                 bg_logger.info("Analysis status updated to failed", {
@@ -401,80 +404,12 @@ async def analyze_document(
             "service_class": analysis_service.__class__.__name__
         })
 
-        # Get document title with error handling
-        try:
-            # For URL documents, check Pinecone first since they're not stored in SQL
-            if analysis_request.document_id.startswith("url-"):
-                logger.debug("URL document detected, checking Pinecone first", {
-                    "analysis_id": analysis_id,
-                    "document_id": analysis_request.document_id
-                })
-                
-                document_service = DocumentService(db)
-                document = await document_service.get_document(analysis_request.document_id)
-                
-                if document and hasattr(document, 'filename') and document.filename:
-                    document_title = document.filename
-                elif document and hasattr(document, 'title') and document.title:
-                    document_title = document.title
-                else:
-                    # Try to get title from Pinecone metadata directly
-                    try:
-                        from app.services.vector_service import VectorService
-                        vector_service = VectorService()
-                        pinecone_doc = await vector_service.get_document_by_id(
-                            analysis_request.document_id,
-                            namespace="documents",
-                            max_retries=1,
-                            retry_delay=0.1
-                        )
-                        if pinecone_doc and pinecone_doc.get("metadata", {}).get("title"):
-                            document_title = pinecone_doc["metadata"]["title"]
-                        else:
-                            document_title = f"Document {analysis_request.document_id}"
-                    except Exception as pinecone_error:
-                        logger.warning("Failed to get title from Pinecone metadata", {
-                            "analysis_id": analysis_id,
-                            "error": str(pinecone_error)
-                        })
-                        document_title = f"Document {analysis_request.document_id}"
-                
-                logger.debug("Retrieved URL document title from Pinecone", {
-                    "analysis_id": analysis_id,
-                    "document_title": document_title,
-                    "source": "Pinecone"
-                })
-            else:
-                # For non-URL documents, try SQL database first (faster and more reliable)
-                from app.database import DocumentTable
-                document_record = db.query(DocumentTable).filter(DocumentTable.id == analysis_request.document_id).first()
-                
-                if document_record and document_record.filename:
-                    document_title = document_record.filename
-                    logger.debug("Retrieved document title from SQL", {
-                        "analysis_id": analysis_id,
-                        "document_title": document_title,
-                        "source": "SQL"
-                    })
-                else:
-                    # Fallback to Pinecone if SQL doesn't have it
-                    document_service = DocumentService(db)
-                    document = await document_service.get_document(analysis_request.document_id)
-                    document_title = document.filename if document else f"Document {analysis_request.document_id}"
-                    
-                    logger.debug("Retrieved document title from Pinecone fallback", {
-                        "analysis_id": analysis_id,
-                        "document_title": document_title,
-                        "found_in_pinecone": document is not None
-                    })
-            
-        except Exception as title_error:
-            logger.warning("Failed to retrieve document title, using default", {
-                "analysis_id": analysis_id,
-                "error": str(title_error),
-                "error_type": type(title_error).__name__
-            })
-            document_title = f"Document {analysis_request.document_id}"
+        # Document already verified via doc_service.get_document (Pinecone); use its title
+        document_title = getattr(document, "filename", None) or getattr(document, "title", None) or f"Document {analysis_request.document_id}"
+        logger.debug("Using document title from Pinecone-backed get_document", {
+            "analysis_id": analysis_id,
+            "document_title": document_title,
+        })
         
         # Create placeholder response with detailed logging
         logger.debug("Creating placeholder analysis response", {
@@ -807,25 +742,110 @@ async def get_analysis_status(
         raise HTTPException(status_code=500, detail=f"Failed to get analysis status: {str(e)}")
 
 
-@router.get("/analyses", response_model=List[AnalysisResponse])
+@router.get("/search")
+async def search_analyses(
+    q: str = Query(..., description="Semantic search query over analysis summaries and findings"),
+    top_k: int = Query(20, ge=1, le=50),
+    db=Depends(get_db),
+):
+    """Search analyses by semantic similarity (Pinecone index). Returns full analyses from SQL."""
+    try:
+        vector_service = VectorService()
+        if not vector_service.enabled:
+            raise HTTPException(status_code=503, detail="Search service not available")
+        hits = await vector_service.search_analyses(query=q, top_k=top_k)
+        if not hits:
+            return {"analyses": [], "total": 0}
+        analysis_service = AnalysisService(db)
+        analyses = []
+        for h in hits:
+            aid = h.get("analysis_id")
+            if not aid:
+                continue
+            analysis = await analysis_service.get_analysis(aid)
+            if analysis:
+                analyses.append({"analysis": analysis, "score": h.get("score", 0.0), "metadata": h.get("metadata", {})})
+        return {"analyses": analyses, "total": len(analyses)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Search analyses failed")
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+
+
+@router.get("/analyses")
 async def list_analyses(
     skip: int = 0,
     limit: int = 50,
     db=Depends(get_db)
 ):
     """
-    List all analyses
+    List all analyses with pagination metadata
     """
     try:
         analysis_service = AnalysisService(db)
         analyses = await analysis_service.list_analyses(skip, limit)
-        return analyses
+        total_count = await analysis_service.get_analyses_count()
+        
+        return {
+            "analyses": analyses,
+            "total_count": total_count,
+            "page": (skip // limit) + 1,
+            "per_page": limit,
+            "total_pages": (total_count + limit - 1) // limit,
+            "has_next": (skip + limit) < total_count,
+            "has_prev": skip > 0
+        }
         
     except HTTPException:
         raise
     except Exception as e:
         logger.exception("Unhandled error listing analyses")
         raise HTTPException(status_code=500, detail=f"Failed to list analyses: {str(e)}")
+
+
+@router.get("/analyses/{analysis_id}/from-pinecone")
+async def get_analysis_from_pinecone(analysis_id: str):
+    """
+    Return full analysis from Pinecone if stored (analysis_payload_gz).
+    For analyses saved after this feature, includes summary, components, threats, findings, gap_analysis, etc.
+    """
+    try:
+        vector_service = VectorService()
+        if not vector_service.enabled or not vector_service.index:
+            raise HTTPException(status_code=503, detail="Pinecone not available")
+        # Pinecone client is sync; run in a thread to avoid blocking the event loop
+        analysis = await asyncio.to_thread(vector_service.get_analysis_from_pinecone, analysis_id)
+        if analysis is None:
+            raise HTTPException(status_code=404, detail="Analysis not found in Pinecone or no payload stored")
+        return analysis
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Failed to get analysis from Pinecone")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/analyses/{analysis_id}/findings-from-pinecone")
+async def get_analysis_findings_from_pinecone(
+    analysis_id: str,
+    limit: int = Query(500, le=1000),
+):
+    """
+    Return all findings for an analysis from Pinecone (for external processes).
+    Each item is the stored metadata: analysis_id, document_id, finding_id, title, description, severity, priority, recommendation, component, source_type.
+    """
+    try:
+        vector_service = VectorService()
+        if not vector_service.enabled or not vector_service.index:
+            raise HTTPException(status_code=503, detail="Pinecone not available")
+        findings = await vector_service.get_analysis_findings_from_pinecone(analysis_id, limit=limit)
+        return {"analysis_id": analysis_id, "findings": findings, "count": len(findings)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Failed to get findings from Pinecone")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.delete("/analyses/{analysis_id}")

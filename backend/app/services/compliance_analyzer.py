@@ -337,19 +337,16 @@ class ComplianceAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a compliance expert specializing in NIST Cybersecurity Framework. Provide detailed compliance assessments. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_gaps method from LLMService
+            gaps_result = await self.llm_service.analyze_gaps(
+                components=components,
+                findings=[],
+                content=content,
+                user_id="compliance_nist_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            # Map gaps to compliance findings format
+            result = {"findings": gaps_result.get("security_gaps", [])}
             findings = []
             
             for finding_data in result.get("findings", []):
@@ -420,19 +417,16 @@ class ComplianceAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a compliance expert specializing in CIS Controls. Provide detailed compliance assessments and implementation guidance. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_gaps method for CIS Controls
+            gaps_result = await self.llm_service.analyze_gaps(
+                components=components,
+                findings=[],
+                content=content,
+                user_id="compliance_cis_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            # Map gaps to CIS findings format
+            result = {"findings": gaps_result.get("unclear_requirements", [])}
             findings = []
             
             for finding_data in result.get("findings", []):

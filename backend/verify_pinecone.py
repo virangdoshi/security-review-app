@@ -89,7 +89,7 @@ async def verify_pinecone_data():
 
 if __name__ == "__main__":
     # Set environment
-    os.environ['DATABASE_URL'] = 'postgresql://postgres:password@localhost:5432/security_review'
+    os.environ['DATABASE_URL'] = 'mysql+pymysql://user:***REDACTED***@127.0.0.1:3306/security_review'
     os.environ['PINECONE_API_KEY'] = 'pcsk_2rHQsP_McM8QHMa8J1uYhGmr2EnTvByZkNTsFSz3oL2MhchnxCsYB4jxJuWaHwZGyaUtwq'
     os.environ['OPENAI_API_KEY'] = '***REMOVED-API-KEY***'
     

@@ -64,6 +64,24 @@ echo "🔍 Checking running services..."
 # Stop backend by PID first (more reliable)
 stop_backend
 
+# Stop Cloud SQL Auth Proxy if start-debug.sh recorded its PID
+if [ -f "cloud-sql-proxy.pid" ]; then
+    PROXY_PID=$(cat cloud-sql-proxy.pid)
+    if kill -0 "$PROXY_PID" 2>/dev/null; then
+        echo "🛑 Stopping Cloud SQL Auth Proxy (PID: $PROXY_PID)..."
+        kill -TERM "$PROXY_PID" 2>/dev/null || true
+        sleep 1
+        if kill -0 "$PROXY_PID" 2>/dev/null; then
+            echo "⚠️ Force stopping Cloud SQL Auth Proxy..."
+            kill -KILL "$PROXY_PID" 2>/dev/null || true
+        fi
+        echo "✅ Cloud SQL Auth Proxy stopped"
+    else
+        echo "ℹ️ Cloud SQL proxy PID $PROXY_PID is not running"
+    fi
+    rm -f cloud-sql-proxy.pid
+fi
+
 # Stop any remaining services by port
 stop_service 8000 "Backend"
 stop_service 3000 "Frontend"

@@ -43,18 +43,24 @@ export default function NavigationProvider({ children }: NavigationProviderProps
     const pathToItemMap: Record<string, string> = {
       '': 'dashboard',
       'app': 'analysis',
-      'documents': 'documents',
+      'documents': 'analysis',
       'chat': 'chat',
+      'managed-chat': 'managed-chat',
       'upload': 'upload',
       'search': 'search',
+      'fetch': 'analysis',
       'integrations': 'integrations',
+      'review': 'reviews',
       'reviews': 'reviews',
       'metrics': 'metrics',
       'settings': 'settings',
       'help': 'help'
     }
     
-    const item = pathToItemMap[mainSection] || 'dashboard'
+    let item = pathToItemMap[mainSection] || 'dashboard'
+    if (mainSection === 'documents' && pathSegments[1] === 'indexed') {
+      item = 'documents-list'
+    }
     setActiveItem(item)
     
     // Generate breadcrumb items
@@ -62,12 +68,15 @@ export default function NavigationProvider({ children }: NavigationProviderProps
     
     if (mainSection && mainSection !== '') {
       const sectionLabels: Record<string, string> = {
-        'app': 'Analysis',
+        'app': 'Documents',
         'documents': 'Documents',
-        'chat': 'AI Chat',
-        'upload': 'Upload',
-        'search': 'Search',
+        'chat': 'In-app chat',
+        'managed-chat': 'AI assistant',
+        'upload': 'Documents',
+        'search': 'Documents',
+        'fetch': 'Documents',
         'integrations': 'Integrations',
+        'review': 'Reviews',
         'reviews': 'Reviews',
         'metrics': 'Metrics',
         'settings': 'Settings',

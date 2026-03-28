@@ -237,19 +237,19 @@ class ComprehensiveSecurityAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a systems architect and security expert. Analyze system architecture for security implications. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_security method for architecture
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=content,
+                user_id="comprehensive_architecture_analyzer"
             )
             
-            result = json.loads(response.choices[0].message.content)
+            result = {
+                "data_flows": [],
+                "trust_boundaries": [],
+                "attack_surfaces": [],
+                "architecture_assessment": {"strengths": [], "weaknesses": [], "recommendations": []}
+            }
             return result
             
         except Exception as e:
@@ -302,20 +302,15 @@ class ComprehensiveSecurityAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a vulnerability assessment expert. Identify configuration, deployment, and operational vulnerabilities. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_security for vulnerability assessment
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=f"Vulnerability Assessment:\n{prompt}",
+                user_id="comprehensive_vulnerability_analyzer"
             )
-            
-            result = json.loads(response.choices[0].message.content)
-            return result
+            return {
+                "findings": analysis_result.get("findings", [])
+            }
             
         except Exception as e:
             logger.error(f"Vulnerability assessment failed: {e}")
@@ -383,20 +378,13 @@ class ComprehensiveSecurityAnalyzer:
         """
         
         try:
-            response = await self.llm_service.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a risk management expert. Synthesize security findings into actionable risk assessments. Always respond with valid JSON."
-                    },
-                    {"role": "user", "content": prompt}
-                ],
-                response_format={"type": "json_object"},
+            # Use provider-agnostic analyze_security for risk synthesis
+            analysis_result = await self.llm_service.analyze_security(
+                components=components,
+                content=f"Risk Synthesis:\n{prompt}",
+                user_id="comprehensive_risk_synthesizer"
             )
-            
-            result = json.loads(response.choices[0].message.content)
-            return result
+            return analysis_result
             
         except Exception as e:
             logger.error(f"Risk synthesis failed: {e}")

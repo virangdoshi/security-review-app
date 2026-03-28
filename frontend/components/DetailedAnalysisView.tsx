@@ -430,14 +430,14 @@ export default function DetailedAnalysisView({ analysis }: DetailedAnalysisViewP
                       </div>
                     </div>
                     
-                    {finding.detailed_risk && (
+                    {finding.metadata?.detailed_risk && (
                       <div>
                         <h4 className="font-medium text-gray-900 mb-2">Associated Risk Details</h4>
                         <div className="text-sm text-gray-700">
-                          <div><strong>Risk Score:</strong> {finding.detailed_risk.risk_score}</div>
-                          <div><strong>Likelihood:</strong> {finding.detailed_risk.likelihood}</div>
-                          <div><strong>Impact:</strong> {finding.detailed_risk.impact}</div>
-                          <div><strong>Priority:</strong> {finding.detailed_risk.remediation_plan.priority}</div>
+                          <div><strong>Risk Score:</strong> {finding.metadata.detailed_risk.risk_score}</div>
+                          <div><strong>Likelihood:</strong> {finding.metadata.detailed_risk.likelihood}</div>
+                          <div><strong>Impact:</strong> {finding.metadata.detailed_risk.impact}</div>
+                          <div><strong>Priority:</strong> {finding.metadata.detailed_risk.remediation_plan?.priority}</div>
                         </div>
                       </div>
                     )}

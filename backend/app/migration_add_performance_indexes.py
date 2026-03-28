@@ -12,57 +12,46 @@ from sqlalchemy import create_engine, text
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 def add_performance_indexes():
-    """Add performance-critical indexes to analyses table"""
-    
-    # Database connection
-    database_url = os.getenv("DATABASE_URL", "postgresql://postgres:password@localhost:5432/security_review")
+    """Add performance-critical indexes to analyses table (MySQL)."""
+    database_url = os.getenv(
+        "DATABASE_URL",
+        "mysql+pymysql://user:***REDACTED***@127.0.0.1:3306/security_review",
+    )
     engine = create_engine(database_url)
-    
-    indexes = [
-        # Primary query patterns
-        "CREATE INDEX IF NOT EXISTS idx_analyses_timestamp_desc ON analyses(timestamp DESC);",
-        "CREATE INDEX IF NOT EXISTS idx_analyses_document_id ON analyses(document_id);",
-        "CREATE INDEX IF NOT EXISTS idx_analyses_status ON analyses(status);",
-        
-        # Sorting and filtering
-        "CREATE INDEX IF NOT EXISTS idx_analyses_confidence_score ON analyses(confidence_score DESC);",
-        "CREATE INDEX IF NOT EXISTS idx_analyses_started_at ON analyses(started_at DESC);",
-        "CREATE INDEX IF NOT EXISTS idx_analyses_completed_at ON analyses(completed_at DESC);",
-        
-        # Composite indexes for common query patterns
-        "CREATE INDEX IF NOT EXISTS idx_analyses_status_timestamp ON analyses(status, timestamp DESC);",
-        "CREATE INDEX IF NOT EXISTS idx_analyses_document_timestamp ON analyses(document_id, timestamp DESC);",
-        
-        # Partial indexes for better performance
-        "CREATE INDEX IF NOT EXISTS idx_analyses_completed ON analyses(timestamp DESC) WHERE status = 'completed';",
-        "CREATE INDEX IF NOT EXISTS idx_analyses_failed ON analyses(timestamp DESC) WHERE status = 'failed';",
+
+    # MySQL: no IF NOT EXISTS for CREATE INDEX; skip duplicates. No partial indexes.
+    index_sqls = [
+        "CREATE INDEX idx_analyses_timestamp_desc ON analyses(timestamp DESC)",
+        "CREATE INDEX idx_analyses_document_id ON analyses(document_id)",
+        "CREATE INDEX idx_analyses_status ON analyses(status)",
+        "CREATE INDEX idx_analyses_confidence_score ON analyses(confidence_score DESC)",
+        "CREATE INDEX idx_analyses_started_at ON analyses(started_at DESC)",
+        "CREATE INDEX idx_analyses_completed_at ON analyses(completed_at DESC)",
+        "CREATE INDEX idx_analyses_status_timestamp ON analyses(status, timestamp DESC)",
+        "CREATE INDEX idx_analyses_document_timestamp ON analyses(document_id, timestamp DESC)",
     ]
-    
+
     with engine.connect() as conn:
-        print("Adding performance indexes to analyses table...")
-        
-        for i, index_sql in enumerate(indexes, 1):
+        print("Adding performance indexes to analyses table (MySQL)...")
+        for i, index_sql in enumerate(index_sqls, 1):
             try:
-                result = conn.execute(text(index_sql))
-                print(f"✓ Index {i}/{len(indexes)}: Created successfully")
+                conn.execute(text(index_sql))
+                conn.commit()
+                print(f"✓ Index {i}/{len(index_sqls)}: Created successfully")
             except Exception as e:
-                print(f"✗ Index {i}/{len(indexes)}: Failed - {e}")
-        
-        # Verify indexes were created
+                if "Duplicate key name" in str(e) or "1061" in str(e):
+                    print(f"✓ Index {i}/{len(index_sqls)}: Already exists")
+                else:
+                    print(f"✗ Index {i}/{len(index_sqls)}: Failed - {e}")
+
+        # Verify (MySQL: SHOW INDEX or information_schema)
         print("\nVerifying indexes...")
-        result = conn.execute(text("""
-            SELECT indexname, tablename 
-            FROM pg_indexes 
-            WHERE tablename = 'analyses' 
-            ORDER BY indexname
-        """))
-        
-        indexes = result.fetchall()
-        print(f"Found {len(indexes)} indexes on analyses table:")
-        for idx in indexes:
-            print(f"  - {idx[0]}")
-        
-        conn.commit()
+        result = conn.execute(text("SHOW INDEX FROM analyses"))
+        rows = result.fetchall()
+        names = sorted(set(r[2] for r in rows))  # Key_name
+        print(f"Found {len(names)} indexes on analyses table:")
+        for name in names:
+            print(f"  - {name}")
         print("\nPerformance indexes migration completed!")
 
 if __name__ == "__main__":
