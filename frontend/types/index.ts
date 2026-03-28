@@ -17,6 +17,14 @@ export interface Document {
     title?: string
     [key: string]: any
   }
+  /** Present on upload/fetch responses when auto-analysis was scheduled */
+  auto_analysis?: {
+    started: boolean
+    analysis_id?: string
+    status?: string
+    message?: string
+    error?: string
+  }
 }
 
 /** Row from GET /api/documents/indexed (documents list API) */
