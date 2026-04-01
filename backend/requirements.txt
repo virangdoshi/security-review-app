@@ -29,7 +29,7 @@ reportlab==4.0.4
 
 # Web Scraping & HTTP
 beautifulsoup4==4.12.2
-aiohttp==3.13.3
+aiohttp==3.13.4
 requests==2.33.0
 
 # AI/ML
