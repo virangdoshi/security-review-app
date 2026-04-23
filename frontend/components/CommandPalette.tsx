@@ -1,218 +1,241 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
-import { MagnifyingGlassIcon, DocumentIcon, ChatBubbleLeftRightIcon, Cog6ToothIcon, ChartBarIcon, BookOpenIcon, ClockIcon } from '@heroicons/react/24/outline'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import {
+  MagnifyingGlassIcon,
+  DocumentTextIcon,
+  ChatBubbleLeftRightIcon,
+  Cog6ToothIcon,
+  ChartBarIcon,
+  ClockIcon,
+  ShieldCheckIcon,
+  ArrowUpTrayIcon,
+  LinkIcon,
+  Squares2X2Icon,
+  SunIcon,
+  MoonIcon,
+} from '@heroicons/react/24/outline'
+import { useDarkMode } from '@/contexts/DarkModeContext'
 
-interface Command {
+type Command = {
   id: string
   title: string
-  description: string
+  hint?: string
   icon: React.ElementType
-  action: () => void
-  category: 'navigation' | 'analysis' | 'tools'
+  group: 'Navigate' | 'Actions' | 'System'
   shortcut?: string
+  run: () => void
 }
 
-export default function CommandPalette({ 
-  isOpen, 
-  onClose, 
-  darkMode, 
-  setActiveTab 
-}: { 
-  isOpen: boolean
-  onClose: () => void
-  darkMode: boolean
-  setActiveTab: (tab: 'upload-document' | 'analysis' | 'chat' | 'knowledge' | 'metrics' | 'settings' | 'previous-reviews') => void 
-}) {
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedIndex, setSelectedIndex] = useState(0)
+/**
+ * Global command palette. Listens for ⌘K / Ctrl+K anywhere in the app and
+ * can also be opened programmatically by dispatching the same keyboard
+ * event (the Header's search button does this).
+ *
+ * Mounted once, at the root, via RootLayout.
+ */
+export default function CommandPalette() {
+  const router = useRouter()
+  const { darkMode, toggleDarkMode } = useDarkMode()
+
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const commands: Command[] = [
-    {
-      id: 'upload',
-      title: 'Upload Document',
-      description: 'Upload a new security design document for analysis',
-      icon: DocumentIcon,
-      action: () => {
-        setActiveTab('upload-document')
-        onClose()
-      },
-      category: 'navigation',
-      shortcut: '⌘U'
-    },
-    {
-      id: 'analysis',
-      title: 'Security Analysis',
-      description: 'View detailed security analysis results',
-      icon: ChartBarIcon,
-      action: () => {
-        setActiveTab('analysis')
-        onClose()
-      },
-      category: 'analysis',
-      shortcut: '⌘A'
-    },
-    {
-      id: 'chat',
-      title: 'AI assistant',
-      description: 'Primary StackAI security assistant',
-      icon: ChatBubbleLeftRightIcon,
-      action: () => {
-        if (typeof window !== 'undefined') window.location.href = '/managed-chat'
-        onClose()
-      },
-      category: 'analysis',
-      shortcut: '⌘C'
-    },
-    {
-      id: 'history',
-      title: 'Review History',
-      description: 'View previous security reviews',
-      icon: ClockIcon,
-      action: () => {
-        setActiveTab('previous-reviews')
-        onClose()
-      },
-      category: 'tools',
-      shortcut: '⌘H'
-    },
-    {
-      id: 'settings',
-      title: 'Settings',
-      description: 'Configure application settings',
-      icon: Cog6ToothIcon,
-      action: () => {
-        setActiveTab('settings')
-        onClose()
-      },
-      category: 'tools',
-      shortcut: '⌘S'
-    }
-  ]
-
-  const filteredCommands = commands.filter(command =>
-    command.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    command.description.toLowerCase().includes(searchQuery.toLowerCase())
-  )
-
+  // Global open shortcut + programmatic opener.
   useEffect(() => {
-    if (isOpen) {
-      inputRef.current?.focus()
-      setSelectedIndex(0)
-    }
-  }, [isOpen])
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isOpen) return
-
-      if (e.key === 'Escape') {
-        onClose()
-      } else if (e.key === 'ArrowDown') {
+    const onKey = (e: KeyboardEvent) => {
+      const isK = e.key === 'k' || e.key === 'K'
+      if (isK && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
-        setSelectedIndex(prev => (prev + 1) % filteredCommands.length)
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        setSelectedIndex(prev => (prev - 1 + filteredCommands.length) % filteredCommands.length)
-      } else if (e.key === 'Enter') {
-        e.preventDefault()
-        filteredCommands[selectedIndex]?.action()
+        setOpen((o) => !o)
       }
     }
+    const onOpen = () => setOpen(true)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('command-palette:open', onOpen as EventListener)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('command-palette:open', onOpen as EventListener)
+    }
+  }, [])
 
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, selectedIndex, filteredCommands])
+  // Focus the input on open.
+  useEffect(() => {
+    if (open) {
+      setQuery('')
+      setIndex(0)
+      requestAnimationFrame(() => inputRef.current?.focus())
+    }
+  }, [open])
 
-  if (!isOpen) return null
+  const go = (href: string) => {
+    router.push(href)
+    setOpen(false)
+  }
+
+  const commands: Command[] = useMemo(
+    () => [
+      { id: 'nav-dashboard',    title: 'Go to Dashboard',     icon: Squares2X2Icon,          group: 'Navigate', shortcut: 'G D', run: () => go('/') },
+      { id: 'nav-new-review',   title: 'Start new review',    icon: ShieldCheckIcon,         group: 'Navigate', shortcut: 'G N', run: () => go('/documents') },
+      { id: 'nav-documents',    title: 'Browse documents',    icon: DocumentTextIcon,        group: 'Navigate', shortcut: 'G C', run: () => go('/documents/indexed') },
+      { id: 'nav-upload',       title: 'Upload document',     icon: ArrowUpTrayIcon,         group: 'Navigate', shortcut: 'G U', run: () => go('/upload') },
+      { id: 'nav-history',      title: 'Review history',      icon: ClockIcon,               group: 'Navigate', shortcut: 'G H', run: () => go('/reviews') },
+      { id: 'nav-integrations', title: 'Integrations',        icon: LinkIcon,                group: 'Navigate', shortcut: 'G I', run: () => go('/integrations') },
+      { id: 'nav-metrics',      title: 'Metrics',             icon: ChartBarIcon,            group: 'Navigate', shortcut: 'G M', run: () => go('/metrics') },
+      { id: 'nav-chat',         title: 'Open AI assistant',   icon: ChatBubbleLeftRightIcon, group: 'Navigate', shortcut: 'G A', run: () => go('/managed-chat') },
+      { id: 'nav-settings',     title: 'Settings',            icon: Cog6ToothIcon,           group: 'Navigate', shortcut: 'G S', run: () => go('/settings') },
+
+      {
+        id: 'sys-toggle-theme',
+        title: darkMode ? 'Switch to light mode' : 'Switch to dark mode',
+        hint: 'Theme',
+        icon: darkMode ? SunIcon : MoonIcon,
+        group: 'System',
+        run: () => {
+          toggleDarkMode()
+          setOpen(false)
+        },
+      },
+    ],
+    [darkMode, toggleDarkMode, router]
+  )
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return commands
+    return commands.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        (c.hint && c.hint.toLowerCase().includes(q))
+    )
+  }, [query, commands])
+
+  // Reset index when query changes.
+  useEffect(() => setIndex(0), [query])
+
+  // Keyboard nav within the palette.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false)
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setIndex((i) => Math.min(i + 1, Math.max(filtered.length - 1, 0)))
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setIndex((i) => Math.max(i - 1, 0))
+      } else if (e.key === 'Enter') {
+        e.preventDefault()
+        filtered[index]?.run()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, filtered, index])
+
+  if (!open) return null
+
+  // Group commands for display while preserving the filtered order.
+  const groups: Array<{ label: Command['group']; items: Command[] }> = []
+  for (const cmd of filtered) {
+    const existing = groups.find((g) => g.label === cmd.group)
+    if (existing) existing.items.push(cmd)
+    else groups.push({ label: cmd.group, items: [cmd] })
+  }
+
+  // Compute flat index → grouped item for "selected" highlight.
+  const flatIndex = (g: number, i: number) => {
+    let count = 0
+    for (let k = 0; k < g; k++) count += groups[k].items.length
+    return count + i
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20">
-      {/* Backdrop */}
-      <div 
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      
-      {/* Command Palette */}
-      <div className={`relative w-full max-w-2xl mx-4 ${darkMode ? 'bg-gray-800/95' : 'bg-white/95'} backdrop-blur-xl rounded-2xl shadow-2xl border ${darkMode ? 'border-gray-700' : 'border-gray-200'} overflow-hidden animate-scale-in`}>
-        {/* Search Input */}
-        <div className={`p-4 border-b ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-          <div className="flex items-center gap-3">
-            <MagnifyingGlassIcon className={`w-5 h-5 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} />
-            <input
-              ref={inputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Type a command or search..."
-              className={`flex-1 bg-transparent outline-none text-lg ${darkMode ? 'text-white placeholder-gray-400' : 'text-gray-900 placeholder-gray-500'}`}
-            />
-            <kbd className={`px-2 py-1 text-xs rounded ${darkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>ESC</kbd>
-          </div>
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 animate-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+    >
+      <div className="absolute inset-0 bg-black/50" onClick={() => setOpen(false)} />
+
+      <div className="relative w-full max-w-xl mx-4 panel shadow-pop animate-up">
+        {/* Search row */}
+        <div className="flex items-center gap-2 px-3 h-11 border-b border-border">
+          <MagnifyingGlassIcon className="w-4 h-4 text-fg-subtle flex-shrink-0" />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Type a command or search…"
+            className="flex-1 bg-transparent outline-none text-sm text-fg placeholder:text-fg-subtle"
+          />
+          <kbd className="kbd">ESC</kbd>
         </div>
 
-        {/* Commands List */}
-        <div className="max-h-96 overflow-y-auto">
-          {filteredCommands.length === 0 ? (
-            <div className={`p-8 text-center ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-              No commands found matching "{searchQuery}"
+        {/* Results */}
+        <div className="max-h-80 overflow-y-auto py-1">
+          {filtered.length === 0 ? (
+            <div className="px-4 py-8 text-center text-sm text-fg-muted">
+              No results for <span className="font-medium text-fg">"{query}"</span>
             </div>
           ) : (
-            <div className="py-2">
-              {filteredCommands.map((command, index) => {
-                const Icon = command.icon
-                const isSelected = index === selectedIndex
-                
-                return (
-                  <button
-                    key={command.id}
-                    onClick={command.action}
-                    className={`w-full flex items-center gap-4 px-4 py-3 transition-all duration-200 ${
-                      isSelected
-                        ? darkMode 
-                          ? 'bg-primary-600/20 text-primary-400 border-l-2 border-primary-500'
-                          : 'bg-primary-50 text-primary-600 border-l-2 border-primary-500'
-                        : darkMode
-                          ? 'text-gray-300 hover:bg-gray-700/50'
-                          : 'text-gray-700 hover:bg-gray-100'
-                    }`}
-                  >
-                    <div className={`p-2 rounded-lg ${isSelected ? (darkMode ? 'bg-primary-600' : 'bg-primary-500') : (darkMode ? 'bg-gray-700' : 'bg-gray-200')}`}>
-                      <Icon className={`w-4 h-4 ${isSelected ? 'text-white' : (darkMode ? 'text-gray-300' : 'text-gray-600')}`} />
-                    </div>
-                    <div className="flex-1 text-left">
-                      <div className="font-medium">{command.title}</div>
-                      <div className={`text-sm ${isSelected ? 'opacity-80' : (darkMode ? 'text-gray-500' : 'text-gray-400')}`}>
-                        {command.description}
-                      </div>
-                    </div>
-                    {command.shortcut && (
-                      <kbd className={`px-2 py-1 text-xs rounded ${isSelected ? 'bg-primary-700 text-primary-200' : (darkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600')}`}>
-                        {command.shortcut}
-                      </kbd>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
+            groups.map((group, gi) => (
+              <div key={group.label} className="py-1">
+                <div className="px-3 pt-1 pb-1 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+                  {group.label}
+                </div>
+                {group.items.map((cmd, ci) => {
+                  const Icon = cmd.icon
+                  const fi = flatIndex(gi, ci)
+                  const selected = fi === index
+                  return (
+                    <button
+                      key={cmd.id}
+                      onClick={cmd.run}
+                      onMouseEnter={() => setIndex(fi)}
+                      className={`w-full flex items-center gap-3 px-3 py-2 text-sm text-left transition-colors ${
+                        selected
+                          ? 'bg-[rgb(var(--accent)/0.12)] text-[rgb(var(--accent))]'
+                          : 'text-fg hover:bg-panel-2'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 flex-shrink-0 opacity-80" />
+                      <span className="flex-1 truncate">{cmd.title}</span>
+                      {cmd.shortcut && (
+                        <span className="flex items-center gap-1">
+                          {cmd.shortcut.split(' ').map((k, i) => (
+                            <kbd key={i} className="kbd">{k}</kbd>
+                          ))}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            ))
           )}
         </div>
 
-        {/* Footer */}
-        <div className={`px-4 py-2 border-t ${darkMode ? 'border-gray-700' : 'border-gray-200'} flex items-center justify-between text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-          <div className="flex items-center gap-2">
-            <kbd className={`px-1.5 py-0.5 rounded ${darkMode ? 'bg-gray-700' : 'bg-gray-100'}`}>↑↓</kbd>
-            <span>Navigate</span>
+        {/* Footer hints */}
+        <div className="flex items-center justify-between gap-3 px-3 h-8 text-2xs text-fg-subtle border-t border-border bg-panel-2">
+          <div className="flex items-center gap-1">
+            <kbd className="kbd">↑</kbd>
+            <kbd className="kbd">↓</kbd>
+            <span>navigate</span>
           </div>
-          <div className="flex items-center gap-2">
-            <kbd className={`px-1.5 py-0.5 rounded ${darkMode ? 'bg-gray-700' : 'bg-gray-100'}`}>↵</kbd>
-            <span>Select</span>
+          <div className="flex items-center gap-1">
+            <kbd className="kbd">↵</kbd>
+            <span>select</span>
           </div>
-          <div className="flex items-center gap-2">
-            <kbd className={`px-1.5 py-0.5 rounded ${darkMode ? 'bg-gray-700' : 'bg-gray-100'}`}>ESC</kbd>
-            <span>Close</span>
+          <div className="flex items-center gap-1">
+            <kbd className="kbd">⌘</kbd>
+            <kbd className="kbd">K</kbd>
+            <span>toggle</span>
           </div>
         </div>
       </div>

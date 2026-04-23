@@ -100,76 +100,54 @@ class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback
       }
 
-      // Default error UI
-      const { darkMode } = this.props
       const { error, errorInfo } = this.state
 
       return (
-        <div className={`min-h-screen flex items-center justify-center p-4 ${
-          darkMode ? 'bg-gray-900' : 'bg-gray-50'
-        }`}>
-          <div className={`max-w-md w-full space-y-4 p-6 rounded-lg border ${
-            darkMode 
-              ? 'bg-gray-800 border-gray-700 text-white' 
-              : 'bg-white border-gray-200 text-gray-900'
-          }`}>
-            {/* Error Icon */}
+        <div className="min-h-screen bg-bg flex items-center justify-center p-4">
+          <div className="panel max-w-md w-full p-6 space-y-4">
             <div className="flex justify-center">
-              <div className={`p-3 rounded-full ${
-                darkMode ? 'bg-red-900/20' : 'bg-red-100'
-              }`}>
-                <svg className={`w-8 h-8 ${
-                  darkMode ? 'text-red-400' : 'text-red-600'
-                }`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
+              <div
+                className="w-11 h-11 rounded-full inline-flex items-center justify-center"
+                style={{ backgroundColor: 'rgb(var(--bad) / 0.12)', color: 'rgb(var(--bad))' }}
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"
+                  />
                 </svg>
               </div>
             </div>
 
-            {/* Error Message */}
-            <div className="text-center space-y-2">
-              <h1 className={`text-xl font-semibold ${
-                darkMode ? 'text-white' : 'text-gray-900'
-              }`}>
-                Something went wrong
-              </h1>
-              <p className={`text-sm ${
-                darkMode ? 'text-gray-300' : 'text-gray-600'
-              }`}>
-                We're sorry, but something unexpected happened. The error has been logged and our team will look into it.
+            <div className="text-center space-y-1.5">
+              <h1 className="text-base font-semibold text-fg">Something went wrong</h1>
+              <p className="text-xs text-fg-muted">
+                An unexpected error occurred. The error has been logged for our team.
               </p>
             </div>
 
-            {/* Error Details (Development Only) */}
             {process.env.NODE_ENV === 'development' && error && (
-              <details className={`mt-4 p-3 rounded border text-xs ${
-                darkMode 
-                  ? 'bg-gray-900 border-gray-700 text-gray-300' 
-                  : 'bg-gray-50 border-gray-200 text-gray-700'
-              }`}>
-                <summary className="cursor-pointer font-semibold mb-2">
-                  Error Details (Development)
+              <details className="mt-3 p-3 rounded border border-border bg-panel-2 text-2xs text-fg-muted">
+                <summary className="cursor-pointer font-semibold mb-2 text-fg">
+                  Error details (development)
                 </summary>
                 <div className="space-y-2">
                   <div>
-                    <strong>Error:</strong>
-                    <pre className="whitespace-pre-wrap mt-1">
-                      {error.toString()}
-                    </pre>
+                    <strong className="text-fg">Error:</strong>
+                    <pre className="whitespace-pre-wrap mt-1 font-mono">{error.toString()}</pre>
                   </div>
                   {error.stack && (
                     <div>
-                      <strong>Stack Trace:</strong>
-                      <pre className="whitespace-pre-wrap mt-1 text-xs">
-                        {error.stack}
-                      </pre>
+                      <strong className="text-fg">Stack:</strong>
+                      <pre className="whitespace-pre-wrap mt-1 font-mono">{error.stack}</pre>
                     </div>
                   )}
                   {errorInfo?.componentStack && (
                     <div>
-                      <strong>Component Stack:</strong>
-                      <pre className="whitespace-pre-wrap mt-1 text-xs">
+                      <strong className="text-fg">Component stack:</strong>
+                      <pre className="whitespace-pre-wrap mt-1 font-mono">
                         {errorInfo.componentStack}
                       </pre>
                     </div>
@@ -178,38 +156,18 @@ class ErrorBoundary extends Component<Props, State> {
               </details>
             )}
 
-            {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-3 mt-6">
-              <button
-                onClick={this.handleRetry}
-                className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
-                  darkMode
-                    ? 'bg-blue-600 hover:bg-blue-700 text-white'
-                    : 'bg-blue-600 hover:bg-blue-700 text-white'
-                }`}
-              >
-                Try Again
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <button onClick={this.handleRetry} className="btn btn-primary flex-1">
+                Try again
               </button>
-              <button
-                onClick={this.handleReload}
-                className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
-                  darkMode
-                    ? 'bg-gray-700 hover:bg-gray-600 text-white'
-                    : 'bg-gray-200 hover:bg-gray-300 text-gray-900'
-                }`}
-              >
-                Reload Page
+              <button onClick={this.handleReload} className="btn btn-secondary flex-1">
+                Reload page
               </button>
             </div>
 
-            {/* Support Info */}
-            <div className={`text-center text-xs ${
-              darkMode ? 'text-gray-400' : 'text-gray-500'
-            }`}>
-              <p>If this problem persists, please contact our support team.</p>
-              <p className="mt-1">
-                Error ID: {this.generateErrorId()}
-              </p>
+            <div className="text-center text-2xs text-fg-subtle pt-1">
+              <p>If this persists, contact support.</p>
+              <p className="mt-0.5 font-mono">Error ID: {this.generateErrorId()}</p>
             </div>
           </div>
         </div>
