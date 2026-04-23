@@ -1,14 +1,14 @@
 // Settings service for managing user preferences
 
+import { apiUrl } from '../lib/apiBase';
+
 export interface DarkModeSetting {
   darkMode: boolean;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-
 export const getDarkMode = async (): Promise<boolean> => {
   try {
-    const response = await fetch(`${API_URL}/api/settings/dark-mode`);
+    const response = await fetch(apiUrl('/api/settings/dark-mode'));
     if (response.ok) {
       const data = await response.json();
       return data.dark_mode;
@@ -24,7 +24,7 @@ export const getDarkMode = async (): Promise<boolean> => {
 
 export const setDarkMode = async (darkMode: boolean): Promise<void> => {
   try {
-    const response = await fetch(`${API_URL}/api/settings/dark-mode`, {
+    const response = await fetch(apiUrl('/api/settings/dark-mode'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

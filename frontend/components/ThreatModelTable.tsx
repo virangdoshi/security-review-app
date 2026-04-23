@@ -1,141 +1,121 @@
-'use client';
+'use client'
 
-import React from 'react';
-import { Shield, Skull, Lock, AlertTriangle, Eye, TrendingUp } from 'lucide-react';
+import React from 'react'
+import { Shield, Skull, Lock, AlertTriangle, Eye, TrendingUp, type LucideIcon } from 'lucide-react'
 
 interface Threat {
-  id?: string;
-  title?: string;
-  category: string;
-  description: string;
-  component?: string;
-  likelihood: string;
-  impact: string;
-  stride_category?: string;
-  owasp_category?: string;
-  cwe_id?: string;
-  mitre_technique?: string;
+  id?: string
+  title?: string
+  category: string
+  description: string
+  component?: string
+  likelihood: string
+  impact: string
+  stride_category?: string
+  owasp_category?: string
+  cwe_id?: string
+  mitre_technique?: string
 }
 
 interface ThreatModelTableProps {
-  threats: Threat[];
-  darkMode: boolean;
+  threats: Threat[]
+  /** Legacy prop, kept for callsite compatibility. Styling is now token-driven. */
+  darkMode?: boolean
 }
 
-export default function ThreatModelTable({ threats, darkMode }: ThreatModelTableProps) {
-  const getStrideIcon = (category: string) => {
-    const icons: Record<string, any> = {
-      'Spoofing': Shield,
-      'Tampering': AlertTriangle,
-      'Repudiation': Eye,
-      'Information Disclosure': Lock,
-      'Denial of Service': Skull,
-      'Elevation of Privilege': TrendingUp
-    };
-    return icons[category] || Shield;
-  };
+function strideIcon(category: string): LucideIcon {
+  const icons: Record<string, LucideIcon> = {
+    Spoofing: Shield,
+    Tampering: AlertTriangle,
+    Repudiation: Eye,
+    'Information Disclosure': Lock,
+    'Denial of Service': Skull,
+    'Elevation of Privilege': TrendingUp,
+  }
+  return icons[category] || Shield
+}
 
-  const getLikelihoodColor = (likelihood: string) => {
-    const lower = likelihood.toLowerCase();
-    if (lower.includes('high') || lower.includes('very_high')) return darkMode ? 'text-red-400' : 'text-red-600';
-    if (lower.includes('medium')) return darkMode ? 'text-yellow-400' : 'text-yellow-600';
-    return darkMode ? 'text-green-400' : 'text-green-600';
-  };
+function likelihoodBadge(likelihood: string) {
+  const l = likelihood?.toLowerCase() || ''
+  if (l.includes('very_high') || l.includes('high')) return 'badge-bad'
+  if (l.includes('medium')) return 'badge-warn'
+  return 'badge-ok'
+}
 
-  const getImpactColor = (impact: string) => {
-    const lower = impact.toLowerCase();
-    if (lower.includes('high') || lower.includes('very_high')) return darkMode ? 'text-red-400' : 'text-red-600';
-    if (lower.includes('medium')) return darkMode ? 'text-orange-400' : 'text-orange-600';
-    return darkMode ? 'text-blue-400' : 'text-blue-600';
-  };
+function impactBadge(impact: string) {
+  const l = impact?.toLowerCase() || ''
+  if (l.includes('very_high') || l.includes('high')) return 'badge-bad'
+  if (l.includes('medium')) return 'badge-warn'
+  return 'badge-accent'
+}
 
+export default function ThreatModelTable({ threats }: ThreatModelTableProps) {
   return (
-    <div className={`rounded-lg border overflow-hidden ${darkMode ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-slate-200'}`}>
+    <div className="panel overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className={`${darkMode ? 'bg-zinc-800/50' : 'bg-slate-50'}`}>
+        <table className="data-table">
+          <thead>
             <tr>
-              <th className={`px-4 py-3 text-left font-semibold ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                STRIDE Category
-              </th>
-              <th className={`px-4 py-3 text-left font-semibold ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                Threat
-              </th>
-              <th className={`px-4 py-3 text-left font-semibold ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                Component
-              </th>
-              <th className={`px-4 py-3 text-left font-semibold ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                Likelihood
-              </th>
-              <th className={`px-4 py-3 text-left font-semibold ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                Impact
-              </th>
-              <th className={`px-4 py-3 text-left font-semibold ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
-                Mappings
-              </th>
+              <th>STRIDE</th>
+              <th>Threat</th>
+              <th>Component</th>
+              <th>Likelihood</th>
+              <th>Impact</th>
+              <th>Mappings</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-800">
+          <tbody>
             {threats.map((threat, index) => {
-              const Icon = getStrideIcon(threat.stride_category || threat.category);
+              const Icon = strideIcon(threat.stride_category || threat.category)
               return (
-                <tr
-                  key={threat.id || index}
-                  className={`transition-colors ${darkMode ? 'hover:bg-zinc-800/30' : 'hover:bg-slate-50'}`}
-                >
-                  <td className="px-4 py-3">
+                <tr key={threat.id || index}>
+                  <td>
                     <div className="flex items-center gap-2">
-                      <Icon size={16} className={darkMode ? 'text-zinc-400' : 'text-slate-500'} />
-                      <span className={`font-medium ${darkMode ? 'text-zinc-300' : 'text-slate-700'}`}>
+                      <Icon size={14} className="text-fg-subtle" />
+                      <span className="font-medium text-fg">
                         {threat.stride_category || threat.category}
                       </span>
                     </div>
                   </td>
-                  <td className="px-4 py-3">
-                    <div className={`${darkMode ? 'text-zinc-400' : 'text-slate-600'}`}>
-                      {threat.title || threat.description.substring(0, 60) + '...'}
+                  <td>
+                    <div className="text-fg-muted max-w-md">
+                      {threat.title || threat.description.substring(0, 60) + '…'}
                     </div>
                   </td>
-                  <td className="px-4 py-3">
-                    <span className={`text-xs px-2 py-1 rounded font-mono ${darkMode ? 'bg-zinc-800 text-zinc-400' : 'bg-slate-100 text-slate-600'}`}>
+                  <td>
+                    <span className="badge badge-neutral font-mono">
                       {threat.component || 'N/A'}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <span className={`font-semibold ${getLikelihoodColor(threat.likelihood)}`}>
+                  <td>
+                    <span className={`badge ${likelihoodBadge(threat.likelihood)}`}>
                       {threat.likelihood}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <span className={`font-semibold ${getImpactColor(threat.impact)}`}>
+                  <td>
+                    <span className={`badge ${impactBadge(threat.impact)}`}>
                       {threat.impact}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
+                  <td>
                     <div className="flex flex-wrap gap-1">
                       {threat.owasp_category && (
-                        <span className={`text-xs px-2 py-0.5 rounded ${darkMode ? 'bg-purple-500/20 text-purple-400' : 'bg-purple-100 text-purple-700'}`}>
-                          OWASP
-                        </span>
+                        <span className="badge badge-accent">OWASP</span>
                       )}
                       {threat.cwe_id && (
-                        <span className={`text-xs px-2 py-0.5 rounded font-mono ${darkMode ? 'bg-blue-500/20 text-blue-400' : 'bg-blue-100 text-blue-700'}`}>
-                          {threat.cwe_id}
-                        </span>
+                        <span className="badge badge-accent font-mono">{threat.cwe_id}</span>
                       )}
                       {threat.mitre_technique && (
-                        <span className={`text-xs px-2 py-0.5 rounded font-mono ${darkMode ? 'bg-red-500/20 text-red-400' : 'bg-red-100 text-red-700'}`}>
-                          {threat.mitre_technique}
-                        </span>
+                        <span className="badge badge-bad font-mono">{threat.mitre_technique}</span>
                       )}
                     </div>
                   </td>
                 </tr>
-              );
+              )
             })}
           </tbody>
         </table>
       </div>
     </div>
-  );
+  )
 }

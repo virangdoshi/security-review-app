@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { 
+import {
   ShieldCheckIcon,
   DocumentTextIcon,
   ChartBarIcon,
@@ -13,91 +13,63 @@ import {
   EyeIcon,
   Bars3Icon,
   XMarkIcon,
-  QuestionMarkCircleIcon
+  QuestionMarkCircleIcon,
+  ChevronDoubleLeftIcon,
+  ChevronDoubleRightIcon,
+  Squares2X2Icon,
 } from '@heroicons/react/24/outline'
-import { useDarkMode } from '@/contexts/DarkModeContext'
 import { useNavigation } from '@/contexts/NavigationContext'
 
-interface NavItem {
+type NavItem = {
   id: string
   label: string
   href: string
   icon: React.ComponentType<{ className?: string }>
-  badge?: number
-  description?: string
+  badge?: string | number
+  dotClass?: string
 }
 
-const navigationItems: NavItem[] = [
+type NavSection = {
+  id: string
+  label: string
+  items: NavItem[]
+}
+
+const navSections: NavSection[] = [
   {
-    id: 'dashboard',
-    label: 'Dashboard',
-    href: '/',
-    icon: ShieldCheckIcon,
-    description: 'Security overview and stats'
-  },
-  {
-    id: 'analysis',
-    label: 'Start a security review',
-    href: '/documents',
-    icon: ChartBarIcon,
-    description: 'Provide a document for review'
-  },
-  {
-    id: 'documents-list',
-    label: 'Documents',
-    href: '/documents/indexed',
-    icon: DocumentTextIcon,
-    description: 'Browse and manage your documents'
-  },
-  {
-    id: 'upload',
-    label: 'Upload',
-    href: '/upload',
-    icon: ArrowUpTrayIcon,
-    description: 'Upload new documents'
-  },
-  {
-    id: 'search',
-    label: 'Search',
-    href: '/search',
-    icon: MagnifyingGlassIcon,
-    description: 'Search documents'
-  },
-  {
-    id: 'integrations',
-    label: 'Integrations',
-    href: '/integrations',
-    icon: LinkIcon,
-    description: 'Connected services'
+    id: 'overview',
+    label: 'Overview',
+    items: [
+      { id: 'dashboard', label: 'Dashboard', href: '/', icon: Squares2X2Icon },
+      { id: 'metrics', label: 'Metrics', href: '/metrics', icon: ChartBarIcon },
+    ],
   },
   {
     id: 'reviews',
-    label: 'Previous Reviews',
-    href: '/reviews',
-    icon: EyeIcon,
-    description: 'Security reviews'
+    label: 'Reviews',
+    items: [
+      { id: 'analysis', label: 'New review', href: '/documents', icon: ShieldCheckIcon },
+      { id: 'documents-list', label: 'Documents', href: '/documents/indexed', icon: DocumentTextIcon },
+      { id: 'upload', label: 'Upload', href: '/upload', icon: ArrowUpTrayIcon },
+      { id: 'reviews', label: 'History', href: '/reviews', icon: EyeIcon },
+    ],
   },
   {
-    id: 'metrics',
-    label: 'Metrics',
-    href: '/metrics',
-    icon: ChartBarIcon,
-    description: 'Performance metrics'
+    id: 'knowledge',
+    label: 'Knowledge',
+    items: [
+      { id: 'search', label: 'Search', href: '/search', icon: MagnifyingGlassIcon },
+      { id: 'integrations', label: 'Integrations', href: '/integrations', icon: LinkIcon, dotClass: 'sev-dot-ok' },
+    ],
   },
   {
-    id: 'settings',
-    label: 'Settings',
-    href: '/settings',
-    icon: Cog6ToothIcon,
-    description: 'Application settings'
+    id: 'system',
+    label: 'System',
+    items: [
+      { id: 'settings', label: 'Settings', href: '/settings', icon: Cog6ToothIcon },
+      { id: 'help', label: 'Help', href: '/help', icon: QuestionMarkCircleIcon },
+    ],
   },
-  {
-    id: 'help',
-    label: 'Help',
-    href: '/help',
-    icon: QuestionMarkCircleIcon,
-    description: 'Documentation and support'
-  }
 ]
 
 interface SidebarNavigationProps {
@@ -106,180 +78,149 @@ interface SidebarNavigationProps {
 
 export default function SidebarNavigation({ className = '' }: SidebarNavigationProps) {
   const router = useRouter()
-  const { darkMode } = useDarkMode()
   const { isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen, activeItem } = useNavigation()
   const [mounted, setMounted] = useState(false)
 
-  useEffect(() => {
-    setMounted(true)
-  }, [])
+  useEffect(() => setMounted(true), [])
 
   const handleNavigation = (href: string) => {
     router.push(href)
     setIsMobileOpen(false)
   }
 
-  const NavItemComponent = ({ item }: { item: NavItem }) => {
+  const Row = ({ item }: { item: NavItem }) => {
     const isActive = activeItem === item.id
     const Icon = item.icon
-
     return (
       <button
         onClick={() => handleNavigation(item.href)}
-        className={`w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 group ${
-          isActive
-            ? darkMode
-              ? 'bg-primary-600/20 text-primary-400 border-l-3 border-primary-400'
-              : 'bg-primary-50 text-primary-600 border-l-3 border-primary-600'
-            : darkMode
-            ? 'text-gray-300 hover:bg-gray-700/50 hover:text-white'
-            : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
-        }`}
+        className={`nav-item ${isActive ? 'is-active' : ''} ${isCollapsed ? 'justify-center !px-0' : ''}`}
         title={isCollapsed ? item.label : undefined}
       >
-        <Icon className={`flex-shrink-0 w-5 h-5 ${isActive ? 'text-primary-500' : ''}`} />
-        
+        <Icon className="w-[18px] h-[18px] flex-shrink-0" />
         {!isCollapsed && (
-          <div className="ml-3 flex-1 text-left">
-            <div className="font-medium">{item.label}</div>
-            {!isCollapsed && item.description && (
-              <div className={`text-xs mt-0.5 ${isActive ? 'text-primary-400' : darkMode ? 'text-gray-500' : 'text-gray-500'}`}>
-                {item.description}
-              </div>
+          <>
+            <span className="flex-1 text-left truncate">{item.label}</span>
+            {item.dotClass && <span className={`sev-dot ${item.dotClass}`} />}
+            {item.badge != null && (
+              <span className="badge badge-neutral !py-0">{item.badge}</span>
             )}
-          </div>
-        )}
-        
-        {item.badge && !isCollapsed && (
-          <span className={`ml-auto inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-            isActive
-              ? 'bg-primary-500 text-white'
-              : darkMode
-              ? 'bg-gray-600 text-gray-200'
-              : 'bg-gray-200 text-gray-600'
-          }`}>
-            {item.badge}
-          </span>
+          </>
         )}
       </button>
     )
   }
 
-  const sidebarContent = (
-    <div className={`flex flex-col h-full ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} border-r ${className}`}>
-      {/* Logo and Brand */}
-      <div className={`flex items-center justify-between p-4 border-b ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-        <div className={`flex items-center min-w-0 flex-1 ${isCollapsed ? 'justify-center' : ''}`}>
-          <ShieldCheckIcon className={`h-6 w-6 lg:h-7 lg:w-7 ${darkMode ? 'text-primary-400' : 'text-primary-600'} flex-shrink-0`} />
+  const shell = (
+    <div className={`flex flex-col h-full bg-panel border-r border-border ${className}`}>
+      {/* Brand */}
+      <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} h-12 px-3 border-b border-border`}>
+        <div className={`flex items-center gap-2 min-w-0 ${isCollapsed ? 'justify-center' : ''}`}>
+          <div
+            className="h-6 w-6 flex items-center justify-center rounded"
+            style={{ background: 'rgb(var(--accent) / 0.15)', color: 'rgb(var(--accent))' }}
+          >
+            <ShieldCheckIcon className="w-4 h-4" />
+          </div>
           {!isCollapsed && (
-            <h1 className={`ml-2 text-lg font-semibold ${darkMode ? 'text-white' : 'text-gray-900'} truncate`}>
-              Security Review
-            </h1>
+            <div className="flex flex-col min-w-0">
+              <span className="text-sm font-semibold text-fg truncate leading-tight">SecReview</span>
+              <span className="text-2xs text-fg-subtle leading-tight">AI Assistant</span>
+            </div>
           )}
         </div>
-        
-        {/* Desktop Collapse Toggle */}
-        <button
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          className={`hidden lg:flex p-1.5 rounded-lg transition-colors duration-200 ${
-            darkMode 
-              ? 'hover:bg-gray-700 text-gray-400 hover:text-gray-300' 
-              : 'hover:bg-gray-100 text-gray-500 hover:text-gray-700'
-          }`}
-          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          <Bars3Icon className="w-4 h-4" />
-        </button>
-        
-        {/* Mobile Close Toggle */}
+
+        {!isCollapsed && (
+          <button
+            onClick={() => setIsCollapsed(true)}
+            className="hidden lg:flex btn btn-ghost !p-1 h-6 w-6 !min-h-0"
+            aria-label="Collapse sidebar"
+          >
+            <ChevronDoubleLeftIcon className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         <button
           onClick={() => setIsMobileOpen(false)}
-          className={`lg:hidden p-1.5 rounded-lg transition-colors duration-200 ${
-            darkMode 
-              ? 'hover:bg-gray-700 text-gray-400 hover:text-gray-300' 
-              : 'hover:bg-gray-100 text-gray-500 hover:text-gray-700'
-          }`}
-          title="Close menu"
+          className="lg:hidden btn btn-ghost !p-1 h-6 w-6 !min-h-0"
+          aria-label="Close menu"
         >
           <XMarkIcon className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Navigation Items */}
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        {navigationItems.map((item) => (
-          <NavItemComponent key={item.id} item={item} />
+      {/* Navigation */}
+      <nav className={`flex-1 overflow-y-auto ${isCollapsed ? 'px-2 py-3' : 'px-3 py-3'}`}>
+        {navSections.map((section) => (
+          <div key={section.id} className="mb-1">
+            {!isCollapsed && <div className="nav-section-label">{section.label}</div>}
+            <div className="space-y-0.5 mt-1">
+              {section.items.map((item) => (
+                <Row key={item.id} item={item} />
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
 
-      {/* Bottom Section */}
-      <div className={`p-3 border-t ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-        <button
-          onClick={() => handleNavigation('/settings')}
-          className={`w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 ${
-            darkMode
-              ? 'text-gray-300 hover:bg-gray-700/50 hover:text-white'
-              : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
-          }`}
-          title={isCollapsed ? 'Settings' : undefined}
-        >
-          <Cog6ToothIcon className="flex-shrink-0 w-5 h-5" />
-          {!isCollapsed && (
-            <span className="ml-3">Settings</span>
-          )}
-        </button>
-        
-        <button
-          onClick={() => handleNavigation('/help')}
-          className={`w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-lg transition-all duration-200 ${
-            darkMode
-              ? 'text-gray-300 hover:bg-gray-700/50 hover:text-white'
-              : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
-          }`}
-          title={isCollapsed ? 'Help' : undefined}
-        >
-          <QuestionMarkCircleIcon className="flex-shrink-0 w-5 h-5" />
-          {!isCollapsed && (
-            <span className="ml-3">Help</span>
-          )}
-        </button>
+      {/* Footer: collapse toggle (when collapsed) + tiny status */}
+      <div className={`border-t border-border ${isCollapsed ? 'p-2' : 'p-3'}`}>
+        {isCollapsed ? (
+          <button
+            onClick={() => setIsCollapsed(false)}
+            className="btn btn-ghost w-full !px-0 h-7"
+            aria-label="Expand sidebar"
+          >
+            <ChevronDoubleRightIcon className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <div className="flex items-center justify-between text-2xs text-fg-subtle">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="sev-dot sev-dot-ok" />
+              Backend online
+            </span>
+            <span className="font-mono">v1.0</span>
+          </div>
+        )}
       </div>
     </div>
   )
 
   return (
     <>
-      {/* Mobile Overlay */}
       {isMobileOpen && (
-        <div 
+        <div
           className="fixed inset-0 bg-black/50 z-40 lg:hidden"
           onClick={() => setIsMobileOpen(false)}
         />
       )}
 
-      {/* Mobile Sidebar */}
-      <div className={`fixed inset-y-0 left-0 z-50 w-64 transform transition-transform duration-300 ease-in-out lg:hidden ${
-        isMobileOpen ? 'translate-x-0' : '-translate-x-full'
-      }`}>
-        {sidebarContent}
+      {/* Mobile */}
+      <div
+        className={`fixed inset-y-0 left-0 z-50 w-60 transform transition-transform duration-200 ease-out lg:hidden ${
+          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        {shell}
       </div>
 
-      {/* Desktop Sidebar */}
-      <div className={`hidden lg:flex lg:flex-shrink-0 ${isCollapsed ? 'lg:w-16' : 'lg:w-64'} transition-all duration-300`}>
-        {sidebarContent}
+      {/* Desktop */}
+      <div
+        className={`hidden lg:flex lg:flex-shrink-0 transition-[width] duration-200 ${
+          isCollapsed ? 'lg:w-14' : 'lg:w-56'
+        }`}
+      >
+        {shell}
       </div>
 
-      {/* Mobile Menu Button */}
+      {/* Mobile FAB */}
       <button
         onClick={() => setIsMobileOpen(true)}
-        className={`lg:hidden fixed bottom-4 right-4 p-3 rounded-full shadow-lg z-30 transition-all duration-200 ${
-          darkMode 
-            ? 'bg-primary-600 text-white hover:bg-primary-700' 
-            : 'bg-primary-500 text-white hover:bg-primary-600'
-        }`}
-        title="Open menu"
+        className="lg:hidden fixed bottom-4 right-4 h-10 w-10 rounded-md shadow-pop z-30 flex items-center justify-center"
+        style={{ background: 'rgb(var(--accent-hi))', color: '#fff' }}
+        aria-label="Open menu"
       >
-        <Bars3Icon className="w-6 h-6" />
+        <Bars3Icon className="w-5 h-5" />
       </button>
     </>
   )
