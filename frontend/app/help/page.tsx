@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { 
+import {
   BookOpenIcon,
   QuestionMarkCircleIcon,
   ChatBubbleLeftRightIcon,
@@ -10,11 +10,17 @@ import {
   Cog6ToothIcon,
   ArrowTopRightOnSquareIcon,
   EnvelopeIcon,
-  PhoneIcon
+  MagnifyingGlassIcon,
+  ChevronDownIcon,
 } from '@heroicons/react/24/outline'
-import { useDarkMode } from '@/contexts/DarkModeContext'
-import Header from '@/components/Header'
-import SidebarNavigation from '@/components/SidebarNavigation'
+import PageShell from '@/components/PageShell'
+
+interface HelpItem {
+  title: string
+  description: string
+  action?: string
+  external?: boolean
+}
 
 interface HelpCategory {
   id: string
@@ -24,368 +30,212 @@ interface HelpCategory {
   items: HelpItem[]
 }
 
-interface HelpItem {
-  title: string
-  description: string
-  action?: string
-  external?: boolean
-}
-
 const helpCategories: HelpCategory[] = [
   {
     id: 'getting-started',
-    title: 'Getting Started',
-    description: 'Learn the basics of Security Design Review Assistant',
+    title: 'Getting started',
+    description: 'Learn the basics',
     icon: BookOpenIcon,
     items: [
-      {
-        title: 'Quick Start Guide',
-        description: 'Get up and running in 5 minutes with our step-by-step guide',
-        action: '/docs/QUICK_START.md'
-      },
-      {
-        title: 'First Security Review',
-        description: 'Learn how to perform your first security analysis',
-        action: '/documents'
-      },
-      {
-        title: 'Understanding the Dashboard',
-        description: 'Tour the main dashboard and key features',
-        action: '/'
-      },
-      {
-        title: 'Upload Documents',
-        description: 'How to upload and prepare documents for analysis',
-        action: '/documents'
-      }
-    ]
+      { title: 'Quick start guide',       description: 'Up and running in 5 minutes',        action: '/docs/QUICK_START.md' },
+      { title: 'First security review',   description: 'Perform your first analysis',        action: '/documents' },
+      { title: 'Dashboard tour',          description: 'Key features and navigation',        action: '/' },
+      { title: 'Upload documents',        description: 'Prepare documents for analysis',     action: '/documents' },
+    ],
   },
   {
     id: 'features',
-    title: 'Features & Functionality',
-    description: 'Explore the powerful features of our platform',
+    title: 'Features & functionality',
+    description: 'Explore the platform',
     icon: ShieldCheckIcon,
     items: [
-      {
-        title: 'Security Analysis',
-        description: 'Comprehensive threat modeling and security analysis',
-        action: '/documents'
-      },
-      {
-        title: 'AI assistant (StackAI)',
-        description: 'Primary security assistant — embedded chat and full assistant page',
-        action: '/managed-chat'
-      },
-      {
-        title: 'Document Search',
-        description: 'Search through your analyzed documents',
-        action: '/documents'
-      },
-      {
-        title: 'Integration Setup',
-        description: 'Connect Confluence, Notion, and other services',
-        action: '/integrations'
-      },
-      {
-        title: 'Custom Knowledge Sources',
-        description: 'Add your own security standards and policies',
-        action: '/settings'
-      }
-    ]
+      { title: 'Security analysis',     description: 'Threat modeling + findings',      action: '/documents' },
+      { title: 'AI assistant',          description: 'Embedded chat + full page',       action: '/managed-chat' },
+      { title: 'Document search',       description: 'Search analyzed documents',       action: '/documents' },
+      { title: 'Integration setup',     description: 'Confluence, Notion, SharePoint', action: '/integrations' },
+      { title: 'Custom knowledge',      description: 'Add your own standards',          action: '/settings' },
+    ],
   },
   {
     id: 'documentation',
     title: 'Documentation',
-    description: 'Comprehensive documentation and guides',
+    description: 'Guides and references',
     icon: DocumentTextIcon,
     items: [
-      {
-        title: 'User Guide',
-        description: 'Complete user manual and feature documentation',
-        action: '/docs/USER_GUIDE.md'
-      },
-      {
-        title: 'API Reference',
-        description: 'REST API documentation for developers',
-        action: '/docs/API_REFERENCE.md'
-      },
-      {
-        title: 'Security Analysis Guide',
-        description: 'Understanding security analysis features',
-        action: '/docs/SECURITY_ANALYSIS_GUIDE.md'
-      },
-      {
-        title: 'Integration Guides',
-        description: 'Setup guides for external integrations',
-        action: '/docs/KNOWLEDGE_BASE_SETUP.md'
-      }
-    ]
+      { title: 'User guide',               description: 'Complete product manual',         action: '/docs/USER_GUIDE.md' },
+      { title: 'API reference',            description: 'REST API for developers',         action: '/docs/API_REFERENCE.md' },
+      { title: 'Security analysis guide',  description: 'How the analysis works',          action: '/docs/SECURITY_ANALYSIS_GUIDE.md' },
+      { title: 'Integration guides',       description: 'Setup guides for integrations',   action: '/docs/KNOWLEDGE_BASE_SETUP.md' },
+    ],
   },
   {
     id: 'troubleshooting',
-    title: 'Troubleshooting & Support',
-    description: 'Get help with common issues and contact support',
+    title: 'Troubleshooting & support',
+    description: 'Common issues and contact',
     icon: ChatBubbleLeftRightIcon,
     items: [
-      {
-        title: 'FAQ',
-        description: 'Frequently asked questions and answers',
-        action: '/docs/FAQ.md'
-      },
-      {
-        title: 'Common Issues',
-        description: 'Solutions to common problems and errors',
-        action: '/docs/TROUBLESHOOTING.md'
-      },
-      {
-        title: 'Contact Support',
-        description: 'Get help from our support team',
-        action: 'mailto:support@securityreview.com'
-      },
-      {
-        title: 'Report a Bug',
-        description: 'Report bugs or request new features',
-        action: 'mailto:dev@securityreview.com'
-      }
-    ]
-  }
+      { title: 'FAQ',              description: 'Frequently asked questions',    action: '/docs/FAQ.md' },
+      { title: 'Common issues',    description: 'Solutions to common problems',  action: '/docs/TROUBLESHOOTING.md' },
+      { title: 'Contact support',  description: 'Email our support team',        action: 'mailto:support@securityreview.com' },
+      { title: 'Report a bug',     description: 'File bugs and requests',        action: 'mailto:dev@securityreview.com' },
+    ],
+  },
 ]
 
 const quickActions = [
-  {
-    title: 'Start New Analysis',
-    description: 'Begin a security review of your document',
-    action: '/documents',
-    icon: ShieldCheckIcon
-  },
-  {
-    title: 'View Documentation',
-    description: 'Read the complete user guide',
-    action: '/docs/USER_GUIDE.md',
-    icon: BookOpenIcon
-  },
-  {
-    title: 'AI assistant',
-    description: 'Open the primary StackAI security assistant',
-    action: '/managed-chat',
-    icon: ChatBubbleLeftRightIcon
-  },
-  {
-    title: 'Configure Settings',
-    description: 'Manage your preferences and integrations',
-    action: '/settings',
-    icon: Cog6ToothIcon
-  }
+  { title: 'New security review', description: 'Analyze a document',            action: '/documents',       icon: ShieldCheckIcon },
+  { title: 'User guide',          description: 'Read the documentation',         action: '/docs/USER_GUIDE.md', icon: BookOpenIcon },
+  { title: 'AI assistant',        description: 'Open the chat assistant',        action: '/managed-chat',    icon: ChatBubbleLeftRightIcon },
+  { title: 'Settings',            description: 'Manage preferences',             action: '/settings',        icon: Cog6ToothIcon },
 ]
 
-export default function HelpPage() {
-  const { darkMode } = useDarkMode()
-  const [expandedCategory, setExpandedCategory] = useState<string | null>('getting-started')
-  const [searchQuery, setSearchQuery] = useState('')
-
-  const handleAction = (action: string, external?: boolean) => {
-    if (external || action.startsWith('mailto:') || action.startsWith('http')) {
-      window.open(action, '_blank')
-    } else if (action.startsWith('/docs/')) {
-      // For documentation links, open in new tab
-      window.open(action, '_blank')
-    } else {
-      // For internal navigation, use Next.js router
-      window.location.href = action
-    }
+function openAction(action: string, external?: boolean) {
+  if (external || action.startsWith('mailto:') || action.startsWith('http')) {
+    window.open(action, '_blank')
+  } else if (action.startsWith('/docs/')) {
+    window.open(action, '_blank')
+  } else {
+    window.location.href = action
   }
+}
 
-  const filteredCategories = helpCategories.map(category => ({
-    ...category,
-    items: category.items.filter(item =>
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.description.toLowerCase().includes(searchQuery.toLowerCase())
+export default function HelpPage() {
+  const [expanded, setExpanded] = useState<string | null>('getting-started')
+  const [query, setQuery] = useState('')
+
+  const filtered = helpCategories
+    .map((c) => ({
+      ...c,
+      items: c.items.filter(
+        (i) =>
+          i.title.toLowerCase().includes(query.toLowerCase()) ||
+          i.description.toLowerCase().includes(query.toLowerCase())
+      ),
+    }))
+    .filter(
+      (c) =>
+        c.title.toLowerCase().includes(query.toLowerCase()) ||
+        c.description.toLowerCase().includes(query.toLowerCase()) ||
+        c.items.length > 0
     )
-  })).filter(category =>
-    category.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    category.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    category.items.length > 0
-  )
 
   return (
-    <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'}`}>
-      <div className="flex h-screen overflow-hidden">
-        <SidebarNavigation />
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <Header />
-          <div className="flex-1 overflow-y-auto">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-              <div className="mb-8">
-                <div className="flex items-center space-x-3 mb-4">
-                  <QuestionMarkCircleIcon className={`w-8 h-8 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
-                  <h1 className={`text-3xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                    Help & Support
-                  </h1>
-                </div>
-                <p className={`text-lg ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
-                  Find answers to your questions and learn how to make the most of Security Design Review Assistant
-                </p>
-              </div>
-              <div className="mb-8">
-                <div className="relative max-w-md">
-                  <input
-                    type="text"
-                    placeholder="Search for help..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className={`w-full px-4 py-2 pl-10 rounded-lg border ${
-                      darkMode 
-                        ? 'bg-gray-800 border-gray-700 text-white placeholder-gray-400' 
-                        : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
-                    } focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent`}
-                  />
-                  <QuestionMarkCircleIcon className={`absolute left-3 top-2.5 w-5 h-5 ${darkMode ? 'text-gray-400' : 'text-gray-400'}`} />
-                </div>
-              </div>
-              <div className="mb-8">
-                <h2 className={`text-xl font-semibold mb-4 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                  Quick Actions
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {quickActions.map((action) => {
-                    const Icon = action.icon
-                    return (
-                      <button
-                        key={action.title}
-                        onClick={() => handleAction(action.action)}
-                        className={`p-4 rounded-lg border text-left transition-all duration-200 ${
-                          darkMode
-                            ? 'bg-gray-800 border-gray-700 hover:bg-gray-700 hover:border-primary-500'
-                            : 'bg-white border-gray-200 hover:bg-gray-50 hover:border-primary-300'
-                        }`}
-                      >
-                        <Icon className={`w-6 h-6 mb-2 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
-                        <h3 className={`font-medium mb-1 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                          {action.title}
-                        </h3>
-                        <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                          {action.description}
-                        </p>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-              <div className="space-y-6">
-                <h2 className={`text-xl font-semibold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                  Help Categories
-                </h2>
-                {filteredCategories.map((category) => {
-            const Icon = category.icon
-            const isExpanded = expandedCategory === category.id
-            
+    <PageShell
+      crumbs={[{ label: 'System' }, { label: 'Help' }]}
+      title="Help & support"
+      description="Find answers and learn how to get the most out of the platform."
+      maxWidth={1100}
+    >
+      {/* Search */}
+      <div className="relative max-w-md">
+        <MagnifyingGlassIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-subtle" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search for help…"
+          className="input !pl-9 h-9"
+        />
+      </div>
+
+      {/* Quick actions */}
+      <div>
+        <div className="text-2xs font-semibold uppercase tracking-wider text-fg-muted mb-2">
+          Quick actions
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {quickActions.map((a) => {
+            const Icon = a.icon
             return (
-              <div
-                key={category.id}
-                className={`rounded-lg border overflow-hidden ${
-                  darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
-                }`}
+              <button
+                key={a.title}
+                onClick={() => openAction(a.action)}
+                className="panel text-left p-3 hover:border-border-strong transition-colors"
               >
-                <button
-                  onClick={() => setExpandedCategory(isExpanded ? null : category.id)}
-                  className={`w-full px-6 py-4 flex items-center justify-between text-left transition-colors ${
-                    darkMode ? 'hover:bg-gray-700' : 'hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="flex items-center space-x-3">
-                    <Icon className={`w-6 h-6 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
-                    <div>
-                      <h3 className={`font-semibold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                        {category.title}
-                      </h3>
-                      <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                        {category.description}
-                      </p>
-                    </div>
-                  </div>
-                  <div className={`transform transition-transform duration-200 ${
-                    isExpanded ? 'rotate-180' : ''
-                  }`}>
-                    <svg className={`w-5 h-5 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                    </svg>
-                  </div>
-                </button>
-                
-                {isExpanded && (
-                  <div className={`px-6 pb-4 space-y-3 ${darkMode ? 'border-gray-700' : 'border-gray-200'} border-t`}>
-                    {category.items.map((item, index) => (
-                      <div
-                        key={index}
-                        className={`p-3 rounded-lg border cursor-pointer transition-all duration-200 ${
-                          darkMode
-                            ? 'bg-gray-700/50 border-gray-600 hover:bg-gray-700'
-                            : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
-                        }`}
-                        onClick={() => item.action && handleAction(item.action, item.external)}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex-1">
-                            <h4 className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                              {item.title}
-                            </h4>
-                            <p className={`text-sm mt-1 ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                              {item.description}
-                            </p>
-                          </div>
-                          {(item.external || item.action?.startsWith('mailto:') || item.action?.startsWith('http')) && (
-                            <ArrowTopRightOnSquareIcon className={`w-4 h-4 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} />
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-                )
-              })}
-              </div>
-              <div className={`mt-8 p-6 rounded-lg border ${
-                darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
-              }`}>
-                <div className="flex items-center space-x-3 mb-4">
-                  <ChatBubbleLeftRightIcon className={`w-6 h-6 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
-                  <h3 className={`text-lg font-semibold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                    Still need help?
-                  </h3>
-                </div>
-                <p className={`mb-4 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
-                  Can't find what you're looking for? Our support team is here to help.
-                </p>
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <button
-                    onClick={() => handleAction('mailto:support@securityreview.com')}
-                    className={`flex items-center justify-center space-x-2 px-4 py-2 rounded-lg transition-colors ${
-                      darkMode
-                        ? 'bg-primary-600 text-white hover:bg-primary-700'
-                        : 'bg-primary-500 text-white hover:bg-primary-600'
-                    }`}
-                  >
-                    <EnvelopeIcon className="w-4 h-4" />
-                    <span>Email Support</span>
-                  </button>
-                  <button
-                    onClick={() => handleAction('/managed-chat')}
-                    className={`flex items-center justify-center space-x-2 px-4 py-2 rounded-lg border transition-colors ${
-                      darkMode
-                        ? 'border-gray-600 text-gray-300 hover:bg-gray-700'
-                        : 'border-gray-300 text-gray-700 hover:bg-gray-50'
-                    }`}
-                  >
-                    <ChatBubbleLeftRightIcon className="w-4 h-4" />
-                    <span>Open AI assistant</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+                <Icon className="w-4 h-4 text-[rgb(var(--accent))] mb-2" />
+                <div className="text-sm font-medium text-fg">{a.title}</div>
+                <div className="text-xs text-fg-muted mt-0.5">{a.description}</div>
+              </button>
+            )
+          })}
         </div>
       </div>
-    </div>
+
+      {/* Categories */}
+      <div>
+        <div className="text-2xs font-semibold uppercase tracking-wider text-fg-muted mb-2">
+          Help categories
+        </div>
+        <div className="space-y-2">
+          {filtered.map((c) => {
+            const Icon = c.icon
+            const isOpen = expanded === c.id
+            return (
+              <div key={c.id} className="panel">
+                <button
+                  onClick={() => setExpanded(isOpen ? null : c.id)}
+                  className="w-full panel-header !normal-case !tracking-normal !font-medium !text-sm !text-fg hover:bg-panel transition-colors"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Icon className="w-4 h-4 text-[rgb(var(--accent))]" />
+                    <span>{c.title}</span>
+                    <span className="text-fg-subtle font-normal text-xs">{c.description}</span>
+                  </div>
+                  <ChevronDownIcon
+                    className={`w-3.5 h-3.5 text-fg-subtle transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {isOpen && (
+                  <ul className="divide-y divide-border">
+                    {c.items.map((item, i) => (
+                      <li
+                        key={i}
+                        className="flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer hover:bg-panel-2 transition-colors"
+                        onClick={() => item.action && openAction(item.action, item.external)}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-fg">{item.title}</div>
+                          <div className="text-xs text-fg-muted">{item.description}</div>
+                        </div>
+                        {(item.external ||
+                          item.action?.startsWith('mailto:') ||
+                          item.action?.startsWith('http')) && (
+                          <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 text-fg-subtle flex-shrink-0" />
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Still need help */}
+      <div className="panel p-5">
+        <div className="flex items-center gap-2 mb-2">
+          <ChatBubbleLeftRightIcon className="w-4 h-4 text-[rgb(var(--accent))]" />
+          <h3 className="text-sm font-semibold text-fg">Still need help?</h3>
+        </div>
+        <p className="text-xs text-fg-muted mb-3">
+          Can&apos;t find what you&apos;re looking for? Our support team is here to help.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => openAction('mailto:support@securityreview.com')}
+            className="btn btn-primary"
+          >
+            <EnvelopeIcon className="w-3.5 h-3.5" />
+            Email support
+          </button>
+          <button onClick={() => openAction('/managed-chat')} className="btn btn-secondary">
+            <ChatBubbleLeftRightIcon className="w-3.5 h-3.5" />
+            Open AI assistant
+          </button>
+        </div>
+      </div>
+    </PageShell>
   )
 }
