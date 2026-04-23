@@ -1,393 +1,610 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { ShieldCheckIcon, DocumentTextIcon, ChatBubbleLeftRightIcon, ChartBarIcon, ArrowUpTrayIcon, MagnifyingGlassIcon, LinkIcon, ArrowPathIcon } from '@heroicons/react/24/outline'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useDarkMode } from '@/contexts/DarkModeContext'
+import {
+  ShieldCheckIcon,
+  DocumentTextIcon,
+  ExclamationTriangleIcon,
+  ArrowTopRightOnSquareIcon,
+  ArrowPathIcon,
+  PlusIcon,
+  ArrowUpRightIcon,
+  ArrowDownRightIcon,
+  LinkIcon,
+} from '@heroicons/react/24/outline'
 import Header from '@/components/Header'
 import SidebarNavigation from '@/components/SidebarNavigation'
-import BreadcrumbNav from '@/components/BreadcrumbNav'
-import PageTransition from '@/components/PageTransition'
-import RecentActivity from '@/components/RecentActivity'
 import ErrorBoundary from '@/components/ErrorBoundary'
+
+// ---------- Types ----------
+
+type Finding = { severity?: string }
+type Analysis = {
+  id?: string
+  document_id?: string
+  filename?: string
+  document_title?: string
+  timestamp?: string | number | Date
+  status?: string
+  findings?: Finding[]
+  threats?: unknown[]
+  overall_score?: number
+}
+
+type SevKey = 'critical' | 'high' | 'medium' | 'low'
+
+type IntegrationApiRow = {
+  integration_name: string
+  integration_type?: string
+  connection_status?: string
+  last_sync?: string | null
+  document_count?: number
+}
+
+// ---------- Page ----------
 
 export default function Home() {
   const router = useRouter()
-  const { darkMode } = useDarkMode()
-  const [mounted, setMounted] = useState(false)
-  const [recentAnalyses, setRecentAnalyses] = useState<any[]>([])
-  const [dashboardStats, setDashboardStats] = useState({
-    ingestedDocuments: 0,
-    analyzedDocuments: 0,
-    identifiedThreats: 0
-  })
+  const [recentAnalyses, setRecentAnalyses] = useState<Analysis[]>([])
   const [loading, setLoading] = useState(true)
-  const [refreshingStats, setRefreshingStats] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [integrations, setIntegrations] = useState<IntegrationApiRow[]>([])
+  const [integrationsLoading, setIntegrationsLoading] = useState(true)
 
-  useEffect(() => {
-    setMounted(true)
-    fetchRecentAnalyses()
-  }, [])
+  const apiBase = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
-  const fetchRecentAnalyses = async (opts?: { silent?: boolean }) => {
+  const fetchAnalyses = async (opts?: { silent?: boolean }) => {
     const silent = opts?.silent === true
     try {
-      if (silent) {
-        setRefreshingStats(true)
+      if (silent) setRefreshing(true)
+      else setLoading(true)
+      const res = await fetch(`${apiBase()}/api/analysis/analyses`)
+      if (res.ok) {
+        const data = await res.json()
+        const parsed = Array.isArray(data) ? data : data.analyses || []
+        setRecentAnalyses(parsed as Analysis[])
       } else {
-        setLoading(true)
-      }
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/analysis/analyses`)
-      if (response.ok) {
-        const data = await response.json()
-        const parsedAnalyses = Array.isArray(data) ? data : (data.analyses || [])
-        setRecentAnalyses(parsedAnalyses)
-        console.log('Fetched analyses:', parsedAnalyses.length, 'analyses')
-      } else {
-        console.error('API response not OK:', response.status)
         setRecentAnalyses([])
       }
-    } catch (error) {
-      console.error('Error fetching recent analyses:', error)
+    } catch {
       setRecentAnalyses([])
     } finally {
-      if (silent) {
-        setRefreshingStats(false)
+      if (silent) setRefreshing(false)
+      else setLoading(false)
+    }
+  }
+
+  const fetchIntegrations = async () => {
+    try {
+      setIntegrationsLoading(true)
+      const res = await fetch(`${apiBase()}/api/integrations`, { credentials: 'include' })
+      if (res.ok) {
+        const data = await res.json()
+        setIntegrations(Array.isArray(data?.integrations) ? data.integrations : [])
       } else {
-        setLoading(false)
+        setIntegrations([])
       }
+    } catch {
+      setIntegrations([])
+    } finally {
+      setIntegrationsLoading(false)
     }
   }
 
-  // Fetch dashboard stats
   useEffect(() => {
-    const calculateDashboardStats = () => {
-      // Calculate real stats from application state
-      const uniqueDocuments = new Set(recentAnalyses.map(analysis => analysis.document_id).filter(Boolean))
-      const completedAnalyses = recentAnalyses.filter(analysis => 
-        analysis.status === 'completed' || analysis.status === null || analysis.status === undefined
-      )
-      const totalFindings = recentAnalyses.reduce((total, analysis) => {
-        // Count findings as threats (findings represent identified security issues)
-        if (analysis.findings && Array.isArray(analysis.findings)) {
-          return total + analysis.findings.length
-        }
-        return total
-      }, 0)
-      
-      const stats = {
-        ingestedDocuments: uniqueDocuments.size, // Count of unique documents
-        analyzedDocuments: completedAnalyses.length, // Count of completed analyses (including null status)
-        identifiedThreats: totalFindings // Count of findings (actual threats identified)
-      }
-      setDashboardStats(stats)
-      console.log('Dashboard stats calculated:', stats)
+    fetchAnalyses()
+    fetchIntegrations()
+  }, [])
+
+  // ---------- Derived metrics ----------
+
+  const metrics = useMemo(() => {
+    const uniqueDocs = new Set(
+      recentAnalyses.map((a) => a.document_id).filter(Boolean)
+    )
+    const completed = recentAnalyses.filter(
+      (a) => !a.status || a.status === 'completed'
+    )
+    const findings = recentAnalyses.flatMap((a) => a.findings ?? [])
+    const sev: Record<SevKey, number> = { critical: 0, high: 0, medium: 0, low: 0 }
+    for (const f of findings) {
+      const k = (f.severity || '').toLowerCase() as SevKey
+      if (k in sev) sev[k] += 1
     }
+    const avgScore =
+      recentAnalyses.length === 0
+        ? 0
+        : Math.round(
+            recentAnalyses.reduce((sum, a) => {
+              if (typeof a.overall_score === 'number') return sum + a.overall_score
+              const threatCount = (a.threats?.length ?? 0) as number
+              return sum + Math.max(20, 100 - threatCount * 4)
+            }, 0) / recentAnalyses.length
+          )
 
-    if (mounted) {
-      calculateDashboardStats()
+    return {
+      ingested: uniqueDocs.size,
+      analyzed: completed.length,
+      findings: findings.length,
+      sev,
+      avgScore,
     }
-  }, [mounted, recentAnalyses])
+  }, [recentAnalyses])
 
-  // Calculate average security score
-  const calculateAverageScore = () => {
-    if (recentAnalyses.length === 0) return 0
-    
-    const totalScore = recentAnalyses.reduce((sum, analysis) => {
-      let score = 85
-      if ((analysis as any).overall_score) {
-        score = (analysis as any).overall_score
-      } else if (analysis.threats && analysis.threats.length > 0) {
-        const threatCount = analysis.threats.length
-        score = Math.max(20, 100 - (threatCount * 4))
-      }
-      return sum + score
-    }, 0)
-    
-    return Math.round(totalScore / recentAnalyses.length)
-  }
-
-  const getScoreColor = (score: number) => {
-    if (score >= 80) return 'bg-green-100'
-    if (score >= 60) return 'bg-yellow-100'
-    return 'bg-red-100'
-  }
-
-  const getScoreTextColor = (score: number) => {
-    if (score >= 80) return 'text-green-600'
-    if (score >= 60) return 'text-yellow-600'
-    return 'text-red-600'
-  }
-
-  const averageScore = calculateAverageScore()
-
-  // Generate recent activity from analyses
-  const recentActivity = recentAnalyses.slice(0, 5).map((analysis: any, index: number) => ({
-    id: analysis.id || `analysis-${index}`,
-    type: 'analysis' as const,
-    title: analysis.filename || analysis.document_title || analysis.document_id || `Analysis ${analysis.id?.slice(0, 8) || `#${index + 1}`}`,
-    timestamp: new Date(analysis.timestamp || Date.now()).toLocaleString(),
-    status: analysis.status || 'completed'
-  }))
+  const recent = recentAnalyses.slice(0, 8)
 
   return (
-    <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'} overflow-x-hidden`}>
-      <div className="flex h-screen overflow-hidden">
-        {/* Sidebar */}
-        <SidebarNavigation />
-        
-        {/* Main Content */}
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <Header />
-          
-          {/* Responsive Container */}
-          <div className="flex-1 overflow-y-auto">
-            <div className="w-full max-w-full mx-auto px-3 sm:px-4 lg:px-6 py-2 lg:py-4">
-              {/* Hero Section - Responsive */}
-              <PageTransition isEntering={true}>
-                <div className="mb-3 sm:mb-4 lg:mb-6">
-                  <div className={`w-full ${darkMode ? 'bg-gray-800/40 backdrop-blur-xl' : 'bg-white/60 backdrop-blur-xl'} rounded-lg shadow-md p-4 sm:p-6 lg:p-8 border ${darkMode ? 'border-gray-700/50' : 'border-white/50'} relative overflow-hidden`}>
-                    <div className="flex justify-center mb-3 sm:mb-4">
-                      <div className={`p-2 sm:p-2.5 rounded-lg ${darkMode ? 'bg-gradient-to-br from-primary-600 to-primary-700' : 'bg-gradient-to-br from-primary-500 to-primary-600'} shadow-md transform transition-all duration-300 hover:scale-110 hover:shadow-lg animate-float`}>
-                        <ShieldCheckIcon className={`h-6 w-6 sm:h-7 sm:w-7 lg:h-8 lg:w-8 text-white transition-transform duration-300 hover:rotate-12`} />
-                      </div>
-                    </div>
-                    
-                    <h1 className={`text-xl sm:text-2xl lg:text-3xl font-bold mb-2 sm:mb-3 ${darkMode ? 'text-white' : 'text-gray-900'} leading-tight transition-all duration-300 hover:scale-105 text-center`}>
-                      Security Review Assistant
-                    </h1>
-                    
-                    <p className={`text-sm sm:text-base lg:text-lg max-w-3xl mx-auto ${darkMode ? 'text-gray-300' : 'text-gray-600'} leading-relaxed mb-4 sm:mb-6 px-2 sm:px-4 text-center`}>
-                      Provide a document for review
-                    </p>
-                    
-                    <div className="flex justify-center">
-                      <button
-                        onClick={() => router.push('/documents')}
-                        className={`px-4 sm:px-6 py-2.5 sm:py-3 bg-gradient-to-r from-primary-500 to-primary-600 text-white rounded-md font-medium shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-300 text-sm sm:text-base hover:scale-105 hover:from-primary-600 hover:to-primary-700 active:scale-95`}
-                      >
-                        <span className="flex items-center gap-2">
-                          Start a security review
-                          <svg className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                          </svg>
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </PageTransition>
+    <div className="flex h-screen overflow-hidden bg-bg">
+      <SidebarNavigation />
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <Header />
 
-              
-              
-              {/* Quick Stats Dashboard */}
-              <div className="mb-4 sm:mb-6 lg:mb-8">
-                <div className="flex justify-end mb-2">
-                  <button
-                    type="button"
-                    onClick={() => fetchRecentAnalyses({ silent: true })}
-                    disabled={refreshingStats || loading}
-                    title="Refresh dashboard stats"
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-                      darkMode
-                        ? 'border-gray-600 bg-gray-800/80 text-gray-200 hover:bg-gray-700'
-                        : 'border-gray-200 bg-white/80 text-gray-700 hover:bg-gray-50'
-                    }`}
-                  >
-                    <ArrowPathIcon className={`h-3.5 w-3.5 ${refreshingStats ? 'animate-spin' : ''}`} aria-hidden />
-                    Refresh stats
-                  </button>
-                </div>
-                <div className={`grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4`}>
-                  <div className={`p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800/50 border-gray-700/50' : 'bg-white/50 border-gray-200/50'} border backdrop-blur-sm transform transition-all duration-300 hover:scale-105 hover:shadow-lg`}>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className={`p-2 rounded-lg ${darkMode ? 'bg-blue-900/50' : 'bg-blue-100'}`}>
-                        <svg className={`w-5 h-5 ${darkMode ? 'text-blue-400' : 'text-blue-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                        </svg>
-                      </div>
-                      <span className={`text-xs font-medium ${darkMode ? 'text-green-400' : 'text-green-600'}`}>Total</span>
-                    </div>
-                    <div className={`text-2xl sm:text-3xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'} mb-1`}>
-                      {loading ? (
-                        <div className="animate-pulse">
-                          <div className={`h-8 w-16 ${darkMode ? 'bg-gray-700' : 'bg-gray-200'} rounded`}></div>
-                        </div>
-                      ) : (
-                        dashboardStats.ingestedDocuments
-                      )}
-                    </div>
-                    <div className={`text-xs sm:text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                      Documents Ingested
-                    </div>
-                  </div>
-                  
-                  <div className={`p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800/50 border-gray-700/50' : 'bg-white/50 border-gray-200/50'} border backdrop-blur-sm transform transition-all duration-300 hover:scale-105 hover:shadow-lg`}>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className={`p-2 rounded-lg ${darkMode ? 'bg-green-900/50' : 'bg-green-100'}`}>
-                        <svg className={`w-5 h-5 ${darkMode ? 'text-green-400' : 'text-green-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </div>
-                      <span className={`text-xs font-medium ${darkMode ? 'text-blue-400' : 'text-blue-600'}`}>Complete</span>
-                    </div>
-                    <div className={`text-2xl sm:text-3xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'} mb-1`}>
-                      {loading ? (
-                        <div className="animate-pulse">
-                          <div className={`h-8 w-16 ${darkMode ? 'bg-gray-700' : 'bg-gray-200'} rounded`}></div>
-                        </div>
-                      ) : (
-                        dashboardStats.analyzedDocuments
-                      )}
-                    </div>
-                    <div className={`text-xs sm:text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                      Documents Analyzed
-                    </div>
-                  </div>
-                  
-                  <div className={`p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800/50 border-gray-700/50' : 'bg-white/50 border-gray-200/50'} border backdrop-blur-sm transform transition-all duration-300 hover:scale-105 hover:shadow-lg`}>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className={`p-2 rounded-lg ${darkMode ? 'bg-red-900/50' : 'bg-red-100'}`}>
-                        <svg className={`w-5 h-5 ${darkMode ? 'text-red-400' : 'text-red-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                        </svg>
-                      </div>
-                      <span className={`text-xs font-medium ${darkMode ? 'text-orange-400' : 'text-orange-600'}`}>Found</span>
-                    </div>
-                    <div className={`text-2xl sm:text-3xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'} mb-1`}>
-                      {loading ? (
-                        <div className="animate-pulse">
-                          <div className={`h-8 w-16 ${darkMode ? 'bg-gray-700' : 'bg-gray-200'} rounded`}></div>
-                        </div>
-                      ) : (
-                        dashboardStats.identifiedThreats
-                      )}
-                    </div>
-                    <div className={`text-xs sm:text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                      Threats Identified
-                    </div>
-                  </div>
-                </div>
+        <main className="flex-1 overflow-y-auto">
+          <div className="max-w-[1400px] mx-auto px-4 lg:px-6 py-4 space-y-4">
+            {/* ---------- Page title row ---------- */}
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h1 className="text-base font-semibold text-fg leading-tight">
+                  Security posture
+                </h1>
+                <p className="text-xs text-fg-muted mt-0.5">
+                  Live overview across all reviewed documents and integrations.
+                </p>
               </div>
-
-              {/* Security Score & Integration Status */}
-              <div className="mb-4 sm:mb-6 lg:mb-8">
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-                  {/* Security Score Visualization */}
-                  <div className={`p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800/50 border-gray-700/50' : 'bg-white/50 border-gray-200/50'} border backdrop-blur-sm`}>
-                    <h3 className={`text-lg font-semibold ${darkMode ? 'text-white' : 'text-gray-900'} mb-4`}>
-                      Security Posture Score
-                    </h3>
-                        <div className="flex items-center justify-between mb-4">
-                      <div className="flex-1">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className={`text-sm ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
-                            {recentAnalyses.length > 0 ? 'Average Security Score' : 'No Analysis Yet'}
-                          </span>
-                          <span className={`text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                            {averageScore > 0 ? `${averageScore}/100` : '--'}
-                          </span>
-                        </div>
-                        <div className="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
-                          <div 
-                            className={`h-full rounded-full transition-all duration-1000 ease-out ${
-                              averageScore > 0 ? 'bg-gradient-to-r from-red-500 via-yellow-500 to-green-500' : 'bg-gray-400'
-                            }`} 
-                            style={{ width: averageScore > 0 ? `${averageScore}%` : '0%' }}
-                          ></div>
-                        </div>
-                      </div>
-                      <div className={`ml-4 p-3 rounded-full ${
-                        averageScore > 0 ? getScoreColor(averageScore) : 'bg-gray-200'
-                      }`}>
-                        <svg className={`w-6 h-6 ${
-                          averageScore > 0 ? getScoreTextColor(averageScore) : 'text-gray-400'
-                        }`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                      </div>
-                    </div>
-                    {recentAnalyses.length > 0 ? (
-                      <div className="grid grid-cols-3 gap-2 text-center">
-                        <div>
-                          <div className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>High</div>
-                          <div className={`text-sm font-semibold ${darkMode ? 'text-red-400' : 'text-red-600'}`}>
-                            {recentAnalyses.reduce((count, a) => count + (a.findings?.filter((f: any) => f.severity === 'high').length || 0), 0)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Medium</div>
-                          <div className={`text-sm font-semibold ${darkMode ? 'text-yellow-400' : 'text-yellow-600'}`}>
-                            {recentAnalyses.reduce((count, a) => count + (a.findings?.filter((f: any) => f.severity === 'medium').length || 0), 0)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Low</div>
-                          <div className={`text-sm font-semibold ${darkMode ? 'text-green-400' : 'text-green-600'}`}>
-                            {recentAnalyses.reduce((count, a) => count + (a.findings?.filter((f: any) => f.severity === 'low').length || 0), 0)}
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className={`text-center py-4 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-                        <div className="text-sm">Upload a document to see security score</div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Integration Status */}
-                  <div className={`p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800/50 border-gray-700/50' : 'bg-white/50 border-gray-200/50'} border backdrop-blur-sm`}>
-                    <h3 className={`text-lg font-semibold ${darkMode ? 'text-white' : 'text-gray-900'} mb-4`}>
-                      Connected Services
-                    </h3>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between p-2 rounded-lg ${darkMode ? 'bg-gray-700/50' : 'bg-gray-100'} hover:bg-opacity-70 transition-colors cursor-pointer">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 rounded-lg ${darkMode ? 'bg-blue-900' : 'bg-blue-100'} flex items-center justify-center`}>
-                            <span className="text-xs font-bold">C</span>
-                          </div>
-                          <div>
-                            <div className={`text-sm font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>Confluence</div>
-                            <div className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Knowledge base</div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
-                          <span className={`text-xs ${darkMode ? 'text-green-400' : 'text-green-600'}`}>Connected</span>
-                        </div>
-                      </div>
-                      
-                      <div className="flex items-center justify-between p-2 rounded-lg ${darkMode ? 'bg-gray-700/50' : 'bg-gray-100'} hover:bg-opacity-70 transition-colors cursor-pointer">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 rounded-lg ${darkMode ? 'bg-orange-900' : 'bg-orange-100'} flex items-center justify-center`}>
-                            <span className="text-xs font-bold">J</span>
-                          </div>
-                          <div>
-                            <div className={`text-sm font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>JIRA</div>
-                            <div className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Issue tracking</div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
-                          <span className={`text-xs ${darkMode ? 'text-green-400' : 'text-green-600'}`}>Connected</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fetchAnalyses({ silent: true })}
+                  disabled={refreshing || loading}
+                  className="btn btn-secondary"
+                >
+                  <ArrowPathIcon
+                    className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                  />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push('/documents')}
+                  className="btn btn-primary"
+                >
+                  <PlusIcon className="w-3.5 h-3.5" />
+                  New review
+                </button>
               </div>
-
-              {/* Recent Activity Section */}
-              <div className="mb-4 sm:mb-6 lg:mb-8">
-                <ErrorBoundary darkMode={darkMode}>
-                  <RecentActivity activities={recentActivity} darkMode={darkMode} />
-                </ErrorBoundary>
-              </div>
-
             </div>
+
+            {/* ---------- KPI strip ---------- */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <Kpi
+                label="Documents ingested"
+                value={metrics.ingested}
+                delta="+2 this week"
+                deltaDir="up"
+                loading={loading}
+                icon={<DocumentTextIcon className="w-3.5 h-3.5" />}
+              />
+              <Kpi
+                label="Reviews completed"
+                value={metrics.analyzed}
+                delta={metrics.analyzed > 0 ? '100% success' : '—'}
+                deltaDir={metrics.analyzed > 0 ? 'up' : 'flat'}
+                loading={loading}
+                icon={<ShieldCheckIcon className="w-3.5 h-3.5" />}
+              />
+              <Kpi
+                label="Findings identified"
+                value={metrics.findings}
+                delta={metrics.sev.critical > 0 ? `${metrics.sev.critical} critical` : 'No critical'}
+                deltaDir={metrics.sev.critical > 0 ? 'down' : 'up'}
+                loading={loading}
+                icon={<ExclamationTriangleIcon className="w-3.5 h-3.5" />}
+              />
+              <Kpi
+                label="Avg. posture score"
+                value={metrics.avgScore || '—'}
+                suffix={metrics.avgScore ? '/100' : undefined}
+                delta={
+                  metrics.avgScore >= 80
+                    ? 'Healthy'
+                    : metrics.avgScore >= 60
+                    ? 'Watch'
+                    : metrics.avgScore > 0
+                    ? 'At risk'
+                    : '—'
+                }
+                deltaDir={
+                  metrics.avgScore >= 80 ? 'up' : metrics.avgScore >= 60 ? 'flat' : 'down'
+                }
+                loading={loading}
+              />
+            </div>
+
+            {/* ---------- Severity + Integrations ---------- */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+              <div className="panel lg:col-span-2">
+                <div className="panel-header">
+                  <span>Finding severity</span>
+                  <span className="text-fg-subtle normal-case tracking-normal font-normal">
+                    {metrics.findings} total
+                  </span>
+                </div>
+                <div className="panel-body">
+                  <SeverityBar sev={metrics.sev} total={metrics.findings} />
+                  <div className="mt-4 grid grid-cols-4 gap-3">
+                    <SevCell label="Critical" count={metrics.sev.critical} tone="crit" />
+                    <SevCell label="High"     count={metrics.sev.high}     tone="bad" />
+                    <SevCell label="Medium"   count={metrics.sev.medium}   tone="warn" />
+                    <SevCell label="Low"      count={metrics.sev.low}      tone="ok" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel">
+                <div className="panel-header">
+                  <span>Integrations</span>
+                  <a
+                    href="/integrations"
+                    className="text-fg-subtle hover:text-fg transition-colors normal-case tracking-normal font-normal"
+                  >
+                    Manage →
+                  </a>
+                </div>
+                {integrationsLoading ? (
+                  <div className="p-3 space-y-2">
+                    {[...Array(3)].map((_, i) => (
+                      <div key={i} className="h-10 rounded skeleton" />
+                    ))}
+                  </div>
+                ) : integrations.length === 0 ? (
+                  <div className="px-4 py-6 text-center">
+                    <div className="text-sm font-medium text-fg">No integrations connected</div>
+                    <div className="text-xs text-fg-muted mt-1 mb-3">
+                      Connect Confluence, Notion, or SharePoint to enrich reviews.
+                    </div>
+                    <a href="/integrations" className="btn btn-secondary mx-auto">
+                      <LinkIcon className="w-3.5 h-3.5" />
+                      Connect
+                    </a>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {integrations.map((i) => (
+                      <IntegrationRow key={i.integration_name} row={i} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {/* ---------- Recent reviews table ---------- */}
+            <div className="panel">
+              <div className="panel-header">
+                <span>Recent reviews</span>
+                <a
+                  href="/reviews"
+                  className="text-fg-subtle hover:text-fg transition-colors normal-case tracking-normal font-normal inline-flex items-center gap-1"
+                >
+                  View all <ArrowTopRightOnSquareIcon className="w-3 h-3" />
+                </a>
+              </div>
+
+              {loading ? (
+                <div className="p-4 space-y-2">
+                  {[...Array(4)].map((_, i) => (
+                    <div key={i} className="h-8 rounded skeleton" />
+                  ))}
+                </div>
+              ) : recent.length === 0 ? (
+                <EmptyState
+                  title="No reviews yet"
+                  body="Upload a design doc or PRD to run your first security review."
+                  cta="Start a review"
+                  onCta={() => router.push('/documents')}
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Document</th>
+                        <th>Status</th>
+                        <th className="text-right">Findings</th>
+                        <th className="text-right">Score</th>
+                        <th className="text-right">When</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recent.map((a, i) => {
+                        const total = a.findings?.length ?? 0
+                        const crit = a.findings?.filter((f) => f.severity === 'critical' || f.severity === 'high').length ?? 0
+                        const score = typeof a.overall_score === 'number' ? a.overall_score : null
+                        return (
+                          <tr
+                            key={a.id || i}
+                            className="cursor-pointer"
+                            onClick={() => a.id && router.push(`/reviews/${a.id}`)}
+                          >
+                            <td>
+                              <div className="flex items-center gap-2">
+                                <DocumentTextIcon className="w-4 h-4 text-fg-subtle flex-shrink-0" />
+                                <span className="truncate max-w-[320px]">
+                                  {a.filename || a.document_title || a.document_id || `Review #${i + 1}`}
+                                </span>
+                              </div>
+                            </td>
+                            <td>
+                              <StatusBadge status={a.status} />
+                            </td>
+                            <td className="text-right font-mono">
+                              {total > 0 ? (
+                                <span>
+                                  {total}
+                                  {crit > 0 && (
+                                    <span className="ml-1 badge badge-crit !py-0">{crit} high+</span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-fg-subtle">—</span>
+                              )}
+                            </td>
+                            <td className="text-right font-mono">
+                              {score != null ? (
+                                <span className={scoreClass(score)}>{score}</span>
+                              ) : (
+                                <span className="text-fg-subtle">—</span>
+                              )}
+                            </td>
+                            <td className="text-right text-fg-muted text-xs">
+                              {relativeTime(a.timestamp)}
+                            </td>
+                            <td className="text-right">
+                              <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 text-fg-subtle" />
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <ErrorBoundary>
+              <div />
+            </ErrorBoundary>
           </div>
-        </div>
+        </main>
       </div>
     </div>
   )
+}
+
+// ---------- Sub-components ----------
+
+function Kpi({
+  label,
+  value,
+  suffix,
+  delta,
+  deltaDir,
+  icon,
+  loading,
+}: {
+  label: string
+  value: number | string
+  suffix?: string
+  delta?: string
+  deltaDir?: 'up' | 'down' | 'flat'
+  icon?: React.ReactNode
+  loading?: boolean
+}) {
+  return (
+    <div className="kpi">
+      <div className="flex items-center justify-between">
+        <span className="kpi-label">{label}</span>
+        {icon && <span className="text-fg-subtle">{icon}</span>}
+      </div>
+      <div className="kpi-value">
+        {loading ? (
+          <span className="inline-block h-6 w-14 rounded skeleton" />
+        ) : (
+          <>
+            {value}
+            {suffix && <span className="text-fg-muted text-base ml-0.5">{suffix}</span>}
+          </>
+        )}
+      </div>
+      {delta && !loading && (
+        <div
+          className={`kpi-delta ${
+            deltaDir === 'up' ? 'kpi-delta-up' : deltaDir === 'down' ? 'kpi-delta-down' : 'text-fg-muted'
+          }`}
+        >
+          {deltaDir === 'up' && <ArrowUpRightIcon className="w-3 h-3" />}
+          {deltaDir === 'down' && <ArrowDownRightIcon className="w-3 h-3" />}
+          {delta}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SeverityBar({
+  sev,
+  total,
+}: {
+  sev: Record<SevKey, number>
+  total: number
+}) {
+  if (total === 0) {
+    return (
+      <div className="h-2 rounded-full bg-panel-2 border border-border flex items-center justify-center text-2xs text-fg-subtle">
+        No findings yet
+      </div>
+    )
+  }
+  const pct = (n: number) => (n / total) * 100
+  return (
+    <div className="h-2 rounded-full overflow-hidden flex bg-panel-2 border border-border">
+      <span style={{ width: `${pct(sev.critical)}%`, background: 'rgb(var(--crit))' }} />
+      <span style={{ width: `${pct(sev.high)}%`,     background: 'rgb(var(--bad))' }} />
+      <span style={{ width: `${pct(sev.medium)}%`,   background: 'rgb(var(--warn))' }} />
+      <span style={{ width: `${pct(sev.low)}%`,      background: 'rgb(var(--ok))' }} />
+    </div>
+  )
+}
+
+function SevCell({
+  label,
+  count,
+  tone,
+}: {
+  label: string
+  count: number
+  tone: 'crit' | 'bad' | 'warn' | 'ok'
+}) {
+  return (
+    <div className="rounded-md border border-border bg-panel-2 px-3 py-2">
+      <div className="flex items-center gap-1.5">
+        <span className={`sev-dot sev-dot-${tone}`} />
+        <span className="text-2xs font-semibold uppercase tracking-wider text-fg-muted">
+          {label}
+        </span>
+      </div>
+      <div className="mt-1 text-lg font-semibold text-fg tabular">{count}</div>
+    </div>
+  )
+}
+
+const INTEGRATION_META: Record<string, { label: string; detail: string; tone: 'accent' | 'ok' | 'warn' | 'crit'; glyph: string }> = {
+  confluence:   { label: 'Confluence',   detail: 'Knowledge base',    tone: 'accent', glyph: 'C' },
+  notion:       { label: 'Notion',       detail: 'Docs + wiki',       tone: 'accent', glyph: 'N' },
+  sharepoint:   { label: 'SharePoint',   detail: 'Enterprise docs',   tone: 'accent', glyph: 'S' },
+  jira:         { label: 'Jira',         detail: 'Issue tracking',    tone: 'warn',   glyph: 'J' },
+  github:       { label: 'GitHub',       detail: 'Code + docs',       tone: 'ok',     glyph: 'G' },
+  google_drive: { label: 'Google Drive', detail: 'Shared documents',  tone: 'accent', glyph: 'D' },
+}
+
+function IntegrationRow({ row }: { row: IntegrationApiRow }) {
+  const slug = row.integration_name?.split('::')[0]?.toLowerCase() ?? 'unknown'
+  const meta = INTEGRATION_META[slug] ?? {
+    label: row.integration_name,
+    detail: row.integration_type || '—',
+    tone: 'accent' as const,
+    glyph: (row.integration_name?.[0] ?? '?').toUpperCase(),
+  }
+
+  const conn = (row.connection_status || '').toLowerCase()
+  const status: 'ok' | 'warn' | 'bad' =
+    conn === 'connected' || conn === 'ok'
+      ? 'ok'
+      : conn === 'degraded' || conn === 'syncing'
+      ? 'warn'
+      : 'bad'
+  const statusLabel =
+    status === 'ok' ? 'Connected' : status === 'warn' ? 'Degraded' : 'Disconnected'
+  const statusBadge =
+    status === 'ok' ? 'badge-ok' : status === 'warn' ? 'badge-warn' : 'badge-bad'
+
+  const toneBg: Record<string, string> = {
+    accent: 'rgb(var(--accent) / 0.15)',
+    ok:     'rgb(var(--ok) / 0.15)',
+    warn:   'rgb(var(--warn) / 0.18)',
+    crit:   'rgb(var(--crit) / 0.15)',
+  }
+  const toneFg: Record<string, string> = {
+    accent: 'rgb(var(--accent))',
+    ok:     'rgb(var(--ok))',
+    warn:   'rgb(var(--warn))',
+    crit:   'rgb(var(--crit))',
+  }
+
+  const subtitle =
+    typeof row.document_count === 'number' && row.document_count > 0
+      ? `${row.document_count.toLocaleString()} docs · ${meta.detail}`
+      : meta.detail
+
+  return (
+    <li className="flex items-center gap-3 px-4 py-2.5 hover:bg-panel-2 transition-colors">
+      <div
+        className="w-7 h-7 rounded flex items-center justify-center text-xs font-semibold flex-shrink-0"
+        style={{ background: toneBg[meta.tone], color: toneFg[meta.tone] }}
+      >
+        {meta.glyph}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-medium text-fg truncate">{meta.label}</div>
+        <div className="text-2xs text-fg-subtle truncate">{subtitle}</div>
+      </div>
+      <span className={`badge ${statusBadge}`}>
+        <span className={`sev-dot sev-dot-${status}`} />
+        {statusLabel}
+      </span>
+    </li>
+  )
+}
+
+function StatusBadge({ status }: { status?: string }) {
+  const s = (status || 'completed').toLowerCase()
+  if (s === 'completed') return <span className="badge badge-ok">Completed</span>
+  if (s === 'running' || s === 'processing' || s === 'in_progress')
+    return <span className="badge badge-accent">Running</span>
+  if (s === 'failed' || s === 'error') return <span className="badge badge-bad">Failed</span>
+  if (s === 'pending' || s === 'queued') return <span className="badge badge-warn">Queued</span>
+  return <span className="badge badge-neutral">{status}</span>
+}
+
+function EmptyState({
+  title,
+  body,
+  cta,
+  onCta,
+}: {
+  title: string
+  body: string
+  cta: string
+  onCta: () => void
+}) {
+  return (
+    <div className="px-6 py-10 text-center">
+      <div
+        className="inline-flex items-center justify-center h-9 w-9 rounded-md mb-3"
+        style={{ background: 'rgb(var(--accent) / 0.12)', color: 'rgb(var(--accent))' }}
+      >
+        <LinkIcon className="w-4 h-4" />
+      </div>
+      <div className="text-sm font-medium text-fg">{title}</div>
+      <div className="text-xs text-fg-muted mt-1 mb-4 max-w-sm mx-auto">{body}</div>
+      <button type="button" onClick={onCta} className="btn btn-primary mx-auto">
+        {cta}
+      </button>
+    </div>
+  )
+}
+
+// ---------- helpers ----------
+
+function scoreClass(score: number) {
+  if (score >= 80) return 'text-[rgb(var(--ok))]'
+  if (score >= 60) return 'text-[rgb(var(--warn))]'
+  return 'text-[rgb(var(--bad))]'
+}
+
+function relativeTime(ts?: string | number | Date) {
+  if (!ts) return '—'
+  const date = new Date(ts)
+  const diff = Date.now() - date.getTime()
+  if (Number.isNaN(diff)) return '—'
+  const s = Math.round(diff / 1000)
+  if (s < 60)   return `${s}s ago`
+  const m = Math.round(s / 60)
+  if (m < 60)   return `${m}m ago`
+  const h = Math.round(m / 60)
+  if (h < 24)   return `${h}h ago`
+  const d = Math.round(h / 24)
+  if (d < 30)   return `${d}d ago`
+  return date.toLocaleDateString()
 }

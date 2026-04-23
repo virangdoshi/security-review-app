@@ -1,227 +1,211 @@
 'use client'
 
 import React, { useState } from 'react'
-import { 
-  CurrencyDollarIcon, 
-  BuildingOfficeIcon, 
-  ScaleIcon, 
+import {
+  CurrencyDollarIcon,
+  BuildingOfficeIcon,
+  ScaleIcon,
   ExclamationTriangleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChartBarIcon,
   BriefcaseIcon,
   ShieldCheckIcon,
-  ArrowTrendingDownIcon
+  ArrowTrendingDownIcon,
 } from '@heroicons/react/24/outline'
 
 interface BusinessImpactDashboardProps {
   analysis: any
+  /** @deprecated Theme now comes from CSS tokens. */
   darkMode?: boolean
 }
 
-export default function BusinessImpactDashboard({ analysis, darkMode = false }: BusinessImpactDashboardProps) {
+function severityBadge(severity: string) {
+  const s = (severity || '').toLowerCase()
+  if (s === 'critical' || s === 'very_high') return 'badge-crit'
+  if (s === 'high') return 'badge-bad'
+  if (s === 'medium') return 'badge-warn'
+  if (s === 'low' || s === 'very_low') return 'badge-ok'
+  return 'badge-neutral'
+}
+
+function scoreColor(score: number) {
+  if (score >= 8) return 'rgb(var(--crit))'
+  if (score >= 6) return 'rgb(var(--bad))'
+  if (score >= 4) return 'rgb(var(--warn))'
+  return 'rgb(var(--ok))'
+}
+
+function impactIcon(type: string) {
+  switch (type.toLowerCase()) {
+    case 'financial':
+      return <CurrencyDollarIcon className="h-4 w-4" style={{ color: 'rgb(var(--ok))' }} />
+    case 'operational':
+      return <BuildingOfficeIcon className="h-4 w-4" style={{ color: 'rgb(var(--accent))' }} />
+    case 'compliance':
+      return <ScaleIcon className="h-4 w-4" style={{ color: 'rgb(var(--accent))' }} />
+    case 'reputational':
+      return <ExclamationTriangleIcon className="h-4 w-4" style={{ color: 'rgb(var(--bad))' }} />
+    default:
+      return <ChartBarIcon className="h-4 w-4 text-fg-subtle" />
+  }
+}
+
+export default function BusinessImpactDashboard({ analysis }: BusinessImpactDashboardProps) {
   const [expandedRisks, setExpandedRisks] = useState<Set<string>>(new Set())
 
-  const toggleRisk = (riskId: string) => {
-    const newExpanded = new Set(expandedRisks)
-    if (newExpanded.has(riskId)) {
-      newExpanded.delete(riskId)
-    } else {
-      newExpanded.add(riskId)
-    }
-    setExpandedRisks(newExpanded)
+  const toggleRisk = (id: string) => {
+    const next = new Set(expandedRisks)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setExpandedRisks(next)
   }
 
-  const getImpactLevelColor = (level: string) => {
-    switch (level.toLowerCase()) {
-      case 'critical':
-      case 'very_high':
-        return 'text-red-600 bg-red-50 border-red-200'
-      case 'high':
-        return 'text-orange-600 bg-orange-50 border-orange-200'
-      case 'medium':
-        return 'text-yellow-600 bg-yellow-50 border-yellow-200'
-      case 'low':
-      case 'very_low':
-        return 'text-green-600 bg-green-50 border-green-200'
-      default:
-        return 'text-gray-600 bg-gray-50 border-gray-200'
+  const detailedRisks = analysis?.detailed_risks || []
+  const findings = analysis?.findings || []
+
+  const financialImpacts: any[] = []
+  const operationalImpacts: any[] = []
+  const complianceImpacts: any[] = []
+  const reputationalImpacts: any[] = []
+
+  detailedRisks.forEach((risk: any) => {
+    const businessImpact = risk.business_impact
+    if (!businessImpact) return
+    const baseRow = {
+      riskId: risk.risk_id,
+      riskTitle: risk.title,
+      severity: risk.impact,
+      riskScore: risk.risk_score,
     }
+    if (businessImpact.financial_risk)
+      financialImpacts.push({ ...baseRow, impact: businessImpact.financial_risk })
+    if (businessImpact.operational_risk)
+      operationalImpacts.push({ ...baseRow, impact: businessImpact.operational_risk })
+    if (businessImpact.compliance_risk)
+      complianceImpacts.push({ ...baseRow, impact: businessImpact.compliance_risk })
+    if (businessImpact.reputational_risk)
+      reputationalImpacts.push({ ...baseRow, impact: businessImpact.reputational_risk })
+  })
+
+  findings.forEach((finding: any) => {
+    const impactAnalysis = finding.metadata?.impact_analysis
+    if (!impactAnalysis) return
+    const baseRow = {
+      riskId: finding.id,
+      riskTitle: finding.title,
+      severity: finding.severity,
+      riskScore:
+        finding.metadata?.risk_classification === 'critical'
+          ? 9
+          : finding.metadata?.risk_classification === 'high'
+          ? 7
+          : 5,
+    }
+    if (impactAnalysis.financial)
+      financialImpacts.push({ ...baseRow, impact: impactAnalysis.financial })
+    if (impactAnalysis.compliance)
+      complianceImpacts.push({ ...baseRow, impact: impactAnalysis.compliance })
+    if (impactAnalysis.business_impact)
+      operationalImpacts.push({ ...baseRow, impact: impactAnalysis.business_impact })
+  })
+
+  const overallScore = (impacts: any[]) =>
+    impacts.length === 0
+      ? 0
+      : Math.round(impacts.reduce((sum, i) => sum + i.riskScore, 0) / impacts.length)
+
+  const businessImpactData = {
+    financialImpacts,
+    operationalImpacts,
+    complianceImpacts,
+    reputationalImpacts,
+    overallFinancialScore: overallScore(financialImpacts),
+    overallOperationalScore: overallScore(operationalImpacts),
+    overallComplianceScore: overallScore(complianceImpacts),
+    overallReputationalScore: overallScore(reputationalImpacts),
   }
 
-  const getImpactIcon = (type: string) => {
-    switch (type.toLowerCase()) {
-      case 'financial': return <CurrencyDollarIcon className="h-4 w-4 text-green-500" />
-      case 'operational': return <BuildingOfficeIcon className="h-4 w-4 text-blue-500" />
-      case 'compliance': return <ScaleIcon className="h-4 w-4 text-purple-500" />
-      case 'reputational': return <ExclamationTriangleIcon className="h-4 w-4 text-red-500" />
-      default: return <ChartBarIcon className="h-4 w-4 text-gray-500" />
-    }
-  }
+  const totalImpacts =
+    financialImpacts.length +
+    operationalImpacts.length +
+    complianceImpacts.length +
+    reputationalImpacts.length
 
-  // Extract business impact data from analysis
-  const extractBusinessImpactData = () => {
-    const detailedRisks = analysis?.detailed_risks || []
-    const findings = analysis?.findings || []
-    
-    // Aggregate business impact by type
-    const financialImpacts: any[] = []
-    const operationalImpacts: any[] = []
-    const complianceImpacts: any[] = []
-    const reputationalImpacts: any[] = []
+  const criticalCount =
+    financialImpacts.filter((i) => i.severity === 'critical' || i.severity === 'very_high').length +
+    operationalImpacts.filter((i) => i.severity === 'critical' || i.severity === 'very_high')
+      .length +
+    complianceImpacts.filter((i) => i.severity === 'critical' || i.severity === 'very_high')
+      .length +
+    reputationalImpacts.filter((i) => i.severity === 'critical' || i.severity === 'very_high')
+      .length
 
-    // Extract from detailed risks
-    detailedRisks.forEach((risk: any) => {
-      const businessImpact = risk.business_impact
-      if (businessImpact) {
-        if (businessImpact.financial_risk) {
-          financialImpacts.push({
-            riskId: risk.risk_id,
-            riskTitle: risk.title,
-            impact: businessImpact.financial_risk,
-            severity: risk.impact,
-            riskScore: risk.risk_score
-          })
-        }
-        if (businessImpact.operational_risk) {
-          operationalImpacts.push({
-            riskId: risk.risk_id,
-            riskTitle: risk.title,
-            impact: businessImpact.operational_risk,
-            severity: risk.impact,
-            riskScore: risk.risk_score
-          })
-        }
-        if (businessImpact.compliance_risk) {
-          complianceImpacts.push({
-            riskId: risk.risk_id,
-            riskTitle: risk.title,
-            impact: businessImpact.compliance_risk,
-            severity: risk.impact,
-            riskScore: risk.risk_score
-          })
-        }
-        if (businessImpact.reputational_risk) {
-          reputationalImpacts.push({
-            riskId: risk.risk_id,
-            riskTitle: risk.title,
-            impact: businessImpact.reputational_risk,
-            severity: risk.impact,
-            riskScore: risk.risk_score
-          })
-        }
-      }
-    })
+  const affectedAreas = [
+    financialImpacts.length > 0,
+    operationalImpacts.length > 0,
+    complianceImpacts.length > 0,
+    reputationalImpacts.length > 0,
+  ].filter(Boolean).length
 
-    // Extract from findings metadata
-    findings.forEach((finding: any) => {
-      const impactAnalysis = finding.metadata?.impact_analysis
-      if (impactAnalysis) {
-        if (impactAnalysis.financial) {
-          financialImpacts.push({
-            riskId: finding.id,
-            riskTitle: finding.title,
-            impact: impactAnalysis.financial,
-            severity: finding.severity,
-            riskScore: finding.metadata?.risk_classification === 'critical' ? 9 : 
-                      finding.metadata?.risk_classification === 'high' ? 7 : 5
-          })
-        }
-        if (impactAnalysis.compliance) {
-          complianceImpacts.push({
-            riskId: finding.id,
-            riskTitle: finding.title,
-            impact: impactAnalysis.compliance,
-            severity: finding.severity,
-            riskScore: finding.metadata?.risk_classification === 'critical' ? 9 : 
-                      finding.metadata?.risk_classification === 'high' ? 7 : 5
-          })
-        }
-        if (impactAnalysis.business_impact) {
-          operationalImpacts.push({
-            riskId: finding.id,
-            riskTitle: finding.title,
-            impact: impactAnalysis.business_impact,
-            severity: finding.severity,
-            riskScore: finding.metadata?.risk_classification === 'critical' ? 9 : 
-                      finding.metadata?.risk_classification === 'high' ? 7 : 5
-          })
-        }
-      }
-    })
+  const highestScore = Math.max(
+    businessImpactData.overallFinancialScore,
+    businessImpactData.overallOperationalScore,
+    businessImpactData.overallComplianceScore,
+    businessImpactData.overallReputationalScore
+  )
 
-    // Calculate overall impact scores
-    const calculateOverallScore = (impacts: any[]) => {
-      if (impacts.length === 0) return 0
-      return Math.round(impacts.reduce((sum, impact) => sum + impact.riskScore, 0) / impacts.length)
-    }
-
-    return {
-      financialImpacts,
-      operationalImpacts,
-      complianceImpacts,
-      reputationalImpacts,
-      overallFinancialScore: calculateOverallScore(financialImpacts),
-      overallOperationalScore: calculateOverallScore(operationalImpacts),
-      overallComplianceScore: calculateOverallScore(complianceImpacts),
-      overallReputationalScore: calculateOverallScore(reputationalImpacts)
-    }
-  }
-
-  const businessImpactData = extractBusinessImpactData()
-
-  const renderImpactCard = (impact: any, type: string, index: number) => {
+  const renderImpactCard = (impact: any, type: string) => {
     const isExpanded = expandedRisks.has(impact.riskId)
-    
+
     return (
-      <div key={impact.riskId} className={`border rounded-lg ${darkMode ? 'bg-zinc-800 border-zinc-700' : 'bg-white border-gray-200'}`}>
-        <div 
-          className="p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-zinc-700 transition-colors"
+      <div key={impact.riskId} className="panel">
+        <button
+          type="button"
           onClick={() => toggleRisk(impact.riskId)}
+          className="w-full text-left p-3 hover:bg-panel-2 transition-colors"
         >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              {isExpanded ? 
-                <ChevronDownIcon className="h-5 w-5 text-gray-500" /> : 
-                <ChevronRightIcon className="h-5 w-5 text-gray-500" />
-              }
-              {getImpactIcon(type)}
-              <div>
-                <h4 className="font-medium text-gray-900 dark:text-white">
-                  {impact.riskTitle}
-                </h4>
-                <div className="flex items-center space-x-2 mt-1">
-                  <span className={`px-2 py-1 text-xs font-medium rounded ${getImpactLevelColor(impact.severity)}`}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              {isExpanded ? (
+                <ChevronDownIcon className="h-3.5 w-3.5 text-fg-subtle flex-shrink-0" />
+              ) : (
+                <ChevronRightIcon className="h-3.5 w-3.5 text-fg-subtle flex-shrink-0" />
+              )}
+              {impactIcon(type)}
+              <div className="min-w-0">
+                <h4 className="text-sm font-medium text-fg truncate">{impact.riskTitle}</h4>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className={`badge ${severityBadge(impact.severity)}`}>
                     {impact.severity?.toUpperCase() || 'UNKNOWN'}
                   </span>
-                  <span className="text-xs text-gray-500 dark:text-gray-400">
-                    Risk Score: {impact.riskScore}
+                  <span className="text-2xs text-fg-subtle">
+                    Risk score <span className="font-mono tabular-nums">{impact.riskScore}</span>
                   </span>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </button>
 
         {isExpanded && (
-          <div className="border-t border-gray-200 dark:border-zinc-700 p-4">
-            <div className="space-y-3">
+          <div className="border-t border-border p-3 space-y-3">
+            <div>
+              <h5 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1">
+                Impact description
+              </h5>
+              <p className="text-xs text-fg-muted">{impact.impact}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <h5 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Impact Description</h5>
-                <p className="text-sm text-gray-600 dark:text-gray-300">
-                  {impact.impact}
-                </p>
+                <span className="font-medium text-fg">Risk score:</span>
+                <span className="ml-1 text-fg-muted font-mono tabular-nums">
+                  {impact.riskScore}/10
+                </span>
               </div>
-              
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <span className="font-medium text-gray-900 dark:text-white">Risk Score:</span>
-                  <span className="ml-2 text-gray-600 dark:text-gray-300">{impact.riskScore}/10</span>
-                </div>
-                <div>
-                  <span className="font-medium text-gray-900 dark:text-white">Severity:</span>
-                  <span className="ml-2 text-gray-600 dark:text-gray-300">{impact.severity}</span>
-                </div>
+              <div>
+                <span className="font-medium text-fg">Severity:</span>
+                <span className="ml-1 text-fg-muted">{impact.severity}</span>
               </div>
             </div>
           </div>
@@ -230,181 +214,172 @@ export default function BusinessImpactDashboard({ analysis, darkMode = false }: 
     )
   }
 
-  const renderImpactSection = (title: string, type: string, impacts: any[], icon: React.ReactNode, score: number) => {
-    const criticalCount = impacts.filter(impact => impact.severity === 'critical' || impact.severity === 'very_high').length
-    const highCount = impacts.filter(impact => impact.severity === 'high').length
-    
+  const renderImpactSection = (
+    title: string,
+    type: string,
+    impacts: any[],
+    icon: React.ReactNode,
+    score: number
+  ) => {
+    const critical = impacts.filter(
+      (i) => i.severity === 'critical' || i.severity === 'very_high'
+    ).length
+    const high = impacts.filter((i) => i.severity === 'high').length
+
     return (
-      <div className={`rounded-lg border p-6 ${darkMode ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-gray-200'}`}>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className={`text-lg font-semibold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+      <div className="panel">
+        <div className="panel-header">
+          <span className="flex items-center gap-2">
             {icon}
             {title}
-          </h3>
-          <div className="flex items-center space-x-2">
-            <div className={`text-2xl font-bold ${
-              score >= 8 ? 'text-red-600' :
-              score >= 6 ? 'text-orange-600' :
-              score >= 4 ? 'text-yellow-600' :
-              'text-green-600'
-            }`}>
+          </span>
+          <span className="flex items-baseline gap-1 normal-case tracking-normal">
+            <span className="text-lg font-semibold tabular-nums" style={{ color: scoreColor(score) }}>
               {score}
-            </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">/10</div>
-          </div>
+            </span>
+            <span className="text-2xs text-fg-subtle">/10</span>
+          </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-4 mb-4">
-          <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="text-lg font-bold text-gray-900 dark:text-white">
-              {impacts.length}
+        <div className="p-4 space-y-3">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="panel p-2.5">
+              <div className="text-2xs text-fg-subtle uppercase tracking-wider">Total</div>
+              <div className="text-lg font-semibold text-fg tabular-nums">{impacts.length}</div>
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Total Impacts</div>
-          </div>
-          <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="text-lg font-bold text-red-600">
-              {criticalCount}
+            <div className="panel p-2.5">
+              <div className="text-2xs text-fg-subtle uppercase tracking-wider">Critical</div>
+              <div
+                className="text-lg font-semibold tabular-nums"
+                style={{ color: 'rgb(var(--crit))' }}
+              >
+                {critical}
+              </div>
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Critical</div>
-          </div>
-          <div className={`p-3 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="text-lg font-bold text-orange-600">
-              {highCount}
+            <div className="panel p-2.5">
+              <div className="text-2xs text-fg-subtle uppercase tracking-wider">High</div>
+              <div className="text-lg font-semibold tabular-nums" style={{ color: 'rgb(var(--bad))' }}>
+                {high}
+              </div>
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">High</div>
           </div>
-        </div>
 
-        <div className="space-y-3">
-          {impacts.slice(0, 3).map((impact, index) => renderImpactCard(impact, type, index))}
-          {impacts.length > 3 && (
-            <div className={`text-center p-3 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                ... and {impacts.length - 3} more {type.toLowerCase()} impacts
+          <div className="space-y-2">
+            {impacts.slice(0, 3).map((impact) => renderImpactCard(impact, type))}
+            {impacts.length > 3 && (
+              <div className="text-center text-2xs text-fg-subtle p-2 rounded bg-panel-2 border border-border">
+                … and {impacts.length - 3} more {type.toLowerCase()} impacts
+              </div>
+            )}
+          </div>
+
+          {impacts.length === 0 && (
+            <div className="text-center py-6">
+              <ShieldCheckIcon
+                className="h-8 w-8 mx-auto mb-2"
+                style={{ color: 'rgb(var(--ok))' }}
+              />
+              <p className="text-sm font-medium text-fg">
+                No {type.toLowerCase()} impacts detected
+              </p>
+              <p className="text-xs text-fg-muted mt-1">
+                Minimal {type.toLowerCase()} risk exposure detected.
               </p>
             </div>
           )}
         </div>
-
-        {impacts.length === 0 && (
-          <div className={`text-center py-8 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-            <ShieldCheckIcon className="h-12 w-12 mx-auto mb-4 text-green-500" />
-            <p className="text-lg font-medium">No {type.toLowerCase()} impacts detected</p>
-            <p className="text-sm mt-2">Your system appears to have minimal {type.toLowerCase()} risk exposure.</p>
-          </div>
-        )}
       </div>
     )
   }
 
   return (
-    <div className="space-y-6">
-      {/* Overall Business Impact Summary */}
-      <div className={`rounded-lg border p-6 ${darkMode ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-gray-200'}`}>
-        <h2 className={`text-xl font-bold mb-4 flex items-center gap-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-          <ChartBarIcon className="h-6 w-6 text-indigo-500" />
-          Business Impact Analysis
-        </h2>
+    <div className="space-y-4">
+      <div className="panel">
+        <div className="panel-header">
+          <span className="flex items-center gap-2">
+            <ChartBarIcon className="w-4 h-4" style={{ color: 'rgb(var(--accent))' }} />
+            Business impact analysis
+          </span>
+        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Overall Risk</span>
-              <ArrowTrendingDownIcon className="h-4 w-4 text-red-500" />
+        <div className="p-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="kpi">
+              <div className="flex items-center justify-between">
+                <span className="kpi-label">Overall risk</span>
+                <ArrowTrendingDownIcon className="h-3.5 w-3.5" style={{ color: 'rgb(var(--bad))' }} />
+              </div>
+              <div
+                className="kpi-value"
+                style={{ color: highestScore >= 8 ? 'rgb(var(--crit))' : 'rgb(var(--bad))' }}
+              >
+                {highestScore || 0}
+              </div>
+              <div className="text-2xs text-fg-subtle">Highest impact score</div>
             </div>
-            <div className={`text-2xl font-bold ${
-              Math.max(
-                businessImpactData.overallFinancialScore,
-                businessImpactData.overallOperationalScore,
-                businessImpactData.overallComplianceScore,
-                businessImpactData.overallReputationalScore
-              ) >= 8 ? 'text-red-600' : 'text-orange-600'
-            }`}>
-              {Math.max(
-                businessImpactData.overallFinancialScore,
-                businessImpactData.overallOperationalScore,
-                businessImpactData.overallComplianceScore,
-                businessImpactData.overallReputationalScore
-              ) || 0}
+            <div className="kpi">
+              <div className="flex items-center justify-between">
+                <span className="kpi-label">Total impacts</span>
+                <BriefcaseIcon className="h-3.5 w-3.5" style={{ color: 'rgb(var(--accent))' }} />
+              </div>
+              <div className="kpi-value">{totalImpacts}</div>
+              <div className="text-2xs text-fg-subtle">Across all categories</div>
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Highest Impact Score</div>
-          </div>
-
-          <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Total Impacts</span>
-              <BriefcaseIcon className="h-4 w-4 text-blue-500" />
+            <div className="kpi">
+              <div className="flex items-center justify-between">
+                <span className="kpi-label">Critical risks</span>
+                <ExclamationTriangleIcon
+                  className="h-3.5 w-3.5"
+                  style={{ color: 'rgb(var(--crit))' }}
+                />
+              </div>
+              <div className="kpi-value" style={{ color: 'rgb(var(--crit))' }}>
+                {criticalCount}
+              </div>
+              <div className="text-2xs text-fg-subtle">Require immediate attention</div>
             </div>
-            <div className="text-2xl font-bold text-gray-900 dark:text-white">
-              {businessImpactData.financialImpacts.length + 
-               businessImpactData.operationalImpacts.length + 
-               businessImpactData.complianceImpacts.length + 
-               businessImpactData.reputationalImpacts.length}
+            <div className="kpi">
+              <div className="flex items-center justify-between">
+                <span className="kpi-label">Affected areas</span>
+                <ScaleIcon className="h-3.5 w-3.5" style={{ color: 'rgb(var(--accent))' }} />
+              </div>
+              <div className="kpi-value">{affectedAreas}</div>
+              <div className="text-2xs text-fg-subtle">Impact categories</div>
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Across all categories</div>
-          </div>
-
-          <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Critical Risks</span>
-              <ExclamationTriangleIcon className="h-4 w-4 text-red-500" />
-            </div>
-            <div className="text-2xl font-bold text-red-600">
-              {businessImpactData.financialImpacts.filter(i => i.severity === 'critical' || i.severity === 'very_high').length +
-               businessImpactData.operationalImpacts.filter(i => i.severity === 'critical' || i.severity === 'very_high').length +
-               businessImpactData.complianceImpacts.filter(i => i.severity === 'critical' || i.severity === 'very_high').length +
-               businessImpactData.reputationalImpacts.filter(i => i.severity === 'critical' || i.severity === 'very_high').length}
-            </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Require immediate attention</div>
-          </div>
-
-          <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Affected Areas</span>
-              <ScaleIcon className="h-4 w-4 text-purple-500" />
-            </div>
-            <div className="text-2xl font-bold text-gray-900 dark:text-white">
-              {[businessImpactData.financialImpacts.length > 0, 
-                businessImpactData.operationalImpacts.length > 0,
-                businessImpactData.complianceImpacts.length > 0,
-                businessImpactData.reputationalImpacts.length > 0].filter(Boolean).length}
-            </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Impact categories</div>
           </div>
         </div>
       </div>
 
-      {/* Individual Impact Sections */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {renderImpactSection(
-          'Financial Impact',
+          'Financial impact',
           'financial',
           businessImpactData.financialImpacts,
-          <CurrencyDollarIcon className="h-5 w-5 text-green-500" />,
+          <CurrencyDollarIcon className="h-4 w-4" style={{ color: 'rgb(var(--ok))' }} />,
           businessImpactData.overallFinancialScore
         )}
 
         {renderImpactSection(
-          'Operational Impact',
+          'Operational impact',
           'operational',
           businessImpactData.operationalImpacts,
-          <BuildingOfficeIcon className="h-5 w-5 text-blue-500" />,
+          <BuildingOfficeIcon className="h-4 w-4" style={{ color: 'rgb(var(--accent))' }} />,
           businessImpactData.overallOperationalScore
         )}
 
         {renderImpactSection(
-          'Compliance Impact',
+          'Compliance impact',
           'compliance',
           businessImpactData.complianceImpacts,
-          <ScaleIcon className="h-5 w-5 text-purple-500" />,
+          <ScaleIcon className="h-4 w-4" style={{ color: 'rgb(var(--accent))' }} />,
           businessImpactData.overallComplianceScore
         )}
 
         {renderImpactSection(
-          'Reputational Impact',
+          'Reputational impact',
           'reputational',
           businessImpactData.reputationalImpacts,
-          <ExclamationTriangleIcon className="h-5 w-5 text-red-500" />,
+          <ExclamationTriangleIcon className="h-4 w-4" style={{ color: 'rgb(var(--bad))' }} />,
           businessImpactData.overallReputationalScore
         )}
       </div>

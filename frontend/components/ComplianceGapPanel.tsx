@@ -1,186 +1,254 @@
 'use client'
 
 import React, { useState } from 'react'
-import { 
-  ShieldCheckIcon, 
-  ExclamationTriangleIcon, 
+import {
+  ShieldCheckIcon,
+  ExclamationTriangleIcon,
   CheckCircleIcon,
   XCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   InformationCircleIcon,
-  ClockIcon
+  ClockIcon,
 } from '@heroicons/react/24/outline'
 
 interface ComplianceGapPanelProps {
   analysis: any
+  /** @deprecated Theme now comes from CSS tokens. */
   darkMode?: boolean
 }
 
-export default function ComplianceGapPanel({ analysis, darkMode = false }: ComplianceGapPanelProps) {
+function statusBadge(status: string) {
+  switch (status) {
+    case 'compliant':
+      return 'badge-ok'
+    case 'partial':
+      return 'badge-warn'
+    case 'non-compliant':
+      return 'badge-bad'
+    default:
+      return 'badge-neutral'
+  }
+}
+
+function effortBadge(effort: string) {
+  switch (effort) {
+    case 'low':
+      return 'badge-ok'
+    case 'medium':
+      return 'badge-warn'
+    case 'high':
+      return 'badge-bad'
+    default:
+      return 'badge-neutral'
+  }
+}
+
+export default function ComplianceGapPanel({ analysis }: ComplianceGapPanelProps) {
   const [expandedGaps, setExpandedGaps] = useState<Set<string>>(new Set())
 
-  const toggleGap = (gapId: string) => {
-    const newExpanded = new Set(expandedGaps)
-    if (newExpanded.has(gapId)) {
-      newExpanded.delete(gapId)
-    } else {
-      newExpanded.add(gapId)
-    }
-    setExpandedGaps(newExpanded)
+  const toggleGap = (id: string) => {
+    const next = new Set(expandedGaps)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setExpandedGaps(next)
   }
 
-  const getComplianceStatusColor = (status: string) => {
-    switch (status) {
-      case 'compliant': return 'bg-green-100 text-green-800 border-green-200'
-      case 'partial': return 'bg-yellow-100 text-yellow-800 border-yellow-200'
-      case 'non-compliant': return 'bg-red-100 text-red-800 border-red-200'
-      default: return 'bg-gray-100 text-gray-800 border-gray-200'
-    }
-  }
+  const complianceGaps = analysis?.compliance_gaps || []
+  const nistGaps = complianceGaps.filter(
+    (gap: any) => gap.function || gap.category?.includes('NIST')
+  )
+  const cisGaps = complianceGaps.filter(
+    (gap: any) => gap.control_id || gap.category?.includes('CIS')
+  )
+  const totalGaps = complianceGaps.length
+  const compliantCount = complianceGaps.filter(
+    (gap: any) => gap.compliance_status === 'compliant'
+  ).length
+  const partialCount = complianceGaps.filter(
+    (gap: any) => gap.compliance_status === 'partial'
+  ).length
+  const nonCompliantCount = complianceGaps.filter(
+    (gap: any) => gap.compliance_status === 'non-compliant'
+  ).length
+  const complianceScore =
+    totalGaps > 0 ? Math.round((compliantCount / totalGaps) * 100) : 100
 
-  const getEffortColor = (effort: string) => {
-    switch (effort) {
-      case 'low': return 'text-green-600 bg-green-50'
-      case 'medium': return 'text-yellow-600 bg-yellow-50'
-      case 'high': return 'text-red-600 bg-red-50'
-      default: return 'text-gray-600 bg-gray-50'
-    }
-  }
+  const scoreColor =
+    complianceScore >= 80
+      ? 'rgb(var(--ok))'
+      : complianceScore >= 60
+      ? 'rgb(var(--warn))'
+      : 'rgb(var(--bad))'
 
-  // Extract compliance gaps from analysis
-  const extractComplianceData = () => {
-    const complianceGaps = analysis?.compliance_gaps || []
-    
-    // Group by framework
-    const nistGaps = complianceGaps.filter((gap: any) => gap.function || gap.category?.includes('NIST'))
-    const cisGaps = complianceGaps.filter((gap: any) => gap.control_id || gap.category?.includes('CIS'))
-    
-    // Calculate compliance scores
-    const totalGaps = complianceGaps.length
-    const compliantCount = complianceGaps.filter((gap: any) => gap.compliance_status === 'compliant').length
-    const partialCount = complianceGaps.filter((gap: any) => gap.compliance_status === 'partial').length
-    const nonCompliantCount = complianceGaps.filter((gap: any) => gap.compliance_status === 'non-compliant').length
-    
-    const complianceScore = totalGaps > 0 ? Math.round((compliantCount / totalGaps) * 100) : 100
-
-    return {
-      nistGaps,
-      cisGaps,
-      totalGaps,
-      compliantCount,
-      partialCount,
-      nonCompliantCount,
-      complianceScore
-    }
-  }
-
-  const complianceData = extractComplianceData()
+  const StatTile = ({
+    icon,
+    label,
+    value,
+    suffix,
+    valueColor,
+    sublabel,
+  }: {
+    icon: React.ReactNode
+    label: string
+    value: number | string
+    suffix?: string
+    valueColor?: string
+    sublabel?: string
+  }) => (
+    <div className="kpi">
+      <div className="flex items-center justify-between">
+        <span className="kpi-label">{label}</span>
+        {icon}
+      </div>
+      <div className="kpi-value" style={valueColor ? { color: valueColor } : undefined}>
+        {value}
+        {suffix}
+      </div>
+      {sublabel && <div className="text-2xs text-fg-subtle">{sublabel}</div>}
+    </div>
+  )
 
   const renderGapCard = (gap: any, index: number) => {
-    const isExpanded = expandedGaps.has(gap.id || `gap-${index}`)
-    const statusIcon = gap.compliance_status === 'compliant' ? 
-      <CheckCircleIcon className="h-4 w-4 text-green-500" /> :
-      gap.compliance_status === 'partial' ?
-      <ExclamationTriangleIcon className="h-4 w-4 text-yellow-500" /> :
-      <XCircleIcon className="h-4 w-4 text-red-500" />
+    const gapId = gap.id || `gap-${index}`
+    const isExpanded = expandedGaps.has(gapId)
+    const StatusIcon =
+      gap.compliance_status === 'compliant'
+        ? CheckCircleIcon
+        : gap.compliance_status === 'partial'
+        ? ExclamationTriangleIcon
+        : XCircleIcon
+    const statusColor =
+      gap.compliance_status === 'compliant'
+        ? 'rgb(var(--ok))'
+        : gap.compliance_status === 'partial'
+        ? 'rgb(var(--warn))'
+        : 'rgb(var(--bad))'
 
     return (
-      <div key={gap.id || `gap-${index}`} className={`border rounded-lg ${darkMode ? 'bg-zinc-800 border-zinc-700' : 'bg-white border-gray-200'}`}>
-        <div 
-          className="p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-zinc-700 transition-colors"
-          onClick={() => toggleGap(gap.id || `gap-${index}`)}
+      <div key={gapId} className="panel">
+        <button
+          type="button"
+          onClick={() => toggleGap(gapId)}
+          className="w-full text-left p-3 hover:bg-panel-2 transition-colors"
         >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              {isExpanded ? 
-                <ChevronDownIcon className="h-5 w-5 text-gray-500" /> : 
-                <ChevronRightIcon className="h-5 w-5 text-gray-500" />
-              }
-              {statusIcon}
-              <div>
-                <h4 className="font-medium text-gray-900 dark:text-white">
-                  {gap.title || gap.category || `Compliance Gap ${index + 1}`}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              {isExpanded ? (
+                <ChevronDownIcon className="h-3.5 w-3.5 text-fg-subtle flex-shrink-0" />
+              ) : (
+                <ChevronRightIcon className="h-3.5 w-3.5 text-fg-subtle flex-shrink-0" />
+              )}
+              <StatusIcon className="h-4 w-4 flex-shrink-0" style={{ color: statusColor }} />
+              <div className="min-w-0">
+                <h4 className="text-sm font-medium text-fg truncate">
+                  {gap.title || gap.category || `Compliance gap ${index + 1}`}
                 </h4>
-                <div className="flex items-center space-x-2 mt-1">
-                  {gap.function && (
-                    <span className="text-xs text-blue-600 dark:text-blue-400">
-                      NIST: {gap.function}
-                    </span>
-                  )}
-                  {gap.control_id && (
-                    <span className="text-xs text-green-600 dark:text-green-400">
-                      CIS: {gap.control_id}
-                    </span>
-                  )}
+                <div className="flex items-center gap-2 mt-0.5 text-2xs text-fg-muted">
+                  {gap.function && <span>NIST: {gap.function}</span>}
+                  {gap.control_id && <span>CIS: {gap.control_id}</span>}
                 </div>
               </div>
             </div>
-            <div className="flex items-center space-x-2">
-              <span className={`px-2 py-1 text-xs font-medium rounded border ${getComplianceStatusColor(gap.compliance_status)}`}>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <span className={`badge ${statusBadge(gap.compliance_status)}`}>
                 {gap.compliance_status?.toUpperCase() || 'UNKNOWN'}
               </span>
               {gap.implementation_effort && (
-                <span className={`px-2 py-1 text-xs font-medium rounded ${getEffortColor(gap.implementation_effort)}`}>
+                <span className={`badge ${effortBadge(gap.implementation_effort)}`}>
                   {gap.implementation_effort.toUpperCase()} EFFORT
                 </span>
               )}
             </div>
           </div>
-        </div>
+        </button>
 
         {isExpanded && (
-          <div className="border-t border-gray-200 dark:border-zinc-700 p-4">
-            <div className="space-y-4">
-              {gap.description && (
-                <div>
-                  <h5 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Description</h5>
-                  <p className="text-sm text-gray-600 dark:text-gray-300">
-                    {gap.description}
-                  </p>
-                </div>
-              )}
+          <div className="border-t border-border p-4 space-y-3">
+            {gap.description && (
+              <section>
+                <h5 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1">
+                  Description
+                </h5>
+                <p className="text-xs text-fg-muted">{gap.description}</p>
+              </section>
+            )}
 
-              {gap.recommendation && (
-                <div>
-                  <h5 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Recommendation</h5>
-                  <p className="text-sm text-gray-600 dark:text-gray-300">
-                    {gap.recommendation}
-                  </p>
-                </div>
-              )}
+            {gap.recommendation && (
+              <section>
+                <h5 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1">
+                  Recommendation
+                </h5>
+                <p className="text-xs text-fg-muted">{gap.recommendation}</p>
+              </section>
+            )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <h5 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Compliance Details</h5>
-                  <div className="space-y-1 text-sm text-gray-600 dark:text-gray-300">
-                    {gap.function && <div><strong>Function:</strong> {gap.function}</div>}
-                    {gap.category && <div><strong>Category:</strong> {gap.category}</div>}
-                    {gap.control_id && <div><strong>Control ID:</strong> {gap.control_id}</div>}
-                    {gap.compliance_status && <div><strong>Status:</strong> {gap.compliance_status}</div>}
-                  </div>
-                </div>
-
-                <div>
-                  <h5 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Implementation</h5>
-                  <div className="space-y-1 text-sm text-gray-600 dark:text-gray-300">
-                    {gap.implementation_effort && <div><strong>Effort:</strong> {gap.implementation_effort}</div>}
-                    {gap.priority && <div><strong>Priority:</strong> {gap.priority}</div>}
-                    {gap.estimated_cost && <div><strong>Cost:</strong> {gap.estimated_cost}</div>}
-                    {gap.timeline && <div><strong>Timeline:</strong> {gap.timeline}</div>}
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <h5 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1">
+                  Compliance details
+                </h5>
+                <dl className="space-y-0.5 text-xs text-fg-muted">
+                  {gap.function && (
+                    <div>
+                      <strong className="text-fg">Function:</strong> {gap.function}
+                    </div>
+                  )}
+                  {gap.category && (
+                    <div>
+                      <strong className="text-fg">Category:</strong> {gap.category}
+                    </div>
+                  )}
+                  {gap.control_id && (
+                    <div>
+                      <strong className="text-fg">Control ID:</strong> {gap.control_id}
+                    </div>
+                  )}
+                  {gap.compliance_status && (
+                    <div>
+                      <strong className="text-fg">Status:</strong> {gap.compliance_status}
+                    </div>
+                  )}
+                </dl>
               </div>
 
-              {gap.evidence && (
-                <div>
-                  <h5 className="text-sm font-medium text-gray-900 dark:text-white mb-2">Evidence</h5>
-                  <p className="text-sm text-gray-600 dark:text-gray-300 italic">
-                    {gap.evidence}
-                  </p>
-                </div>
-              )}
+              <div>
+                <h5 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1">
+                  Implementation
+                </h5>
+                <dl className="space-y-0.5 text-xs text-fg-muted">
+                  {gap.implementation_effort && (
+                    <div>
+                      <strong className="text-fg">Effort:</strong> {gap.implementation_effort}
+                    </div>
+                  )}
+                  {gap.priority && (
+                    <div>
+                      <strong className="text-fg">Priority:</strong> {gap.priority}
+                    </div>
+                  )}
+                  {gap.estimated_cost && (
+                    <div>
+                      <strong className="text-fg">Cost:</strong> {gap.estimated_cost}
+                    </div>
+                  )}
+                  {gap.timeline && (
+                    <div>
+                      <strong className="text-fg">Timeline:</strong> {gap.timeline}
+                    </div>
+                  )}
+                </dl>
+              </div>
             </div>
+
+            {gap.evidence && (
+              <section>
+                <h5 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1">
+                  Evidence
+                </h5>
+                <p className="text-xs text-fg-muted italic">{gap.evidence}</p>
+              </section>
+            )}
           </div>
         )}
       </div>
@@ -188,145 +256,146 @@ export default function ComplianceGapPanel({ analysis, darkMode = false }: Compl
   }
 
   return (
-    <div className={`rounded-lg border p-6 ${darkMode ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-gray-200'}`}>
-      <h2 className={`text-xl font-bold mb-4 flex items-center gap-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-        <ShieldCheckIcon className="h-6 w-6 text-blue-500" />
-        Compliance Gap Analysis
-      </h2>
-
-      {/* Compliance Score Overview */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-        <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Overall Compliance</span>
-            <ShieldCheckIcon className="h-4 w-4 text-blue-500" />
-          </div>
-          <div className={`text-2xl font-bold ${
-            complianceData.complianceScore >= 80 ? 'text-green-600' :
-            complianceData.complianceScore >= 60 ? 'text-yellow-600' :
-            'text-red-600'
-          }`}>
-            {complianceData.complianceScore}%
-          </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400">
-            {complianceData.totalGaps} gaps identified
-          </div>
-        </div>
-
-        <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-          <div className="flex items-center gap-2 mb-2">
-            <CheckCircleIcon className="h-4 w-4 text-green-500" />
-            <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Compliant</span>
-          </div>
-          <div className="text-2xl font-bold text-green-600">
-            {complianceData.compliantCount}
-          </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400">
-            {complianceData.totalGaps > 0 ? Math.round((complianceData.compliantCount / complianceData.totalGaps) * 100) : 100}% of total
-          </div>
-        </div>
-
-        <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-          <div className="flex items-center gap-2 mb-2">
-            <ExclamationTriangleIcon className="h-4 w-4 text-yellow-500" />
-            <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Partial</span>
-          </div>
-          <div className="text-2xl font-bold text-yellow-600">
-            {complianceData.partialCount}
-          </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400">
-            {complianceData.totalGaps > 0 ? Math.round((complianceData.partialCount / complianceData.totalGaps) * 100) : 0}% of total
-          </div>
-        </div>
-
-        <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-          <div className="flex items-center gap-2 mb-2">
-            <XCircleIcon className="h-4 w-4 text-red-500" />
-            <span className="text-sm font-medium text-gray-600 dark:text-gray-400">Non-Compliant</span>
-          </div>
-          <div className="text-2xl font-bold text-red-600">
-            {complianceData.nonCompliantCount}
-          </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400">
-            {complianceData.totalGaps > 0 ? Math.round((complianceData.nonCompliantCount / complianceData.totalGaps) * 100) : 0}% of total
-          </div>
-        </div>
+    <div className="panel">
+      <div className="panel-header">
+        <span className="flex items-center gap-2">
+          <ShieldCheckIcon className="w-4 h-4" style={{ color: 'rgb(var(--accent))' }} />
+          Compliance gap analysis
+        </span>
       </div>
 
-      {/* Framework Breakdown */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+      <div className="p-4 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <StatTile
+            icon={<ShieldCheckIcon className="h-3.5 w-3.5 text-fg-subtle" />}
+            label="Overall compliance"
+            value={complianceScore}
+            suffix="%"
+            valueColor={scoreColor}
+            sublabel={`${totalGaps} gaps identified`}
+          />
+          <StatTile
+            icon={<CheckCircleIcon className="h-3.5 w-3.5" style={{ color: 'rgb(var(--ok))' }} />}
+            label="Compliant"
+            value={compliantCount}
+            valueColor="rgb(var(--ok))"
+            sublabel={`${
+              totalGaps > 0 ? Math.round((compliantCount / totalGaps) * 100) : 100
+            }% of total`}
+          />
+          <StatTile
+            icon={
+              <ExclamationTriangleIcon
+                className="h-3.5 w-3.5"
+                style={{ color: 'rgb(var(--warn))' }}
+              />
+            }
+            label="Partial"
+            value={partialCount}
+            valueColor="rgb(var(--warn))"
+            sublabel={`${
+              totalGaps > 0 ? Math.round((partialCount / totalGaps) * 100) : 0
+            }% of total`}
+          />
+          <StatTile
+            icon={<XCircleIcon className="h-3.5 w-3.5" style={{ color: 'rgb(var(--bad))' }} />}
+            label="Non-compliant"
+            value={nonCompliantCount}
+            valueColor="rgb(var(--bad))"
+            sublabel={`${
+              totalGaps > 0 ? Math.round((nonCompliantCount / totalGaps) * 100) : 0
+            }% of total`}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <FrameworkSummary
+            icon={
+              <InformationCircleIcon
+                className="h-4 w-4"
+                style={{ color: 'rgb(var(--accent))' }}
+              />
+            }
+            title="NIST cybersecurity framework"
+            count={nistGaps.length}
+            items={nistGaps.slice(0, 3).map((g: any) => g.title || g.category)}
+            rest={Math.max(0, nistGaps.length - 3)}
+            accent="rgb(var(--accent))"
+          />
+          <FrameworkSummary
+            icon={<ClockIcon className="h-4 w-4" style={{ color: 'rgb(var(--ok))' }} />}
+            title="CIS controls"
+            count={cisGaps.length}
+            items={cisGaps.slice(0, 3).map((g: any) => g.title || `Control ${g.control_id}`)}
+            rest={Math.max(0, cisGaps.length - 3)}
+            accent="rgb(var(--ok))"
+          />
+        </div>
+
         <div>
-          <h3 className={`text-lg font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-            <InformationCircleIcon className="h-5 w-5 text-blue-500" />
-            NIST Cybersecurity Framework
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-fg-subtle mb-2">
+            Detailed compliance gaps
           </h3>
-          <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-gray-600 dark:text-gray-400">Gaps Identified</span>
-              <span className="text-lg font-bold text-blue-600">{complianceData.nistGaps.length}</span>
-            </div>
-            {complianceData.nistGaps.length > 0 && (
-              <div className="space-y-1">
-                {complianceData.nistGaps.slice(0, 3).map((gap: any, index: number) => (
-                  <div key={index} className="text-xs text-gray-600 dark:text-gray-300">
-                    • {gap.title || gap.category}
-                  </div>
-                ))}
-                {complianceData.nistGaps.length > 3 && (
-                  <div className="text-xs text-gray-500 dark:text-gray-400">
-                    ... and {complianceData.nistGaps.length - 3} more
-                  </div>
-                )}
-              </div>
+          <div className="space-y-2">
+            {[...nistGaps, ...cisGaps].map((gap: any, index: number) =>
+              renderGapCard(gap, index)
             )}
           </div>
         </div>
 
-        <div>
-          <h3 className={`text-lg font-semibold mb-3 flex items-center gap-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-            <ClockIcon className="h-5 w-5 text-green-500" />
-            CIS Controls
-          </h3>
-          <div className={`p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-gray-50'}`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-gray-600 dark:text-gray-400">Controls Assessed</span>
-              <span className="text-lg font-bold text-green-600">{complianceData.cisGaps.length}</span>
-            </div>
-            {complianceData.cisGaps.length > 0 && (
-              <div className="space-y-1">
-                {complianceData.cisGaps.slice(0, 3).map((gap: any, index: number) => (
-                  <div key={index} className="text-xs text-gray-600 dark:text-gray-300">
-                    • {gap.title || `Control ${gap.control_id}`}
-                  </div>
-                ))}
-                {complianceData.cisGaps.length > 3 && (
-                  <div className="text-xs text-gray-500 dark:text-gray-400">
-                    ... and {complianceData.cisGaps.length - 3} more
-                  </div>
-                )}
-              </div>
-            )}
+        {totalGaps === 0 && (
+          <div className="text-center py-8">
+            <CheckCircleIcon
+              className="h-10 w-10 mx-auto mb-3"
+              style={{ color: 'rgb(var(--ok))' }}
+            />
+            <p className="text-sm font-medium text-fg">No compliance gaps detected</p>
+            <p className="text-xs text-fg-muted mt-1">
+              Your system appears to be compliant with assessed frameworks.
+            </p>
           </div>
-        </div>
+        )}
       </div>
+    </div>
+  )
+}
 
-      {/* Detailed Gaps List */}
-      <div>
-        <h3 className={`text-lg font-semibold mb-3 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-          Detailed Compliance Gaps
-        </h3>
-        <div className="space-y-3">
-          {[...complianceData.nistGaps, ...complianceData.cisGaps].map((gap: any, index: number) => 
-            renderGapCard(gap, index)
+function FrameworkSummary({
+  icon,
+  title,
+  count,
+  items,
+  rest,
+  accent,
+}: {
+  icon: React.ReactNode
+  title: string
+  count: number
+  items: string[]
+  rest: number
+  accent: string
+}) {
+  return (
+    <div className="panel">
+      <div className="panel-header">
+        <span className="flex items-center gap-2">
+          {icon}
+          {title}
+        </span>
+        <span className="text-sm font-semibold tabular-nums" style={{ color: accent }}>
+          {count}
+        </span>
+      </div>
+      {items.length > 0 && (
+        <div className="p-3 space-y-0.5">
+          {items.map((item, i) => (
+            <div key={i} className="text-xs text-fg-muted truncate">
+              • {item}
+            </div>
+          ))}
+          {rest > 0 && (
+            <div className="text-xs text-fg-subtle">… and {rest} more</div>
           )}
-        </div>
-      </div>
-
-      {complianceData.totalGaps === 0 && (
-        <div className={`text-center py-8 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-          <CheckCircleIcon className="h-12 w-12 mx-auto mb-4 text-green-500" />
-          <p className="text-lg font-medium">No Compliance Gaps Detected</p>
-          <p className="text-sm mt-2">Your system appears to be compliant with assessed frameworks.</p>
         </div>
       )}
     </div>
