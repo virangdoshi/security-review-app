@@ -21,7 +21,7 @@ python-jose[cryptography]==3.5.0
 slowapi==0.1.9
 
 # File Processing
-python-multipart==0.0.22
+python-multipart==0.0.31
 pypdf2==3.0.1
 html2text==2020.1.16
 python-docx==0.8.11
