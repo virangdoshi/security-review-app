@@ -85,6 +85,38 @@ STRIDE_THREAT_SCHEMA = {
     "required": ["threats"]
 }
 
+# Severity factors: elicited from the LLM, scored deterministically in Python
+# by app.services.review.severity_scoring. Each value is 1..5.
+SEVERITY_FACTORS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "likelihood": {"type": "integer", "minimum": 1, "maximum": 5},
+        "impact": {"type": "integer", "minimum": 1, "maximum": 5},
+        "exposure": {"type": "integer", "minimum": 1, "maximum": 5},
+        "data_sensitivity": {"type": "integer", "minimum": 1, "maximum": 5},
+        "rationale": {"type": "string"}
+    },
+    "required": ["likelihood", "impact", "exposure", "data_sensitivity"]
+}
+
+# Evidence citation: the model MUST quote a verbatim span from the design
+# document and (best-effort) identify the chunk it came from. The verifier
+# pass in app.services.review.evidence_verifier enforces this.
+EVIDENCE_CITATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "quote": {
+            "type": "string",
+            "description": "Verbatim span copied from the design document. Must be at least 25 characters."
+        },
+        "chunk_id": {"type": "string"},
+        "doc_id": {"type": "string"},
+        "char_start": {"type": "integer", "minimum": 0},
+        "char_end": {"type": "integer", "minimum": 0}
+    },
+    "required": ["quote"]
+}
+
 # Security Analysis Schema
 SECURITY_ANALYSIS_SCHEMA = {
     "type": "object",
@@ -117,8 +149,21 @@ SECURITY_ANALYSIS_SCHEMA = {
                         "type": "array",
                         "items": {"type": "string"}
                     },
+                    # Legacy free-text evidence. Kept for back-compat with
+                    # older analyzer paths; new pipelines populate
+                    # ``evidence_citations`` below.
                     "evidence": {"type": "string"},
+                    "evidence_citations": {
+                        "type": "array",
+                        "items": EVIDENCE_CITATION_SCHEMA,
+                        "description": "Verbatim quotes from the document that justify this finding."
+                    },
+                    "severity_factors": SEVERITY_FACTORS_SCHEMA,
                     "recommendation": {"type": "string"},
+                    "mitigation_id": {
+                        "type": "string",
+                        "description": "Id from app.services.review.mitigation_catalog. Set by the pipeline when omitted by the LLM."
+                    },
                     "attack_vector": {"type": "string"},
                     "business_impact": {"type": "string"},
                     "remediation_complexity": {
@@ -127,7 +172,11 @@ SECURITY_ANALYSIS_SCHEMA = {
                     },
                     "ai_related": {"type": "boolean"}
                 },
-                "required": ["id", "title", "description", "severity", "priority", "category", "affected_components", "evidence", "recommendation", "ai_related"]
+                "required": [
+                    "id", "title", "description", "severity", "priority",
+                    "category", "affected_components", "recommendation",
+                    "evidence_citations", "severity_factors", "ai_related"
+                ]
             }
         }
     },
