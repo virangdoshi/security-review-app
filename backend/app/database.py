@@ -10,12 +10,13 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Dict, Optional, Set
 
+from starlette.exceptions import HTTPException
+
 from app.logging_config import get_request_aware_logger
 from cryptography.fernet import Fernet
 from sqlalchemy import (JSON, Boolean, Column, DateTime, Float, Integer,
-                        String, Text, create_engine, event, inspect, text)
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session as SQLAlchemySession
+                        String, Text, UniqueConstraint, create_engine, event, inspect, text)
+from sqlalchemy.orm import declarative_base, sessionmaker, Session as SQLAlchemySession
 from sqlalchemy.pool import Pool
 
 logger = get_request_aware_logger(__name__)
@@ -162,11 +163,25 @@ def managed_session(session_factory):
         
     except Exception as e:
         if session:
-            logger.error("Database session error", {
-                "session_id": session_id,
-                "error": str(e),
-                "error_type": type(e).__name__
-            })
+            # Auth / validation responses are not database failures; avoid ERROR noise in logs.
+            if isinstance(e, HTTPException):
+                logger.debug(
+                    "Database session context ended with HTTPException",
+                    {
+                        "session_id": session_id,
+                        "status_code": e.status_code,
+                        "detail": getattr(e, "detail", None),
+                    },
+                )
+            else:
+                logger.error(
+                    "Database session error",
+                    {
+                        "session_id": session_id,
+                        "error": str(e),
+                        "error_type": type(e).__name__,
+                    },
+                )
             try:
                 session.rollback()
                 logger.debug("Database session rolled back after error", {
@@ -338,11 +353,16 @@ class FeedbackTable(Base):
 
 class UserTable(Base):
     __tablename__ = "users"
-    
+
     id = Column(String(36), primary_key=True)
     email = Column(String(255), unique=True, nullable=False)
     name = Column(String(255), nullable=False)
     role = Column(String(64), nullable=False)
+    # password_hash is nullable to allow future SSO-only users; local-password
+    # authentication requires a non-empty hash (see services.user_service).
+    password_hash = Column(String(255), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    is_superuser = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_login = Column(DateTime)
 
@@ -359,6 +379,26 @@ class IntegrationCredentialsTable(Base):
     last_tested = Column(DateTime)
     connection_status = Column(String(64), default="unknown")  # connected, failed, unknown
     test_results = Column(JSON)  # Store last test results
+
+class UserIntegrationCredentialsTable(Base):
+    """Per-user encrypted credentials for knowledge integrations (Confluence, Notion, SharePoint)."""
+
+    __tablename__ = "user_integration_credentials"
+    __table_args__ = (
+        UniqueConstraint("user_id", "integration_slug", name="uq_user_integration_slug"),
+    )
+
+    id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), nullable=False)
+    integration_slug = Column(String(64), nullable=False)
+    integration_type = Column(String(64), nullable=False)
+    encrypted_credentials = Column(Text, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_tested = Column(DateTime)
+    connection_status = Column(String(64), default="unknown")
+    test_results = Column(JSON)
 
 class IntegrationStateTable(Base):
     __tablename__ = "integration_states"
@@ -511,34 +551,73 @@ class CredentialManager:
 # Global credential manager
 credential_manager = CredentialManager()
 
+def _dialect_type(column: str, dialect_name: str) -> str:
+    """Return the correct DDL type per dialect for ad-hoc ALTERs.
+
+    TODO (Phase 2): delete this whole init_db ALTER block once Alembic runs
+    proper, portable migrations.
+    """
+    is_postgres = dialect_name == "postgresql"
+    if column.endswith("_at"):
+        return "TIMESTAMP" if is_postgres else "DATETIME"
+    if column == "password_hash":
+        return "VARCHAR(255)"
+    if column in ("is_active", "is_superuser"):
+        return "BOOLEAN" if is_postgres else "TINYINT(1)"
+    # performance duration columns
+    return "DOUBLE PRECISION" if is_postgres else "DOUBLE"
+
+
 async def init_db():
-    # Create all tables
+    # Create all tables from ORM metadata (safe for greenfield deploys)
     Base.metadata.create_all(bind=engine)
-    
-    # Add new columns if they don't exist
+
     inspector = inspect(engine)
-    existing_columns = [col['name'] for col in inspector.get_columns('analyses')]
-    
-    # Add raw_llm_output column if missing
-    if 'raw_llm_output' not in existing_columns:
-        with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE analyses ADD COLUMN raw_llm_output TEXT"))
-            conn.commit()
-    else:
-        # Update existing NULL values to empty strings
-        with engine.connect() as conn:
-            conn.execute(text("UPDATE analyses SET raw_llm_output = '' WHERE raw_llm_output IS NULL"))
-            conn.commit()
-    
-    # Add performance tracking columns if missing (MySQL: DATETIME for nullable timestamps)
-    performance_columns = ['started_at', 'completed_at', 'duration_seconds', 'processing_duration_seconds', 'setup_duration_seconds']
-    for column in performance_columns:
-        if column not in existing_columns:
-            column_type = "DATETIME" if column.endswith('_at') else "DOUBLE"
+    dialect_name = engine.dialect.name
+
+    def _ensure_columns(table: str, columns: list[str]) -> None:
+        existing = {col["name"] for col in inspector.get_columns(table)}
+        for column in columns:
+            if column in existing:
+                continue
+            col_type = _dialect_type(column, dialect_name)
+            # Postgres uses standard identifier quoting; MySQL uses backticks.
+            quoted = f'"{column}"' if dialect_name == "postgresql" else f"`{column}`"
             with engine.connect() as conn:
-                conn.execute(text(f"ALTER TABLE analyses ADD COLUMN `{column}` {column_type}"))
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {quoted} {col_type}"))
                 conn.commit()
-                logger.info(f"Added {column} column to analyses table")
+                logger.info("Added %s column to %s table", column, table)
+
+    _ensure_columns(
+        "analyses",
+        [
+            "raw_llm_output",
+            "started_at",
+            "completed_at",
+            "duration_seconds",
+            "processing_duration_seconds",
+            "setup_duration_seconds",
+        ],
+    )
+    # Normalise NULL raw_llm_output to empty string for downstream code that
+    # expects a string.
+    with engine.connect() as conn:
+        conn.execute(
+            text("UPDATE analyses SET raw_llm_output = '' WHERE raw_llm_output IS NULL")
+        )
+        conn.commit()
+
+    # Ensure the auth-required columns exist on legacy user tables.
+    _ensure_columns("users", ["password_hash", "is_active", "is_superuser"])
+    with engine.connect() as conn:
+        # Backfill is_active=true for rows that predate the column (NULL means
+        # pre-migration insert; treat as active so we don't accidentally lock
+        # out existing service accounts).
+        conn.execute(text("UPDATE users SET is_active = TRUE WHERE is_active IS NULL"))
+        conn.execute(
+            text("UPDATE users SET is_superuser = FALSE WHERE is_superuser IS NULL")
+        )
+        conn.commit()
 
 def get_db():
     """Enhanced database dependency with automatic leak prevention and monitoring"""
@@ -664,12 +743,14 @@ def get_db_status():
 
 # Register cleanup on application exit
 def _cleanup_all_sessions():
-    """Cleanup all sessions on application exit"""
-    logger.info("Cleaning up all database sessions on exit")
-    with _sessions_lock:
-        for session_id in list(_active_sessions.keys()):
-            _force_cleanup_session(session_id)
-            unregister_session(session_id, closed_properly=False)
+    """Cleanup all sessions on application exit (avoid logging here: streams may be closed)."""
+    try:
+        with _sessions_lock:
+            for session_id in list(_active_sessions.keys()):
+                _force_cleanup_session(session_id)
+                unregister_session(session_id, closed_properly=False)
+    except Exception:
+        pass
 
 # Register exit handler
 atexit.register(_cleanup_all_sessions)

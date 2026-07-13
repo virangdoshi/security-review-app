@@ -5,6 +5,9 @@ End-to-End test scenarios using Playwright
 from datetime import datetime
 
 import pytest
+
+pytest.importorskip("playwright", reason="install playwright for e2e tests")
+
 from playwright.async_api import async_playwright
 
 
