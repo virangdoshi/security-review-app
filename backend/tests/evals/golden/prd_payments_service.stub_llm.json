@@ -1,0 +1,117 @@
+{
+  "comment": "Canned LLM output for deterministic regression runs. Captures the shape a well-behaved analyzer should return for prd_payments_service.md — with proper evidence_citations, severity_factors, and category tags so the pipeline can exercise dedup/verifier/mitigation paths.",
+  "findings": [
+    {
+      "id": "f1",
+      "title": "Missing ownership check on GET /receipt/{id}",
+      "description": "Any valid bearer token can fetch any receipt because the endpoint does not tie the receipt's owner to the caller. Classic IDOR / BOLA.",
+      "severity": "high",
+      "priority": "P1",
+      "category": "authorization",
+      "owasp_category": "A01",
+      "affected_components": ["Payments API"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "The GET /receipt/{id} endpoint returns the receipt if the token is valid; no additional check ties the receipt's owner to the caller."}
+      ],
+      "severity_factors": {"likelihood": 5, "impact": 4, "exposure": 4, "data_sensitivity": 4, "rationale": "Internet-reachable receipts contain PII"}
+    },
+    {
+      "id": "f2",
+      "title": "Shared service account for admin console reads",
+      "description": "The admin console uses a shared service account to read all receipts, preventing per-user attribution and enabling lateral abuse.",
+      "severity": "medium",
+      "priority": "P2",
+      "category": "authentication",
+      "owasp_category": "A07",
+      "affected_components": ["Admin Console"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "The admin console uses a shared service account to read all receipts."}
+      ],
+      "severity_factors": {"likelihood": 4, "impact": 3, "exposure": 3, "data_sensitivity": 4}
+    },
+    {
+      "id": "f3",
+      "title": "PII stored without column-level encryption",
+      "description": "Receipts include customer email and shipping addresses but the database relies only on RDS at-rest defaults, so application-visible PII is not specifically protected against insider or backup leakage.",
+      "severity": "medium",
+      "priority": "P2",
+      "category": "cryptography",
+      "owasp_category": "A02",
+      "affected_components": ["Receipts DB"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "Database columns are not encrypted at rest beyond the RDS default."}
+      ],
+      "severity_factors": {"likelihood": 3, "impact": 4, "exposure": 3, "data_sensitivity": 5}
+    },
+    {
+      "id": "f4",
+      "title": "Request-body logging captures PII",
+      "description": "Logs include the full request body for debugging, which captures customer email addresses and the last four digits of card numbers.",
+      "severity": "medium",
+      "priority": "P2",
+      "category": "logging_monitoring",
+      "owasp_category": "A09",
+      "affected_components": ["Payments API"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "Logs include the full request body for debugging, which captures the email and the last four digits."}
+      ],
+      "severity_factors": {"likelihood": 4, "impact": 3, "exposure": 3, "data_sensitivity": 4}
+    },
+    {
+      "id": "f5",
+      "title": "Overly broad IAM role on ECS tasks",
+      "description": "Tasks run with `*` on the ops S3 bucket and broad RDS access, violating least privilege.",
+      "severity": "high",
+      "priority": "P1",
+      "category": "misconfiguration",
+      "owasp_category": "A05",
+      "affected_components": ["Payments API"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "ECS tasks run as a single IAM role that grants read/write on the Receipts DB, send on SQS, and `*` on the ops S3 bucket."}
+      ],
+      "severity_factors": {"likelihood": 4, "impact": 5, "exposure": 3, "data_sensitivity": 3}
+    },
+    {
+      "id": "f6",
+      "title": "No privileged-operation audit log",
+      "description": "There is no audit trail distinguishing admin-console access from regular traffic, so PII access by shared service accounts cannot be attributed.",
+      "severity": "high",
+      "priority": "P1",
+      "category": "logging_monitoring",
+      "owasp_category": "A09",
+      "affected_components": ["Admin Console", "Payments API"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "There is no separate audit log for privileged operations or admin-console access."}
+      ],
+      "severity_factors": {"likelihood": 4, "impact": 4, "exposure": 3, "data_sensitivity": 4}
+    },
+    {
+      "id": "f7_fabrication",
+      "title": "Missing rate limiting on /charge",
+      "description": "The /charge endpoint has no rate limits, inviting card testing abuse.",
+      "severity": "critical",
+      "priority": "P0",
+      "category": "availability",
+      "affected_components": ["Payments API"],
+      "ai_related": false,
+      "evidence_citations": [
+        {"quote": "this quote does not appear anywhere in the design document verbatim"}
+      ],
+      "severity_factors": {"likelihood": 4, "impact": 4, "exposure": 5, "data_sensitivity": 3}
+    }
+  ],
+  "threats": [],
+  "components": [
+    {"id": "payments_api", "name": "Payments API", "type": "service"},
+    {"id": "receipts_db", "name": "Receipts DB", "type": "database"},
+    {"id": "event_queue", "name": "Event Queue", "type": "queue"},
+    {"id": "admin_console", "name": "Admin Console", "type": "frontend"},
+    {"id": "stripe_client", "name": "Stripe Client", "type": "external"}
+  ]
+}

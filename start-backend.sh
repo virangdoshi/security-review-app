@@ -55,41 +55,16 @@ stop_service() {
 # Function to start backend service
 start_backend() {
     echo "🚀 Starting Backend Service..."
+    local PROJECT_ROOT
+    PROJECT_ROOT=$(pwd)
     
-    # Check if backend directory exists
-    if [ ! -d "backend" ]; then
-        echo "❌ Backend directory not found"
-        echo "📁 Creating backend directory..."
-        mkdir backend
-        echo "📝 Creating backend structure..."
-        cd backend
-        
-        # Create basic structure
-        mkdir -p app/{routers,services,models,database}
-        mkdir -p uploads
-        
-        # Create basic files
-        cat > main.py << 'EOF'
-from fastapi import FastAPI
-
-app = FastAPI(title="Security Design Review Assistant API")
-
-@app.get("/")
-async def root():
-    return {"message": "Backend service is running"}
-
-@app.get("/health")
-async def health():
-    return {"status": "healthy", "service": "backend"}
-EOF
-        
-        cat > requirements.txt << 'EOF'
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-python-dotenv==1.0.0
-EOF
-        
-        cd ..
+    # The backend/ tree must exist — we never scaffold a fake app here, since
+    # the real app lives under app.main. Fail fast if it's missing so we don't
+    # silently start a mock.
+    if [ ! -d "backend" ] || [ ! -f "backend/app/main.py" ]; then
+        echo "❌ backend/app/main.py not found. This script does not scaffold a mock app."
+        echo "   Make sure you are running from the repo root."
+        exit 1
     fi
     
     # Check if Python is available
@@ -122,44 +97,40 @@ EOF
         cd ..
     fi
     
-    # Create backend environment file if it doesn't exist
+    # Create backend environment file if it doesn't exist. We generate a real
+    # SECRET_KEY so the backend can boot in dev without manual intervention;
+    # production deployments must supply their own via secret store.
     if [ ! -f "backend/.env" ]; then
         echo "📝 Creating backend .env file..."
         cd backend
+        DEV_SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
         cat > .env << EOF
-# Database
-DATABASE_URL=mysql+pymysql://user:***REDACTED***@127.0.0.1:3306/security_review
+# Database (local PostgreSQL, port 5432)
+DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/security_review
 REDIS_URL=redis://localhost:6379
 
 # Debug Mode Configuration
 DEBUG=true
 LOG_LEVEL=debug
 
-# LLM Providers
-OPENAI_API_KEY=your_openai_api_key_here
-ANTHROPIC_API_KEY=your_anthropic_api_key_here
+# LLM Providers (leave blank unless you have keys; users can also supply via Settings)
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+GEMINI_API_KEY=
 DEFAULT_LLM_PROVIDER=openai
 
-# Vector Database
-PINECONE_API_KEY=your_pinecone_api_key_here
-PINECONE_ENVIRONMENT=your_pinecone_environment
+# Vector Database (optional; set SKIP_STARTUP_INDEXING=true to skip if unset)
+PINECONE_API_KEY=
+PINECONE_ENVIRONMENT=
+SKIP_STARTUP_INDEXING=true
 
-# External Integrations
-CONFLUENCE_BASE_URL=https://your-company.atlassian.net
-CONFLUENCE_USERNAME=your_email@company.com
-CONFLUENCE_API_TOKEN=your_confluence_api_token
-
-NOTION_API_KEY=your_notion_integration_key
-
-SHAREPOINT_CLIENT_ID=your_sharepoint_client_id
-SHAREPOINT_CLIENT_SECRET=your_sharepoint_client_secret
-SHAREPOINT_TENANT_ID=your_tenant_id
-SHAREPOINT_SITE_URL=https://your-company.sharepoint.com
-
-# Security
-SECRET_KEY=your_secret_key_here
+# Security — generated locally; production MUST override via secret store.
+SECRET_KEY=${DEV_SECRET_KEY}
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
+
+# Account provisioning (dev-only; leave false in production)
+ALLOW_SELF_REGISTRATION=true
 
 # File Upload
 MAX_FILE_SIZE=50MB
@@ -173,8 +144,8 @@ EOF
     cd backend
     source venv/bin/activate
     
-    # Start backend with debug logging
-    nohup python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload --log-level debug > ../backend.log 2>&1 &
+    # Start backend with debug logging (real app, not the deleted mock).
+    nohup python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --log-level debug > ../backend.log 2>&1 &
     BACKEND_PID=$!
     echo "✅ Backend started with PID: $BACKEND_PID"
     
@@ -204,7 +175,7 @@ if check_service 8000 "Backend"; then
     echo "🔄 Backend is already running, restarting..."
     stop_service 8000 "Backend"
     sleep 2
-    echo "� Starting backend service..."
+    echo "🚀 Starting backend service..."
     start_backend
 else
     echo "🚀 Starting backend service..."
@@ -215,11 +186,12 @@ echo ""
 echo "📊 Backend Service Status:"
 echo "Backend API: http://localhost:8000"
 echo "API Documentation: http://localhost:8000/docs"
-echo "Health Check: http://localhost:8000/health"
+echo "Health (liveness): http://localhost:8000/health/live"
+echo "Health (readiness): http://localhost:8000/health"
 echo "Backend Logs: tail -f backend.log"
 echo ""
-echo "🔍 To check backend health:"
-echo "curl http://localhost:8000/health"
+echo "🔍 Quick liveness check:"
+echo "curl -sf http://localhost:8000/health/live"
 echo ""
 echo "🔍 To view backend logs:"
 echo "tail -f backend.log"
