@@ -129,6 +129,28 @@ async def _run_analysis_background(
                 old_status = analysis_record.status
                 analysis_record.status = "failed"
                 analysis_record.completed_at = datetime.utcnow()
+                analysis_record.confidence_score = 0.0
+                analysis_record.summary = {
+                    "executive_summary": f"Analysis failed due to: {str(e)[:500]}",
+                    "key_findings": [],
+                    "risk_overview": {
+                        "critical_count": 0,
+                        "high_count": 0,
+                        "medium_count": 0,
+                        "low_count": 0,
+                        "overall_risk_level": "unknown",
+                    },
+                    "compliance_status": {
+                        "compliant_areas": [],
+                        "non_compliant_areas": [],
+                        "overall_status": "unknown",
+                    },
+                }
+                meta = analysis_record.analysis_metadata if isinstance(analysis_record.analysis_metadata, dict) else {}
+                meta["error_details"] = str(e)[:500] + ("..." if len(str(e)) > 500 else "")
+                meta["error_type"] = type(e).__name__
+                meta["failed_at"] = datetime.utcnow().isoformat()
+                analysis_record.analysis_metadata = meta
                 
                 # Create a proper Finding object for the error
                 error_finding = Finding(
@@ -205,6 +227,28 @@ async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
             old_status = analysis_record.status
             analysis_record.status = "failed"
             analysis_record.completed_at = datetime.utcnow()
+            analysis_record.confidence_score = 0.0
+            analysis_record.summary = {
+                "executive_summary": f"Analysis failed due to timeout after {timeout_seconds} seconds.",
+                "key_findings": [],
+                "risk_overview": {
+                    "critical_count": 0,
+                    "high_count": 0,
+                    "medium_count": 0,
+                    "low_count": 0,
+                    "overall_risk_level": "unknown",
+                },
+                "compliance_status": {
+                    "compliant_areas": [],
+                    "non_compliant_areas": [],
+                    "overall_status": "unknown",
+                },
+            }
+            timeout_meta = analysis_record.analysis_metadata if isinstance(analysis_record.analysis_metadata, dict) else {}
+            timeout_meta["error_details"] = f"Analysis timed out after {timeout_seconds} seconds"
+            timeout_meta["error_type"] = "timeout_error"
+            timeout_meta["failed_at"] = datetime.utcnow().isoformat()
+            analysis_record.analysis_metadata = timeout_meta
             analysis_record.findings = [{
                 "error": f"Analysis timed out after {timeout_seconds} seconds",
                 "type": "timeout_error",
@@ -647,87 +691,129 @@ async def get_analysis_status(
     })
     
     try:
-        # First try to get the full analysis to determine status
-        analysis_service = AnalysisService(db)
-        result = await analysis_service.get_analysis(analysis_id)
-        
-        if not result:
-            logger.warning("Analysis not found for status check", {
-                "analysis_id": analysis_id
-            })
+        # Fast path: status checks should be lightweight and never hydrate full
+        # analysis payloads during processing.
+        from app.database import AnalysisTable
+        record = (
+            db.query(
+                AnalysisTable.id,
+                AnalysisTable.status,
+                AnalysisTable.timestamp,
+                AnalysisTable.started_at,
+                AnalysisTable.completed_at,
+                AnalysisTable.duration_seconds,
+                AnalysisTable.setup_duration_seconds,
+                AnalysisTable.processing_duration_seconds,
+                AnalysisTable.confidence_score,
+                AnalysisTable.findings,
+                AnalysisTable.components,
+                AnalysisTable.summary,
+                AnalysisTable.analysis_metadata,
+            )
+            .filter(AnalysisTable.id == analysis_id)
+            .first()
+        )
+        if not record:
+            logger.warning("Analysis not found for status check", {"analysis_id": analysis_id})
             raise HTTPException(status_code=404, detail="Analysis not found")
-        
-        # Determine status based on analysis content
-        findings_count = len(result.findings) if result else 0
-        components_count = len(result.components) if result else 0
-        confidence_score = result.confidence_score if result else 0.0
-        
-        # Determine status
-        if findings_count > 0 or components_count > 0:
-            status = "completed"
-        elif confidence_score == 0.0 and findings_count == 0:
-            status = "processing"  # Still being processed
+
+        db_status = (record.status or "unknown").lower()
+        confidence_score = float(record.confidence_score or 0.0)
+        now = datetime.utcnow()
+        started_at = record.started_at or record.timestamp
+        completed_at = record.completed_at
+        if started_at:
+            end_time = completed_at or now
+            elapsed_seconds = max((end_time - started_at).total_seconds(), 0.0)
         else:
-            status = "unknown"
-        
-        # Get additional status info from database
-        try:
-            from app.database import AnalysisTable
-            db_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
-            if db_record:
-                db_status = db_record.status or "unknown"
-                started_at = db_record.started_at
-                completed_at = db_record.completed_at
-                
-                # Use database status if available, otherwise derived status
-                final_status = db_status if db_status != "pending" else status
-                
-                logger.info("✅ Analysis status retrieved successfully", {
-                    "analysis_id": analysis_id,
-                    "status": final_status,
-                    "findings_count": findings_count,
-                    "components_count": components_count,
-                    "confidence_score": confidence_score,
-                    "started_at": started_at.isoformat() if started_at else None,
-                    "completed_at": completed_at.isoformat() if completed_at else None
-                })
-                
-                return {
-                    "analysis_id": analysis_id,
-                    "status": final_status,
-                    "findings_count": findings_count,
-                    "components_count": components_count,
-                    "confidence_score": confidence_score,
-                    "started_at": started_at.isoformat() if started_at else None,
-                    "completed_at": completed_at.isoformat() if completed_at else None,
-                    "message": f"Analysis {final_status}"
-                }
+            elapsed_seconds = None
+
+        setup_duration_seconds = (
+            float(record.setup_duration_seconds)
+            if record.setup_duration_seconds is not None
+            else None
+        )
+        processing_duration_seconds = (
+            float(record.processing_duration_seconds)
+            if record.processing_duration_seconds is not None
+            else None
+        )
+        total_duration_seconds = (
+            float(record.duration_seconds)
+            if record.duration_seconds is not None
+            else elapsed_seconds
+        )
+
+        pipeline_metrics = None
+        failure_reason = None
+        if isinstance(record.analysis_metadata, dict):
+            maybe_pipeline = record.analysis_metadata.get("pipeline")
+            if isinstance(maybe_pipeline, dict):
+                pipeline_metrics = maybe_pipeline
+            # Prefer explicit error metadata persisted by analysis_service.
+            failure_reason = (
+                record.analysis_metadata.get("error_details")
+                or record.analysis_metadata.get("user_friendly")
+                or record.analysis_metadata.get("error")
+            )
+        if not failure_reason and isinstance(record.summary, dict):
+            executive = str(record.summary.get("executive_summary", "") or "").strip()
+            if executive.lower().startswith("analysis failed"):
+                failure_reason = executive
+
+        # While running, avoid touching large JSON payloads to keep this route
+        # responsive even under heavy analysis load.
+        if db_status in ("pending", "processing", "in_progress", "running"):
+            findings_count = 0
+            components_count = 0
+            final_status = "processing"
+        else:
+            findings_count = len(record.findings) if isinstance(record.findings, list) else 0
+            components_count = len(record.components) if isinstance(record.components, list) else 0
+            if db_status in ("completed", "failed"):
+                final_status = db_status
             else:
-                logger.warning("No database record found for analysis", {
-                    "analysis_id": analysis_id
-                })
-                
-        except Exception as db_err:
-            logger.error("Database error while getting status", {
+                final_status = "completed" if (findings_count > 0 or components_count > 0) else "unknown"
+
+        logger.info(
+            "✅ Analysis status retrieved successfully",
+            {
                 "analysis_id": analysis_id,
-                "db_error": str(db_err)
-            })
-        
-        # Fallback to derived status
-        logger.info("✅ Analysis status retrieved (derived)", {
-            "analysis_id": analysis_id,
-            "status": status,
-            "findings_count": findings_count,
-            "components_count": components_count
-        })
-        
+                "status": final_status,
+                "findings_count": findings_count,
+                "components_count": components_count,
+                "confidence_score": confidence_score,
+                "started_at": started_at.isoformat() if started_at else None,
+                "completed_at": completed_at.isoformat() if completed_at else None,
+                "elapsed_seconds": elapsed_seconds,
+                "setup_duration_seconds": setup_duration_seconds,
+                "processing_duration_seconds": processing_duration_seconds,
+                "total_duration_seconds": total_duration_seconds,
+                "failure_reason": failure_reason,
+            },
+        )
+
+        message = f"Analysis {final_status}"
+        if final_status == "failed" and failure_reason:
+            message = failure_reason
+
         return {
             "analysis_id": analysis_id,
-            "status": status,
+            "status": final_status,
             "findings_count": findings_count,
             "components_count": components_count,
             "confidence_score": confidence_score,
-            "message": f"Analysis {status}"
+            "started_at": started_at.isoformat() if started_at else None,
+            "completed_at": completed_at.isoformat() if completed_at else None,
+            "timing": {
+                "elapsed_seconds": elapsed_seconds,
+                "setup_duration_seconds": setup_duration_seconds,
+                "processing_duration_seconds": processing_duration_seconds,
+                "total_duration_seconds": total_duration_seconds,
+            },
+            "pipeline": pipeline_metrics,
+            "failure_reason": failure_reason,
+            "message": message,
         }
         
     except HTTPException:

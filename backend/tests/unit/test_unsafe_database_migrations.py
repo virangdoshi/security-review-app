@@ -15,8 +15,7 @@ import os
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.database import Base, engine
-from app.models import DocumentTable
+from app.database import Base, DocumentTable
 
 class TestUnsafeDatabaseMigrations:
     """Test suite to demonstrate unsafe migration issues"""

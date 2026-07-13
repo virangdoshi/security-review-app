@@ -4,18 +4,23 @@
 # Core FastAPI Stack
 fastapi==0.128.0
 uvicorn[standard]==0.30.1
+gunicorn==23.0.0
 pydantic==2.9.2
 anyio==4.8.0
 python-dotenv==1.0.0
 
-# Database (MySQL via Cloud SQL; psycopg2 for Postgres→MySQL migration)
+# Database (local/managed PostgreSQL is the supported production default;
+# PyMySQL remains only for the legacy Cloud SQL migration helper in
+# copy_postgres_to_cloud_sql.py).
 sqlalchemy==2.0.23
-PyMySQL
-psycopg2-binary
-google-cloud-secret-manager
+psycopg2-binary==2.9.9
+PyMySQL==1.1.1
+google-cloud-secret-manager==2.20.2
 
 # Authentication & Security
 python-jose[cryptography]==3.5.0
+bcrypt==5.0.0
+email-validator==2.2.0
 
 # Rate Limiting
 slowapi==0.1.9
@@ -52,3 +57,9 @@ setuptools==78.1.1
 wheel==0.46.2
 build==1.2.1
 pip==26.0.1
+
+# Testing (matches pytest addopts in pyproject.toml)
+pytest>=8.0.0
+pytest-cov>=4.1.0
+pytest-asyncio>=0.24.0
+httpx>=0.27.0

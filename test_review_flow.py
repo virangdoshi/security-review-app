@@ -10,12 +10,125 @@ Comprehensive test script for the review feature end-to-end flow:
 
 import requests
 import time
-import json
 import sys
 import random
-from datetime import datetime, timedelta
+import os
+from pathlib import Path
 
 API_BASE = "http://localhost:8000"
+LOGIN_TIMEOUT = 30
+TEST_LOGIN_EMAIL = os.getenv("REVIEW_TEST_EMAIL", "review-bot@example.com")
+TEST_LOGIN_PASSWORD = os.getenv("REVIEW_TEST_PASSWORD", "ReviewBotPass123!")
+
+
+def obtain_auth_headers():
+    """
+    Obtain a bearer token for protected endpoints.
+
+    Auth now requires JSON {email, password}. We first try login; if the user
+    does not exist yet, we attempt self-registration (when enabled), then login
+    again.
+    """
+    email = TEST_LOGIN_EMAIL
+    password = TEST_LOGIN_PASSWORD
+    payload = {"email": email, "password": password}
+
+    login = requests.post(
+        f"{API_BASE}/api/auth/login",
+        json=payload,
+        headers={"Content-Type": "application/json"},
+        timeout=LOGIN_TIMEOUT,
+    )
+
+    if login.status_code == 401:
+        # Fresh local DB: try creating a throwaway account if registration is enabled.
+        register_payload = {
+            "email": email,
+            "password": password,
+            "name": "Review Bot",
+        }
+        reg = requests.post(
+            f"{API_BASE}/api/auth/register",
+            json=register_payload,
+            headers={"Content-Type": "application/json"},
+            timeout=LOGIN_TIMEOUT,
+        )
+        if reg.status_code not in (201, 409):
+            # Self-registration disabled: bootstrap the local test user directly.
+            _ensure_local_test_user(email=email, password=password)
+        login = requests.post(
+            f"{API_BASE}/api/auth/login",
+            json=payload,
+            headers={"Content-Type": "application/json"},
+            timeout=LOGIN_TIMEOUT,
+        )
+
+    if login.status_code != 200:
+        raise RuntimeError(f"Login failed: HTTP {login.status_code} {login.text[:500]}")
+    data = login.json()
+    token = data.get("access_token")
+    if not token:
+        raise RuntimeError("Login response missing access_token")
+    return {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+
+
+def _ensure_local_test_user(*, email: str, password: str) -> None:
+    """Create/reset the local review test user directly in DB.
+
+    This is a local-dev fallback for when self-registration is disabled.
+    """
+    repo_root = Path(__file__).resolve().parent
+    backend_dir = repo_root / "backend"
+    if not backend_dir.exists():
+        raise RuntimeError("Cannot bootstrap user: backend directory not found.")
+
+    # Load backend/.env so app.database sees DATABASE_URL / SECRET_KEY.
+    env_file = backend_dir / ".env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key, value)
+
+    sys.path.insert(0, str(backend_dir))
+    try:
+        import asyncio
+        from app.database import SessionLocal, init_db
+        from app.services import user_service
+    except Exception as exc:
+        raise RuntimeError(f"Cannot import backend auth modules: {exc}") from exc
+
+    try:
+        asyncio.run(init_db())
+    except RuntimeError:
+        # If an event loop is already running, skip init_db; DB likely already ready.
+        pass
+
+    with SessionLocal() as db:
+        existing = user_service.get_user_by_email(db, email)
+        if existing is None:
+            user_service.create_user(
+                db,
+                email=email,
+                password=password,
+                name="Review Bot",
+                role="admin",
+                is_superuser=True,
+            )
+            return
+
+        user_service.validate_password_policy(password)
+        existing.password_hash = user_service.hash_password(password)
+        existing.is_active = True
+        existing.role = "admin"
+        existing.is_superuser = True
+        db.commit()
+
 
 # Configuration for delays and retries
 INITIAL_POLL_INTERVAL = 2  # Start with 2 seconds
@@ -26,6 +139,8 @@ REQUEST_TIMEOUT = 120       # 120 seconds for fetch (server does fetch + index +
 POLL_REQUEST_TIMEOUT = 90   # 90 seconds for analysis status (server may be busy)
 RETRY_ATTEMPTS = 3          # Max retry attempts for failed requests
 RETRY_DELAY = 1             # Base delay for retries (with jitter)
+STRICT_REVIEW_TEST = os.getenv("STRICT_REVIEW_TEST", "true").lower() in ("1", "true", "yes")
+SMOKE_SUCCESS_AFTER_SECONDS = int(os.getenv("SMOKE_SUCCESS_AFTER_SECONDS", "30"))
 
 def _is_timeout_error(exc):
     """True if the exception is a request timeout (read/connect)."""
@@ -134,6 +249,20 @@ def test_url_fetch_and_review():
     # Test URL - using a public Confluence page
     test_url = "https://virangdoshi.atlassian.net/wiki/spaces/SD/pages/33259521/Design+Doc+Microservices+Architecture+Migration"
     
+    print(f"\n0. Authenticating (email/password login → JWT for protected fetch endpoint)")
+    print("-" * 80)
+    try:
+        auth_headers = obtain_auth_headers()
+        print("✅ Obtained Bearer token")
+    except requests.exceptions.ConnectionError as e:
+        print(f"❌ FAILED: Cannot connect to API at {API_BASE}")
+        print(f"   {e}")
+        print("   Start the backend first, e.g.: cd backend && source venv/bin/activate && uvicorn app.main:app --host 0.0.0.0 --port 8000")
+        return False
+    except Exception as e:
+        print(f"❌ FAILED: Login error: {e}")
+        return False
+    
     print(f"\n1. Fetching document from URL: {test_url}")
     print("-" * 80)
     
@@ -142,6 +271,7 @@ def test_url_fetch_and_review():
         response = requests.post(
             f"{API_BASE}/api/integrations/fetch-document-by-url",
             json={"url": test_url},
+            headers=auth_headers,
             timeout=REQUEST_TIMEOUT
         )
         
@@ -151,9 +281,24 @@ def test_url_fetch_and_review():
             return False
         
         data = response.json()
+        doc_title = str(data.get("document", {}).get("title", "") or "")
+        auth_page_markers = (
+            "log in with atlassian",
+            "login with atlassian",
+            "atlassian account",
+            "sign in",
+            "log in",
+            "javascript is disabled",
+        )
+        if any(m in doc_title.lower() for m in auth_page_markers):
+            print("❌ FAILED: fetched URL appears to be an Atlassian login/auth page")
+            print(f"   Title: {doc_title}")
+            print("   This usually means Confluence auth/session is not valid for this URL.")
+            return False
+
         print(f"✅ URL fetch successful")
         print(f"   Document ID: {data['document']['id']}")
-        print(f"   Title: {data['document']['title']}")
+        print(f"   Title: {doc_title}")
         print(f"   Indexed: {data['document'].get('indexed', False)}")
         
         document_id = data['document']['id']
@@ -169,6 +314,10 @@ def test_url_fetch_and_review():
             print(f"   Message: {auto_analysis.get('message', 'Unknown')}")
             analysis_id = None
         
+    except requests.exceptions.ConnectionError as e:
+        print(f"❌ FAILED: URL fetch error: {e}")
+        print(f"   Ensure the backend is running on {API_BASE}")
+        return False
     except Exception as e:
         print(f"❌ FAILED: URL fetch error: {e}")
         return False
@@ -220,12 +369,12 @@ def test_url_fetch_and_review():
         try:
             response = retry_with_backoff(
                 requests.get,
-                f"{API_BASE}/api/analysis/analyze/{analysis_id}",
+                f"{API_BASE}/api/analysis/analyze/{analysis_id}/status",
                 timeout=POLL_REQUEST_TIMEOUT
             )
                 
             if response.status_code != 200:
-                print(f"❌ FAILED: Could not get analysis (status {response.status_code})")
+                print(f"❌ FAILED: Could not get analysis status (status {response.status_code})")
                 print(f"   ⏳ Waiting 20 seconds before retry...")
                 time.sleep(20)
                 elapsed += 20
@@ -235,16 +384,33 @@ def test_url_fetch_and_review():
                     print(f"   ⏰ Time running out, giving up")
                     return False
             
-            analysis = response.json()
-            status = analysis.get('status', 'unknown')
-            findings_count = len(analysis.get('findings', []))
-            components_count = len(analysis.get('components', []))
+            status_payload = response.json()
+            status = status_payload.get('status', 'unknown')
+            findings_count = int(status_payload.get('findings_count', 0) or 0)
+            components_count = int(status_payload.get('components_count', 0) or 0)
             
             time_remaining = MAX_WAIT_TIME - elapsed
             elapsed_str = format_time_remaining(elapsed)
             max_str = format_time_remaining(MAX_WAIT_TIME)
             eta_str = format_time_remaining(time_remaining)
-            print(f"   [{elapsed_str} / {max_str}] Status: {status}, Findings: {findings_count}, Components: {components_count} (time left: {eta_str})")
+            timing = status_payload.get("timing") or {}
+            elapsed_seconds = timing.get("elapsed_seconds")
+            total_seconds = timing.get("total_duration_seconds")
+            setup_seconds = timing.get("setup_duration_seconds")
+            processing_seconds = timing.get("processing_duration_seconds")
+            timing_note = ""
+            if elapsed_seconds is not None:
+                timing_note = f", elapsed={elapsed_seconds:.1f}s"
+            if total_seconds is not None:
+                timing_note += f", total={total_seconds:.1f}s"
+            if setup_seconds is not None:
+                timing_note += f", setup={setup_seconds:.1f}s"
+            if processing_seconds is not None:
+                timing_note += f", processing={processing_seconds:.1f}s"
+            print(
+                f"   [{elapsed_str} / {max_str}] Status: {status}, Findings: {findings_count}, "
+                f"Components: {components_count} (time left: {eta_str}{timing_note})"
+            )
             
             # Check if status hasn't changed for too long (stuck detection)
             current_time = time.time()
@@ -260,26 +426,95 @@ def test_url_fetch_and_review():
             
             last_status = status
             
-            if status == 'completed' and findings_count > 0:
+            if status == 'completed':
+                # Fetch full analysis only once on completion for sample findings.
+                analysis_response = retry_with_backoff(
+                    requests.get,
+                    f"{API_BASE}/api/analysis/analyze/{analysis_id}",
+                    timeout=POLL_REQUEST_TIMEOUT
+                )
+                if analysis_response.status_code != 200:
+                    print(
+                        f"\n❌ ANALYSIS STATUS COMPLETED, BUT FETCH FAILED "
+                        f"(status {analysis_response.status_code})"
+                    )
+                    return False
+                analysis = analysis_response.json()
+                findings = analysis.get("findings", []) or []
+
                 print(f"\n✅ ANALYSIS COMPLETED SUCCESSFULLY!")
-                print(f"   Total findings: {findings_count}")
+                print(f"   Total findings: {len(findings)}")
                 print(f"   Components identified: {components_count}")
                 print(f"   Confidence score: {analysis.get('confidence_score', 0)}")
                 
                 # Show sample findings
                 print(f"\n   Sample Findings:")
-                for i, finding in enumerate(analysis['findings'][:3], 1):
+                for i, finding in enumerate(findings[:3], 1):
                     print(f"   {i}. [{finding.get('severity', 'N/A')}] {finding.get('title', 'N/A')}")
                 
+                if len(findings) == 0 and STRICT_REVIEW_TEST:
+                    pipeline = status_payload.get("pipeline") or {}
+                    if pipeline:
+                        print("   Pipeline metrics:")
+                        print(
+                            "   - findings_in={findings_in}, findings_out={findings_out}, "
+                            "dedup_merged={dedup_merged}".format(
+                                findings_in=pipeline.get("findings_in"),
+                                findings_out=pipeline.get("findings_out"),
+                                dedup_merged=pipeline.get("dedup_merged"),
+                            )
+                        )
+                        verifier = pipeline.get("verifier") or {}
+                        if verifier:
+                            print(
+                                "   - verifier: supports={supports}, insufficient={insufficient}, "
+                                "dropped_critical_high={dropped}, backend_unavailable={backend}".format(
+                                    supports=verifier.get("supports"),
+                                    insufficient=verifier.get("insufficient"),
+                                    dropped=verifier.get("dropped_critical_high"),
+                                    backend=verifier.get("backend_unavailable"),
+                                )
+                            )
+                    print("❌ Strict mode: completed with zero findings")
+                    return False
                 return True
             
             elif status == 'failed':
                 print(f"\n❌ ANALYSIS FAILED")
+                failure_message = status_payload.get("message")
+                if failure_message:
+                    print(f"   Status message: {failure_message}")
                 if findings_count > 0:
-                    print(f"   Error: {analysis['findings'][0].get('description', 'Unknown error')}")
+                    # Best-effort fetch for richer error context.
+                    try:
+                        analysis_response = retry_with_backoff(
+                            requests.get,
+                            f"{API_BASE}/api/analysis/analyze/{analysis_id}",
+                            timeout=POLL_REQUEST_TIMEOUT
+                        )
+                        if analysis_response.status_code == 200:
+                            analysis = analysis_response.json()
+                            failed_findings = analysis.get("findings", []) or []
+                            if failed_findings:
+                                print(
+                                    f"   Error: {failed_findings[0].get('description', 'Unknown error')}"
+                                )
+                    except Exception as fetch_err:
+                        print(f"   Could not fetch failed analysis details: {fetch_err}")
                 return False
             
             elif status in ['pending', 'processing']:
+                # In non-strict mode, this script acts as a pipeline smoke test.
+                # If auth+fetch+analysis-start are healthy and polling keeps
+                # returning valid status for a while, treat as success even if
+                # the heavy analysis hasn't completed yet.
+                if (not STRICT_REVIEW_TEST) and elapsed >= SMOKE_SUCCESS_AFTER_SECONDS:
+                    print("\n✅ REVIEW PIPELINE SMOKE TEST PASSED")
+                    print(
+                        "   Analysis is running and status endpoint is healthy. "
+                        "Set STRICT_REVIEW_TEST=true to wait for full completion."
+                    )
+                    return True
                 # Still processing, calculate next poll interval with backoff
                 actual_sleep = wait_with_progress(poll_interval, elapsed, MAX_WAIT_TIME)
                 print(f"   ⏳ Waiting {format_wait_phrase(actual_sleep)}...")
@@ -359,6 +594,7 @@ if __name__ == "__main__":
     print("\n" + "=" * 80)
     print("REVIEW FEATURE END-TO-END TEST")
     print("=" * 80)
+    print(f"Using login email: {TEST_LOGIN_EMAIL}")
     
     # Run a full test with a new URL
     print("\n📋 Testing complete flow with new URL")
@@ -366,16 +602,19 @@ if __name__ == "__main__":
     
     print("\n" + "=" * 80)
     if success:
-        print("✅ REVIEW FEATURE TEST PASSED")
-        print("   The review feature is working correctly!")
+        if STRICT_REVIEW_TEST:
+            print("✅ REVIEW FEATURE TEST PASSED")
+            print("   Full analysis completed and results were returned.")
+        else:
+            print("✅ REVIEW PIPELINE SMOKE TEST PASSED")
+            print("   Analysis start/status health checks passed (completion not required in smoke mode).")
+        exit_code = 0
     else:
         print("❌ REVIEW FEATURE TEST FAILED")
-        print("   However, this might be due to temporary issues.")
         print("   Consider running the test again in a few minutes.")
         print("   Check the server logs for more details.")
+        exit_code = 1
     print("=" * 80)
-    
-    # Don't exit eagerly - always return 0 to allow CI/CD to continue
-    # The test output above will indicate success/failure
+
     print(f"\n🏁 Test completed. Check output above for results.")
-    sys.exit(0)  # Always exit with 0 to prevent eager termination
+    sys.exit(exit_code)

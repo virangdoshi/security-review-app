@@ -35,8 +35,14 @@ stop_service() {
 
 # Function to stop backend by PID
 stop_backend() {
+    local pid_file=""
     if [ -f "backend.pid" ]; then
-        BACKEND_PID=$(cat backend.pid)
+        pid_file="backend.pid"
+    elif [ -f "backend/backend.pid" ]; then
+        pid_file="backend/backend.pid"
+    fi
+    if [ -n "$pid_file" ]; then
+        BACKEND_PID=$(cat "$pid_file")
         if kill -0 $BACKEND_PID 2>/dev/null; then
             echo "🛑 Stopping backend (PID: $BACKEND_PID)..."
             kill -TERM $BACKEND_PID
@@ -52,7 +58,7 @@ stop_backend() {
         else
             echo "ℹ️ Backend PID $BACKEND_PID is not running"
         fi
-        rm -f backend.pid
+        rm -f "$pid_file"
     else
         echo "ℹ️ Backend PID file not found"
     fi
@@ -64,24 +70,6 @@ echo "🔍 Checking running services..."
 # Stop backend by PID first (more reliable)
 stop_backend
 
-# Stop Cloud SQL Auth Proxy if start-debug.sh recorded its PID
-if [ -f "cloud-sql-proxy.pid" ]; then
-    PROXY_PID=$(cat cloud-sql-proxy.pid)
-    if kill -0 "$PROXY_PID" 2>/dev/null; then
-        echo "🛑 Stopping Cloud SQL Auth Proxy (PID: $PROXY_PID)..."
-        kill -TERM "$PROXY_PID" 2>/dev/null || true
-        sleep 1
-        if kill -0 "$PROXY_PID" 2>/dev/null; then
-            echo "⚠️ Force stopping Cloud SQL Auth Proxy..."
-            kill -KILL "$PROXY_PID" 2>/dev/null || true
-        fi
-        echo "✅ Cloud SQL Auth Proxy stopped"
-    else
-        echo "ℹ️ Cloud SQL proxy PID $PROXY_PID is not running"
-    fi
-    rm -f cloud-sql-proxy.pid
-fi
-
 # Stop any remaining services by port
 stop_service 8000 "Backend"
 stop_service 3000 "Frontend"
@@ -90,8 +78,8 @@ stop_service 3000 "Frontend"
 echo ""
 echo "🧹 Cleaning up remaining processes..."
 
-# Kill any remaining uvicorn processes
-pkill -f "uvicorn main:app" 2>/dev/null && echo "✅ Cleaned up uvicorn processes"
+# Kill any remaining uvicorn processes started for our real app.
+pkill -f "uvicorn.*app.main:app" 2>/dev/null && echo "✅ Cleaned up uvicorn processes"
 
 # Kill any remaining next processes
 pkill -f "next dev" 2>/dev/null && echo "✅ Cleaned up Next.js processes"
