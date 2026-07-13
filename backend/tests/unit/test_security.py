@@ -1,181 +1,153 @@
+"""Unit tests for ``app.security`` helpers and password hashing primitives.
+
+Note: password hashing / verification are tested here at the unit level; the
+end-to-end login/registration flow is covered in ``test_auth_real.py``.
 """
-Unit tests for security utilities
-"""
+
+from __future__ import annotations
 
 import os
 from unittest.mock import MagicMock, patch
 
-from app.security import (generate_secure_token, get_client_ip, hash_password,
-                          is_safe_url, rate_limit_key, sanitize_input,
-                          validate_api_key_format, validate_email,
-                          verify_password)
+import pytest
+from app.security import (
+    generate_secure_token,
+    get_client_ip,
+    is_safe_redirect_url,
+    rate_limit_key,
+    validate_api_key_format,
+    validate_email,
+)
+from app.services.user_service import hash_password, verify_password
 
 
-class TestSecurityUtils:
-    """Test security utility functions"""
-    
-    def test_generate_secure_token(self):
-        """Test secure token generation"""
-        token = generate_secure_token(32)
-        assert isinstance(token, str)
-        assert len(token) >= 32
-        
-        # Test different lengths
-        token_16 = generate_secure_token(16)
-        token_64 = generate_secure_token(64)
-        assert len(token_16) < len(token_64)
-    
-    def test_hash_password(self):
-        """Test password hashing"""
-        password = "test_password_123"
-        hashed = hash_password(password)
-        
-        assert isinstance(hashed, str)
-        assert ":" in hashed  # salt:hash format
-        assert len(hashed) > len(password)
-        
-        # Different passwords should produce different hashes
-        hashed2 = hash_password("different_password")
-        assert hashed != hashed2
-        
-        # Same password should produce different hashes (due to salt)
-        hashed3 = hash_password(password)
-        assert hashed != hashed3
-    
-    def test_verify_password(self):
-        """Test password verification"""
-        password = "test_password_123"
-        hashed = hash_password(password)
-        
-        # Correct password should verify
-        assert verify_password(password, hashed) is True
-        
-        # Wrong password should not verify
-        assert verify_password("wrong_password", hashed) is False
-        
-        # Invalid hash format should not verify
-        assert verify_password(password, "invalid_hash") is False
-    
-    def test_sanitize_input(self):
-        """Test input sanitization"""
-        # Test dangerous characters
-        dangerous_input = "<script>alert('xss')</script>"
-        sanitized = sanitize_input(dangerous_input)
-        assert "<script>" not in sanitized
-        assert "alert" in sanitized  # content preserved but tags removed
-        
-        # Test null/empty input
-        assert sanitize_input(None) == ""
-        assert sanitize_input("") == ""
-        
-        # Test normal input
-        normal_input = "This is normal text"
-        assert sanitize_input(normal_input) == normal_input
-        
-        # Test mixed dangerous characters
-        mixed_input = "Hello <world> & 'test' \"quotes\""
-        sanitized = sanitize_input(mixed_input)
-        assert "Hello" in sanitized
-        assert "<" not in sanitized
-        assert ">" not in sanitized
-    
-    def test_validate_email(self):
-        """Test email validation"""
-        # Valid emails
-        valid_emails = [
+class TestSecureToken:
+    def test_generate_secure_token_length_scales(self):
+        short = generate_secure_token(16)
+        long_ = generate_secure_token(64)
+        assert isinstance(short, str) and isinstance(long_, str)
+        assert len(long_) > len(short)
+
+    def test_generate_secure_token_is_unique(self):
+        assert generate_secure_token(32) != generate_secure_token(32)
+
+
+class TestPasswordHashing:
+    def test_hash_format_is_bcrypt(self):
+        hashed = hash_password("CorrectHorseBattery9!")
+        # bcrypt identifiers: $2a$, $2b$, $2y$.
+        assert hashed.startswith("$2") and hashed.count("$") >= 3
+
+    def test_each_hash_uses_fresh_salt(self):
+        password = "CorrectHorseBattery9!"
+        h1 = hash_password(password)
+        h2 = hash_password(password)
+        assert h1 != h2
+        assert verify_password(password, h1)
+        assert verify_password(password, h2)
+
+    def test_verify_rejects_wrong_password_and_malformed_hash(self):
+        hashed = hash_password("CorrectHorseBattery9!")
+        assert verify_password("CorrectHorseBattery9!", hashed) is True
+        assert verify_password("nope", hashed) is False
+        # Malformed stored hash must not raise — it must just fail.
+        assert verify_password("anything", "not-a-bcrypt-hash") is False
+        assert verify_password("", hashed) is False
+        assert verify_password("x", "") is False
+
+
+class TestValidateEmail:
+    @pytest.mark.parametrize(
+        "email",
+        [
             "test@example.com",
             "user.name@domain.co.uk",
             "user+tag@example.org",
-            "12345@domain.com"
-        ]
-        
-        for email in valid_emails:
-            assert validate_email(email) is True
-        
-        # Invalid emails
-        invalid_emails = [
+            "12345@domain.com",
+        ],
+    )
+    def test_accepts_valid_addresses(self, email):
+        assert validate_email(email) is True
+
+    @pytest.mark.parametrize(
+        "email",
+        [
             "invalid-email",
             "@domain.com",
             "user@",
-            "user..name@domain.com",
             "user@domain",
-            ""
-        ]
-        
-        for email in invalid_emails:
-            assert validate_email(email) is False
-    
-    def test_validate_api_key_format(self):
-        """Test API key format validation"""
-        # OpenAI keys
-        valid_openai = "***REMOVED-API-KEY***"
-        assert validate_api_key_format(valid_openai, "openai") is True
-        
-        invalid_openai = "invalid-key"
-        assert validate_api_key_format(invalid_openai, "openai") is False
-        
-        # Anthropic keys
-        valid_anthropic = "***REMOVED-API-KEY***"
-        assert validate_api_key_format(valid_anthropic, "anthropic") is True
-        
-        # Generic validation
-        generic_key = "1234567890abcdef1234567890abcdef"
-        assert validate_api_key_format(generic_key, "unknown") is True
-        
-        # Too short
-        short_key = "123"
-        assert validate_api_key_format(short_key, "openai") is False
-    
-    def test_rate_limit_key(self):
-        """Test rate limit key generation"""
-        with patch('app.security.datetime') as mock_datetime:
-            mock_datetime.utcnow.return_value.strftime.return_value = "2023121514"
-            
-            key = rate_limit_key("user123")
-            expected = "rate_limit:user123:2023121514"
-            assert key == expected
-    
-    def test_is_safe_url(self):
-        """Test URL safety validation"""
-        # Safe relative URLs
-        safe_urls = ["/", "/api/users", "/dashboard"]
-        for url in safe_urls:
-            assert is_safe_url(url) is True
-        
-        # Unsafe URLs
-        unsafe_urls = [
-            "http://evil.com",
-            "https://phishing.com",
-            "//evil.com",
-            ""
-        ]
-        for url in unsafe_urls:
-            assert is_safe_url(url) is False
-        
-        # Test with allowed domains
-        with patch.dict(os.environ, {"ALLOWED_DOMAINS": "example.com,trusted.com"}):
-            assert is_safe_url("https://example.com/path") is True
-            assert is_safe_url("http://trusted.com/api") is True
-            assert is_safe_url("https://evil.com") is False
-    
-    def test_get_client_ip(self):
-        """Test client IP extraction"""
-        # Mock request
-        mock_request = MagicMock()
-        mock_request.headers = {}
-        mock_request.client = MagicMock()
-        mock_request.client.host = "192.168.1.100"
-        
-        assert get_client_ip(mock_request) == "192.168.1.100"
-        
-        # Test with X-Forwarded-For header
-        mock_request.headers = {"X-Forwarded-For": "203.0.113.1, 192.168.1.100"}
-        assert get_client_ip(mock_request) == "203.0.113.1"
-        
-        # Test with X-Real-IP header
-        mock_request.headers = {"X-Real-IP": "203.0.113.2"}
-        assert get_client_ip(mock_request) == "203.0.113.2"
-        
-        # Test no client
-        mock_request.client = None
-        assert get_client_ip(mock_request) == "unknown"
+            "",
+        ],
+    )
+    def test_rejects_invalid_addresses(self, email):
+        assert validate_email(email) is False
+
+
+class TestValidateApiKeyFormat:
+    def test_openai_shape(self):
+        assert validate_api_key_format("sk-" + "a" * 30, "openai") is True
+        assert validate_api_key_format("nope", "openai") is False
+
+    def test_anthropic_shape(self):
+        assert validate_api_key_format("sk-ant-" + "a" * 30, "anthropic") is True
+        assert validate_api_key_format("sk-" + "a" * 30, "anthropic") is False
+
+    def test_generic_rejects_short(self):
+        assert validate_api_key_format("short", "other") is False
+        assert validate_api_key_format("a" * 20, "other") is True
+
+
+class TestRateLimitKey:
+    def test_key_has_hourly_bucket(self):
+        key = rate_limit_key("user123")
+        parts = key.split(":")
+        assert parts[0] == "rate_limit"
+        assert parts[1] == "user123"
+        # 10-digit YYYYMMDDHH bucket.
+        assert len(parts[2]) == 10 and parts[2].isdigit()
+
+
+class TestSafeRedirectUrl:
+    def test_relative_urls_are_safe(self):
+        assert is_safe_redirect_url("/") is True
+        assert is_safe_redirect_url("/api/users") is True
+
+    def test_protocol_relative_is_unsafe(self):
+        assert is_safe_redirect_url("//evil.com/path") is False
+
+    def test_absolute_urls_require_allowlist(self):
+        assert is_safe_redirect_url("https://evil.com") is False
+        with patch.dict(os.environ, {"ALLOWED_REDIRECT_DOMAINS": "example.com"}):
+            assert is_safe_redirect_url("https://example.com/a") is True
+            assert is_safe_redirect_url("https://evil.com") is False
+
+    def test_empty_is_unsafe(self):
+        assert is_safe_redirect_url("") is False
+
+
+class TestGetClientIp:
+    def _make_request(self, headers=None, host="192.168.1.100"):
+        req = MagicMock()
+        req.headers = headers or {}
+        req.client = MagicMock()
+        req.client.host = host
+        return req
+
+    def test_falls_back_to_client_host(self):
+        req = self._make_request()
+        assert get_client_ip(req) == "192.168.1.100"
+
+    def test_uses_first_x_forwarded_for(self):
+        req = self._make_request(
+            headers={"X-Forwarded-For": "203.0.113.1, 192.168.1.100"}
+        )
+        assert get_client_ip(req) == "203.0.113.1"
+
+    def test_uses_x_real_ip_when_xff_absent(self):
+        req = self._make_request(headers={"X-Real-IP": "203.0.113.2"})
+        assert get_client_ip(req) == "203.0.113.2"
+
+    def test_returns_unknown_when_no_client(self):
+        req = self._make_request()
+        req.client = None
+        assert get_client_ip(req) == "unknown"

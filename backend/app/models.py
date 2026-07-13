@@ -68,6 +68,34 @@ class Threat(BaseModel):
     affected_features: Optional[List[str]] = None  # Features from PRD impacted
     metadata: Optional[Dict[str, Any]] = None
 
+class EvidenceCitation(BaseModel):
+    """Verbatim quote from the design document that supports a finding.
+
+    Populated by the LLM (``quote`` required) and enriched by the review
+    pipeline with chunk/doc anchors when possible.
+    """
+
+    quote: str
+    chunk_id: Optional[str] = None
+    doc_id: Optional[str] = None
+    char_start: Optional[int] = None
+    char_end: Optional[int] = None
+    source: Optional[str] = None  # e.g. "llm", "fast_check", "verifier"
+
+
+class SeverityFactors(BaseModel):
+    """Factors elicited from the LLM; scored deterministically in Python.
+
+    See :mod:`app.services.review.severity_scoring` for the formula.
+    """
+
+    likelihood: int
+    impact: int
+    exposure: int
+    data_sensitivity: int
+    rationale: Optional[str] = None
+
+
 class Finding(BaseModel):
     id: str
     title: str
@@ -79,9 +107,35 @@ class Finding(BaseModel):
     citation_url: Optional[str] = None
     citation_text: Optional[str] = None
     recommendation: Optional[str] = None
+    recommendation_raw: Optional[str] = None  # original LLM text pre-catalog
     # Developer-friendly context
     affected_features: Optional[List[str]] = None  # Features from PRD/design doc
     code_locations: Optional[List[str]] = None  # Potential code areas affected
+    affected_components: Optional[List[str]] = None  # Validated component ids
+    unresolved_affected_components: Optional[List[str]] = None
+    # Evidence + severity (populated by the review pipeline)
+    evidence_citations: Optional[List[EvidenceCitation]] = None
+    severity_factors: Optional[SeverityFactors] = None
+    risk_score: Optional[float] = None  # 0..10 from severity_scoring
+    # Dedup + taxonomy
+    canonical_issue_key: Optional[str] = None
+    weakness_family: Optional[str] = None
+    source_frameworks: Optional[List[str]] = None
+    framework_refs: Optional[List[str]] = None
+    merged_finding_ids: Optional[List[str]] = None
+    # Mitigation catalog
+    mitigation_id: Optional[str] = None
+    mitigation_title: Optional[str] = None
+    mitigation_refs: Optional[List[str]] = None
+    mitigation_catalog_version: Optional[str] = None
+    # Verifier output
+    verifier_verdict: Optional[str] = None  # supports | contradicts | insufficient | skipped
+    verifier_reason: Optional[str] = None
+    verifier_version: Optional[str] = None
+    low_confidence: Optional[bool] = None
+    low_confidence_reasons: Optional[List[str]] = None
+    # Reproducibility
+    prompt_version: Optional[str] = None
     # Multiple threat model mappings
     stride_categories: Optional[List[str]] = None
     owasp_2021_categories: Optional[List[str]] = None  # OWASP Top 10 2021 mappings

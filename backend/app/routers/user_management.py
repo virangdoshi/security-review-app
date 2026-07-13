@@ -3,6 +3,7 @@ User Management API Routes
 Handles API keys, custom knowledge sources, and threat model configurations
 """
 
+import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -74,14 +75,22 @@ async def create_api_key(
 ):
     """Create a new API key"""
     try:
-        # Validate the API key first
-        is_valid = await ApiKeyService.validate_api_key(
-            api_key_data.provider, 
-            api_key_data.api_key
+        # Optional live validation (OpenAI/Gemini call out). Disable if offline or flaky egress.
+        validate_on_save = os.getenv("API_KEY_VALIDATE_ON_SAVE", "true").lower() not in (
+            "0",
+            "false",
+            "no",
         )
-        
-        if not is_valid:
-            raise HTTPException(status_code=400, detail="Invalid API key")
+        if validate_on_save:
+            is_valid = await ApiKeyService.validate_api_key(
+                api_key_data.provider,
+                api_key_data.api_key,
+            )
+            if not is_valid:
+                raise HTTPException(
+                    status_code=400,
+                    detail="API key could not be verified. Check the key, network egress to the provider, or set API_KEY_VALIDATE_ON_SAVE=false to store without a live check.",
+                )
         
         result = await ApiKeyService.add_api_key(
             user_id=current_user.id,

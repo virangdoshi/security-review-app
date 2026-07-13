@@ -377,7 +377,32 @@ def get_application_migrations() -> List[Migration]:
                 ALTER TABLE custom_knowledge_sources DROP COLUMN user_id;
                 ALTER TABLE threat_model_configs DROP COLUMN user_id;
             """
-        )
+        ),
+
+        Migration(
+            version="005_user_integration_credentials",
+            description="Per-user knowledge integration credentials (Confluence, Notion, SharePoint)",
+            up_sql="""
+                CREATE TABLE IF NOT EXISTS user_integration_credentials (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    user_id VARCHAR(36) NOT NULL,
+                    integration_slug VARCHAR(64) NOT NULL,
+                    integration_type VARCHAR(64) NOT NULL,
+                    encrypted_credentials TEXT NOT NULL,
+                    is_active BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    last_tested TIMESTAMP NULL,
+                    connection_status VARCHAR(64) DEFAULT 'unknown',
+                    test_results JSON,
+                    UNIQUE KEY uq_user_integration_slug (user_id, integration_slug),
+                    INDEX idx_user_integration_credentials_user_id (user_id)
+                );
+            """,
+            down_sql="""
+                DROP TABLE IF EXISTS user_integration_credentials;
+            """
+        ),
     ]
 
 def get_migration_manager() -> MigrationManager:

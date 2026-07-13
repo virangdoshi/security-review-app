@@ -7,7 +7,8 @@ session management, and security controls function correctly.
 
 import pytest
 import time
-import jwt
+from jose import jwt
+from jose import ExpiredSignatureError, JWTError
 import hashlib
 import secrets
 from unittest.mock import patch, MagicMock, AsyncMock
@@ -745,9 +746,9 @@ class TestAuthentication:
                 "user_id": payload["user_id"],
                 "exp": payload["exp"]
             }
-        except jwt.ExpiredSignatureError:
+        except ExpiredSignatureError:
             return {"valid": False, "error": "Token expired"}
-        except jwt.InvalidTokenError:
+        except JWTError:
             return {"valid": False, "error": "Invalid token"}
     
     def _create_session(self, user_id: str, expires_in: int = 3600) -> Dict[str, Any]:

@@ -8,7 +8,7 @@ import logging
 import os
 from typing import Any, Dict, List
 
-from app.credentials_service import IntegrationCredentialsService
+from app.credentials_service import IntegrationCredentialsService, UserIntegrationCredentialsService
 from app.database import get_db
 from app.services.vector_service import VectorService
 from app.services.knowledge_integrations import IntegrationsManager
@@ -77,9 +77,37 @@ class IndexingService:
                 logger.error(error_msg)
                 raise RuntimeError(error_msg)
             
-            # Get all active integrations
-            integrations = IntegrationCredentialsService.list_active_integrations(db)
-            
+            # Build work list: per-user knowledge integrations + legacy global rows
+            from app.integration_scope import parse_scoped_integration_name
+
+            integrations: List[Dict[str, Any]] = []
+            for uid in UserIntegrationCredentialsService.list_distinct_user_ids_with_integrations(db):
+                for row in UserIntegrationCredentialsService.list_active_integrations(db, uid):
+                    integrations.append(
+                        {
+                            "integration_name": row["scoped_integration_name"],
+                            "integration_type": row["integration_type"],
+                            "connection_status": row.get("connection_status") or "unknown",
+                            "_user_id": uid,
+                            "_slug": row["integration_name"],
+                        }
+                    )
+            legacy = IntegrationCredentialsService.list_active_integrations(db)
+            for row in legacy:
+                name = row["integration_name"]
+                it = (row.get("integration_type") or "").lower()
+                if it == "openai" or it not in ("confluence", "notion", "sharepoint"):
+                    continue
+                if parse_scoped_integration_name(name):
+                    continue
+                integrations.append(
+                    {
+                        "integration_name": name,
+                        "integration_type": row["integration_type"],
+                        "connection_status": row.get("connection_status") or "unknown",
+                    }
+                )
+
             if not integrations:
                 logger.info("   No active integrations found for indexing")
                 return {
@@ -107,14 +135,21 @@ class IndexingService:
             
             # Process each integration
             for integration in integrations:
-                if integration['connection_status'] != 'connected':
-                    logger.info(f"   ⏭️ Skipping {integration['integration_name']} - not connected")
+                if integration.get("connection_status") == "failed":
+                    logger.info(f"   ⏭️ Skipping {integration['integration_name']} - connection failed")
                     continue
                 
                 logger.info(f"   📚 Starting indexing for {integration['integration_name']}...")
                 
                 # Get credentials and add integration
-                credentials = IntegrationCredentialsService.get_credentials(db, integration['integration_name'])
+                if "_user_id" in integration and "_slug" in integration:
+                    credentials = UserIntegrationCredentialsService.get_credentials(
+                        db, integration["_user_id"], integration["_slug"]
+                    )
+                else:
+                    credentials = IntegrationCredentialsService.get_credentials(
+                        db, integration["integration_name"]
+                    )
                 if credentials:
                     # Create integration based on type
                     integration_type = integration['integration_type']
