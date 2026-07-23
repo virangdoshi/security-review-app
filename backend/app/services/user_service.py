@@ -185,6 +185,53 @@ def create_user(
     return user
 
 
+def ensure_dev_default_admin(db: Session) -> Optional[UserTable]:
+    """Idempotently create the local-dev ``admin`` / ``admin`` user.
+
+    Enabled by default when ENVIRONMENT is not production-like. In
+    production/staging this is a no-op unless ``BOOTSTRAP_DEFAULT_ADMIN=true``
+    is set explicitly. Set ``BOOTSTRAP_DEFAULT_ADMIN=false`` to disable in
+    development. Credentials are overridable via ``BOOTSTRAP_ADMIN_EMAIL`` /
+    ``BOOTSTRAP_ADMIN_PASSWORD`` (defaults: admin / admin).
+    """
+    from app.config import is_production_like
+
+    flag = os.getenv("BOOTSTRAP_DEFAULT_ADMIN", "").strip().lower()
+    if flag in ("0", "false", "no"):
+        return None
+    if is_production_like() and flag not in ("1", "true", "yes"):
+        return None
+
+    email = (os.getenv("BOOTSTRAP_ADMIN_EMAIL") or "admin").strip().lower()
+    password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or "admin"
+    if not email or not password:
+        return None
+
+    existing = get_user_by_email(db, email)
+    if existing is not None:
+        return existing
+
+    user = UserTable(
+        id=str(uuid.uuid4()),
+        email=email,
+        name="Admin",
+        role="admin",
+        password_hash=hash_password(password),
+        is_active=True,
+        is_superuser=True,
+        created_at=datetime.utcnow(),
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    logger.warning(
+        "Bootstrapped default admin user email=%s — change or disable "
+        "(BOOTSTRAP_DEFAULT_ADMIN=false) before any shared deployment.",
+        user.email,
+    )
+    return user
+
+
 def authenticate_user(
     db: Session, *, email: str, password: str
 ) -> Optional[UserTable]:
