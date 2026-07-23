@@ -1,11 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import { 
-  DocumentArrowDownIcon, 
+import {
+  DocumentArrowDownIcon,
   CheckCircleIcon,
   ExclamationTriangleIcon,
-  CogIcon
+  CogIcon,
 } from '@heroicons/react/24/outline'
 import { Analysis } from '@/types'
 
@@ -27,13 +27,15 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
   const [exportStatus, setExportStatus] = useState<'idle' | 'success' | 'error'>('idle')
   const [exportMessage, setExportMessage] = useState('')
   const [selectedFormat, setSelectedFormat] = useState<'pdf' | 'docx'>('pdf')
-  const [selectedAudience, setSelectedAudience] = useState<'executive' | 'technical' | 'security' | 'compliance'>('executive')
+  const [selectedAudience, setSelectedAudience] = useState<
+    'executive' | 'technical' | 'security' | 'compliance'
+  >('executive')
   const [selectedSections, setSelectedSections] = useState({
     summary: true,
     findings: true,
     threats: true,
     components: true,
-    recommendations: true
+    recommendations: true,
   })
 
   const handleExport = async () => {
@@ -46,29 +48,31 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
         analysis_id: analysis.analysis_id,
         format: selectedFormat,
         audience: selectedAudience,
-        include_sections: (Object.keys(selectedSections) as Array<keyof typeof selectedSections>)
-          .filter(section => selectedSections[section])
-          .map(section => section)
+        include_sections: (
+          Object.keys(selectedSections) as Array<keyof typeof selectedSections>
+        )
+          .filter((section) => selectedSections[section])
+          .map((section) => section),
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/export/export`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(exportRequest),
-      })
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/api/export/export`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(exportRequest),
+        }
+      )
 
       if (!response.ok) {
         throw new Error(`Export failed: ${response.statusText}`)
       }
 
       const result = await response.json()
-      
+
       setExportStatus('success')
       setExportMessage(result.message)
-      
-      // Trigger download
+
       if (result.download_url) {
         const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL
         const downloadUrl =
@@ -83,7 +87,7 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
           document.body.appendChild(link)
           link.click()
           document.body.removeChild(link)
-          
+
           if (onExportComplete) {
             onExportComplete(downloadUrl)
           }
@@ -98,171 +102,221 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
   }
 
   const toggleSection = (section: keyof typeof selectedSections) => {
-    setSelectedSections(prev => ({
+    setSelectedSections((prev) => ({
       ...prev,
-      [section]: !prev[section]
+      [section]: !prev[section],
     }))
   }
 
   const getAudienceDescription = (audience: string) => {
     switch (audience) {
       case 'executive':
-        return 'High-level summary for leadership and decision makers'
+        return 'High-level summary for leadership and decision makers.'
       case 'technical':
-        return 'Detailed technical information for developers and engineers'
+        return 'Detailed technical information for developers and engineers.'
       case 'security':
-        return 'Comprehensive security analysis for security teams'
+        return 'Comprehensive security analysis for security teams.'
       case 'compliance':
-        return 'Compliance-focused report for auditors and compliance officers'
+        return 'Compliance-focused report for auditors and compliance officers.'
       default:
         return ''
     }
   }
 
   return (
-    <div className="max-w-2xl mx-auto">
-      <div className="text-left mb-8">
-        <h3 className="text-xl font-bold text-gray-900 mb-2">Export Security Analysis</h3>
-        <p className="text-gray-600">
+    <div className="panel max-w-2xl mx-auto">
+      <div className="panel-header">
+        <span className="flex items-center gap-2">
+          <DocumentArrowDownIcon
+            className="w-4 h-4"
+            style={{ color: 'rgb(var(--accent))' }}
+          />
+          Export security analysis
+        </span>
+      </div>
+      <div className="p-4 space-y-4">
+        <p className="text-xs text-fg-muted">
           Customize and export your security analysis report for different audiences.
         </p>
-      </div>
 
-      {/* Export Status */}
-      {exportStatus !== 'idle' && (
-        <div className={`mb-6 rounded-lg p-4 ${
-          exportStatus === 'success' 
-            ? 'bg-green-50 border border-green-200' 
-            : 'bg-red-50 border border-red-200'
-        }`}>
-          <div className="flex items-center">
+        {exportStatus !== 'idle' && (
+          <div
+            className="panel p-3 text-xs flex items-center gap-2"
+            style={
+              exportStatus === 'success'
+                ? {
+                    borderColor: 'rgb(var(--ok) / 0.4)',
+                    background: 'rgb(var(--ok) / 0.05)',
+                    color: 'rgb(var(--ok))',
+                  }
+                : {
+                    borderColor: 'rgb(var(--bad) / 0.4)',
+                    background: 'rgb(var(--bad) / 0.05)',
+                    color: 'rgb(var(--bad))',
+                  }
+            }
+          >
             {exportStatus === 'success' ? (
-              <CheckCircleIcon className="h-5 w-5 text-green-400 mr-2" />
+              <CheckCircleIcon className="h-4 w-4 flex-shrink-0" />
             ) : (
-              <ExclamationTriangleIcon className="h-5 w-5 text-red-400 mr-2" />
+              <ExclamationTriangleIcon className="h-4 w-4 flex-shrink-0" />
             )}
-            <span className={`text-sm ${
-              exportStatus === 'success' ? 'text-green-800' : 'text-red-800'
-            }`}>
-              {exportMessage}
-            </span>
+            <span>{exportMessage}</span>
+          </div>
+        )}
+
+        <div>
+          <label className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+            Export format
+          </label>
+          <div className="grid grid-cols-2 gap-2 mt-1.5">
+            {(['pdf', 'docx'] as const).map((fmt) => {
+              const active = selectedFormat === fmt
+              return (
+                <button
+                  key={fmt}
+                  onClick={() => setSelectedFormat(fmt)}
+                  className={`panel p-3 text-center transition-colors hover:bg-panel-2 ${
+                    active ? 'ring-1 ring-accent border-accent' : ''
+                  }`}
+                >
+                  <DocumentArrowDownIcon
+                    className="h-5 w-5 mx-auto mb-1"
+                    style={{
+                      color: active
+                        ? 'rgb(var(--accent))'
+                        : 'rgb(var(--fg-subtle))',
+                    }}
+                  />
+                  <div className="text-sm font-medium text-fg">
+                    {fmt === 'pdf' ? 'PDF' : 'Word document'}
+                  </div>
+                  <div className="text-2xs text-fg-subtle mt-0.5">
+                    {fmt === 'pdf'
+                      ? 'Best for sharing and printing'
+                      : 'Editable format'}
+                  </div>
+                </button>
+              )
+            })}
           </div>
         </div>
-      )}
 
-      {/* Format Selection */}
-      <div className="mb-6">
-        <label className="block text-sm font-medium text-gray-700 mb-2">
-          Export Format
-        </label>
-        <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+            Target audience
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1.5">
+            {(['executive', 'technical', 'security', 'compliance'] as const).map(
+              (audience) => {
+                const active = selectedAudience === audience
+                return (
+                  <button
+                    key={audience}
+                    onClick={() => setSelectedAudience(audience)}
+                    className={`panel p-3 text-left transition-colors hover:bg-panel-2 ${
+                      active ? 'ring-1 ring-accent border-accent' : ''
+                    }`}
+                  >
+                    <div className="text-sm font-medium capitalize text-fg">
+                      {audience}
+                    </div>
+                    <div className="text-2xs text-fg-subtle mt-0.5">
+                      {getAudienceDescription(audience)}
+                    </div>
+                  </button>
+                )
+              }
+            )}
+          </div>
+        </div>
+
+        <div>
+          <label className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+            Include sections
+          </label>
+          <div className="space-y-1 mt-1.5">
+            {Object.entries({
+              summary: 'Executive summary',
+              findings: 'Security findings',
+              threats: 'Threat analysis',
+              components: 'System components',
+              recommendations: 'Recommendations',
+            }).map(([key, label]) => (
+              <label
+                key={key}
+                className="flex items-center gap-2 cursor-pointer p-1.5 rounded hover:bg-panel-2"
+              >
+                <input
+                  type="checkbox"
+                  checked={
+                    selectedSections[key as keyof typeof selectedSections]
+                  }
+                  onChange={() =>
+                    toggleSection(key as keyof typeof selectedSections)
+                  }
+                  className="h-3.5 w-3.5 rounded border-border"
+                  style={{ accentColor: 'rgb(var(--accent))' }}
+                />
+                <span className="text-xs text-fg">{label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-2 border-t border-border">
           <button
-            onClick={() => setSelectedFormat('pdf')}
-            className={`p-3 border rounded-lg transition-colors ${
-              selectedFormat === 'pdf'
-                ? 'border-primary-500 bg-primary-50 text-primary-700'
-                : 'border-gray-300 hover:border-gray-400'
-            }`}
+            onClick={handleExport}
+            disabled={
+              isExporting ||
+              Object.values(selectedSections).every((included) => !included)
+            }
+            className="btn btn-primary disabled:opacity-50"
           >
-            <DocumentArrowDownIcon className="h-6 w-6 mx-auto mb-1" />
-            <div className="text-sm font-medium">PDF</div>
-            <div className="text-xs text-gray-500">Best for sharing and printing</div>
-          </button>
-          <button
-            onClick={() => setSelectedFormat('docx')}
-            className={`p-3 border rounded-lg transition-colors ${
-              selectedFormat === 'docx'
-                ? 'border-primary-500 bg-primary-50 text-primary-700'
-                : 'border-gray-300 hover:border-gray-400'
-            }`}
-          >
-            <DocumentArrowDownIcon className="h-6 w-6 mx-auto mb-1" />
-            <div className="text-sm font-medium">Word Document</div>
-            <div className="text-xs text-gray-500">Editable format</div>
+            {isExporting ? (
+              <>
+                <CogIcon className="h-3.5 w-3.5 animate-spin" />
+                Generating…
+              </>
+            ) : (
+              <>
+                <DocumentArrowDownIcon className="h-3.5 w-3.5" />
+                Export {selectedFormat.toUpperCase()}
+              </>
+            )}
           </button>
         </div>
-      </div>
 
-      {/* Audience Selection */}
-      <div className="mb-6">
-        <label className="block text-sm font-medium text-gray-700 mb-2">
-          Target Audience
-        </label>
-        <div className="grid grid-cols-2 gap-3">
-          {(['executive', 'technical', 'security', 'compliance'] as const).map((audience) => (
-            <button
-              key={audience}
-              onClick={() => setSelectedAudience(audience)}
-              className={`p-3 border rounded-lg transition-colors text-left ${
-                selectedAudience === audience
-                  ? 'border-primary-500 bg-primary-50 text-primary-700'
-                  : 'border-gray-300 hover:border-gray-400'
-              }`}
-            >
-              <div className="text-sm font-medium capitalize">{audience}</div>
-              <div className="text-xs text-gray-500 mt-1">
-                {getAudienceDescription(audience)}
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Sections Selection */}
-      <div className="mb-6">
-        <label className="block text-sm font-medium text-gray-700 mb-2">
-          Include Sections
-        </label>
-        <div className="space-y-2">
-          {Object.entries({
-            summary: 'Executive Summary',
-            findings: 'Security Findings',
-            threats: 'Threat Analysis',
-            components: 'System Components',
-            recommendations: 'Recommendations'
-          }).map(([key, label]) => (
-            <label key={key} className="flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={selectedSections[key as keyof typeof selectedSections]}
-                onChange={() => toggleSection(key as keyof typeof selectedSections)}
-                className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded mr-3"
-              />
-              <span className="text-sm text-gray-700">{label}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      {/* Export Button */}
-      <div className="flex justify-center">
-        <button
-          onClick={handleExport}
-          disabled={isExporting || Object.values(selectedSections).every(included => !included)}
-          className="btn btn-primary flex items-center"
-        >
-          {isExporting ? (
-            <>
-              <CogIcon className="h-4 w-4 mr-2 animate-spin" />
-              Generating Report...
-            </>
-          ) : (
-            <>
-              <DocumentArrowDownIcon className="h-4 w-4 mr-2" />
-              Export {selectedFormat.toUpperCase()}
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Analysis Summary */}
-      <div className="mt-8 p-4 bg-gray-50 rounded-lg">
-        <h4 className="text-sm font-medium text-gray-700 mb-2">Analysis Summary</h4>
-        <div className="text-xs text-gray-600 space-y-1">
-          <div>• {analysis.findings.length} security findings identified</div>
-          <div>• {analysis.threats.length} potential threats analyzed</div>
-          <div>• {analysis.components.length} system components reviewed</div>
-          <div>• Confidence score: {(analysis.confidence_score * 100).toFixed(1)}%</div>
+        <div className="panel p-3 bg-panel-2">
+          <h4 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1.5">
+            Analysis summary
+          </h4>
+          <ul className="text-xs text-fg-muted space-y-0.5">
+            <li>
+              <span className="font-mono tabular-nums text-fg">
+                {analysis.findings.length}
+              </span>{' '}
+              security findings identified
+            </li>
+            <li>
+              <span className="font-mono tabular-nums text-fg">
+                {analysis.threats.length}
+              </span>{' '}
+              potential threats analyzed
+            </li>
+            <li>
+              <span className="font-mono tabular-nums text-fg">
+                {analysis.components.length}
+              </span>{' '}
+              system components reviewed
+            </li>
+            <li>
+              Confidence score:{' '}
+              <span className="font-mono tabular-nums text-fg">
+                {(analysis.confidence_score * 100).toFixed(1)}%
+              </span>
+            </li>
+          </ul>
         </div>
       </div>
     </div>

@@ -121,6 +121,12 @@ export interface Finding {
   owasp_categories?: string[];
   cwe_ids?: string[];
   mitre_techniques?: string[];
+  affected_components?: string[];
+  unresolved_affected_components?: string[];
+  low_confidence?: boolean;
+  low_confidence_reasons?: string[];
+  verifier_verdict?: string;
+  verifier_reason?: string;
   metadata?: {
     risk_classification?: string;
     risk_justification?: string;

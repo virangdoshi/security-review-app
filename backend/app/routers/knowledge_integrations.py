@@ -6,7 +6,10 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.database import DocumentIndexTable, IntegrationStateTable, get_db
+from app.integration_scope import ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS
 from app.logging_config import get_logger
+from app.models import User
+from app.routers.auth import get_current_user, get_current_user_optional
 from app.services.auto_analysis_service import AutoAnalysisService
 from app.services.knowledge_integrations import (ConfluenceIntegration,
                                                  IntegrationsManager,
@@ -55,13 +58,18 @@ class FetchDocumentRequest(BaseModel):
 
 
 @router.get("")
-async def list_integrations(db: Session = Depends(get_db)):
-    """List integrations from database (no dummy data)."""
+async def list_integrations(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List the current user's knowledge integrations."""
     try:
-        from app.credentials_service import IntegrationCredentialsService
+        from app.credentials_service import UserIntegrationCredentialsService
 
-        integrations = IntegrationCredentialsService.list_active_integrations(db)
-        names = [i["integration_name"] for i in integrations]
+        integrations = UserIntegrationCredentialsService.list_active_integrations(
+            db, current_user.id
+        )
+        names = [i["scoped_integration_name"] for i in integrations]
         state_rows = {}
         if names:
             state_rows = {
@@ -72,10 +80,11 @@ async def list_integrations(db: Session = Depends(get_db)):
             }
         result = []
         for i in integrations:
-            name = i["integration_name"]
-            state = state_rows.get(name)
+            slug = i["integration_name"]
+            scoped = i["scoped_integration_name"]
+            state = state_rows.get(scoped)
             result.append({
-                "integration_name": name,
+                "integration_name": slug,
                 "integration_type": i.get("integration_type", "unknown"),
                 "connection_status": i.get("connection_status", "unknown"),
                 "last_sync": state.last_sync.isoformat() if state and state.last_sync else None,
@@ -282,25 +291,55 @@ async def connect_integration(
     integration_name: str,
     credentials: IntegrationCredentials,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    """Connect an integration (store credentials in DB)."""
+    """Connect an integration (store encrypted credentials for the current user)."""
     try:
-        from app.credentials_service import IntegrationCredentialsService
+        from app.credentials_service import UserIntegrationCredentialsService
 
-        IntegrationCredentialsService.store_credentials(
-            db,
-            integration_name,
-            credentials.model_dump() if hasattr(credentials, "model_dump") else credentials.dict(),
+        slug = integration_name.strip().lower()
+        if slug not in ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported integration: {integration_name}. "
+                f"Allowed: {', '.join(sorted(ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS))}",
+            )
+
+        payload = (
+            credentials.model_dump()
+            if hasattr(credentials, "model_dump")
+            else credentials.dict()
         )
+        creds_dict = dict(payload.get("credentials") or {})
+        if payload.get("config"):
+            for k, v in (payload["config"] or {}).items():
+                if v is not None and v != "":
+                    creds_dict[k] = v
+        integration_type = (payload.get("integration_type") or slug).strip().lower()
 
-        logger.info(f"Successfully connected to {integration_name}")
+        ok = UserIntegrationCredentialsService.store_credentials(
+            db,
+            current_user.id,
+            slug,
+            integration_type,
+            creds_dict,
+        )
+        if not ok:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to save credentials for {slug}",
+            )
+
+        logger.info(f"User {current_user.id} connected integration {slug}")
 
         return {
             "success": True,
-            "message": f"Successfully connected to {integration_name}",
-            "integration_name": integration_name,
+            "message": f"Successfully connected to {slug}",
+            "integration_name": slug,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to connect to {integration_name}: {e}")
         raise HTTPException(
@@ -312,24 +351,24 @@ async def connect_integration(
 async def get_integration_spaces(
     integration_name: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Get available spaces for a Confluence integration."""
     try:
-        from app.credentials_service import IntegrationCredentialsService
+        from app.credentials_service import UserIntegrationCredentialsService
 
-        creds = IntegrationCredentialsService.get_credentials(db, integration_name)
+        slug = integration_name.strip().lower()
+        creds = UserIntegrationCredentialsService.get_credentials(db, current_user.id, slug)
         if not creds:
             raise HTTPException(status_code=404, detail=f"Integration {integration_name} not found")
 
-        confluence = ConfluenceIntegration(
-            base_url=creds["base_url"],
-            username=creds["username"],
-            api_token=creds["api_token"],
-        )
-        spaces = await confluence.get_spaces()
+        confluence = ConfluenceIntegration(base_url=creds.get("base_url") or "")
+        if not await confluence.authenticate(creds):
+            raise HTTPException(status_code=401, detail="Confluence authentication failed")
+        spaces = await confluence.list_spaces()
 
         return {
-            "integration_name": integration_name,
+            "integration_name": slug,
             "spaces": spaces,
             "total": len(spaces),
         }
@@ -346,20 +385,22 @@ async def update_integration_spaces(
     integration_name: str,
     selected_spaces: List[str] = Body(..., embed=False),
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Update selected Confluence spaces for an integration."""
     try:
-        from app.credentials_service import IntegrationCredentialsService
+        from app.credentials_service import UserIntegrationCredentialsService
 
-        ok = IntegrationCredentialsService.update_space_preferences(
-            db, integration_name, selected_spaces or []
+        slug = integration_name.strip().lower()
+        ok = UserIntegrationCredentialsService.update_space_preferences(
+            db, current_user.id, slug, selected_spaces or []
         )
         if not ok:
             raise HTTPException(
                 status_code=404,
                 detail=f"Integration {integration_name} not found or update failed",
             )
-        return {"success": True, "integration_name": integration_name, "spaces": selected_spaces}
+        return {"success": True, "integration_name": slug, "spaces": selected_spaces}
     except HTTPException:
         raise
     except Exception as e:
@@ -368,9 +409,15 @@ async def update_integration_spaces(
 
 
 @router.get("/engineering-documents")
-async def get_engineering_documents(query: str = "", limit: int = 20):
+async def get_engineering_documents(
+    query: str = "",
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
     """Get engineering documents from Pinecone vector search and integrations"""
     try:
+        from app.credentials_service import UserIntegrationCredentialsService
         from app.services.vector_service import VectorService
 
         vector_service = VectorService()
@@ -383,6 +430,9 @@ async def get_engineering_documents(query: str = "", limit: int = 20):
         search_limit = min(int(limit) if limit else 20, 50)
 
         namespaces = ["documents", "confluence-main", "url-fetches", "default"]
+        if current_user:
+            for i in UserIntegrationCredentialsService.list_active_integrations(db, current_user.id):
+                namespaces.append(f"integrations_{i['scoped_integration_name']}")
         all_results = []
 
         for namespace in namespaces:
@@ -425,10 +475,17 @@ async def get_engineering_documents(query: str = "", limit: int = 20):
         logger.error(f"Engineering documents search failed: {e}", exc_info=True)
         return {"results": [], "total": 0}
 
+def _allow_confluence_env_credential_fallback() -> bool:
+    return os.getenv("ALLOW_CONFLUENCE_ENV_CREDENTIAL_FALLBACK", "false").lower() == "true"
+
+
 # Add the main fetch-document-by-url function
 @router.post("/fetch-document-by-url")
-async def fetch_document_by_url(request: FetchDocumentRequest):
-    """Fetch a document from a URL and convert it for analysis"""
+async def fetch_document_by_url(
+    request: FetchDocumentRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Fetch a document from a URL and convert it for analysis (requires auth for Confluence)."""
     logger.info(f"🔍 fetch-document-by-url called with request: {request}")
     try:
         # Get URL from request body
@@ -458,74 +515,44 @@ async def fetch_document_by_url(request: FetchDocumentRequest):
             is_confluence_url = True
             logger.info(f"✅ Detected Confluence URL: {url}")
             
-            # Try to get Confluence credentials from environment or stored integrations
-            logger.info(f"🔍 Attempting to retrieve Confluence credentials...")
-            from app.credentials_service import IntegrationCredentialsService
+            # Try to get Confluence credentials for the current user (stored in Settings)
+            logger.info("Attempting to retrieve Confluence credentials for user")
+            from app.credentials_service import UserIntegrationCredentialsService
             from app.database import get_db
-            
+
             try:
-                logger.info(f"🔍 Getting database connection...")
                 db = next(get_db())
-                logger.info(f"✅ Database connection established")
-                
-                # Look for Confluence integrations (filter after getting all)
-                logger.info(f"🔍 Listing all active integrations...")
-                all_integrations = IntegrationCredentialsService.list_active_integrations(db)
-                logger.info(f"📊 Found {len(all_integrations)} total integrations: {[i.get('integration_type') for i in all_integrations]}")
-                
-                confluence_integrations = [i for i in all_integrations if i.get('integration_type') == 'confluence']
-                logger.info(f"🔍 Found {len(confluence_integrations)} Confluence integrations")
-                
-                if confluence_integrations:
-                    logger.info(f"📋 Confluence integration names: {[i.get('integration_name') for i in confluence_integrations]}")
-                    
-                    # Use the first available Confluence integration
-                    selected_integration = confluence_integrations[0]
-                    logger.info(f"🎯 Selected integration: {selected_integration.get('integration_name')}")
-                    
-                    logger.info(f"🔍 Retrieving credentials for {selected_integration['integration_name']}...")
-                    confluence_creds = IntegrationCredentialsService.get_credentials(
-                        db, selected_integration['integration_name']
+                confluence_creds = UserIntegrationCredentialsService.get_credentials(
+                    db, current_user.id, "confluence"
+                )
+                db.close()
+
+                if confluence_creds and "username" in confluence_creds and "api_token" in confluence_creds:
+                    username = confluence_creds["username"]
+                    api_token = confluence_creds["api_token"]
+                    auth_string = f"{username}:{api_token}"
+                    headers["Authorization"] = (
+                        f"Basic {base64.b64encode(auth_string.encode()).decode()}"
                     )
-                    logger.info(f"📋 Retrieved credentials format: {list(confluence_creds.keys()) if confluence_creds else 'None'}")
-                    
-                    if 'username' in confluence_creds and 'api_token' in confluence_creds:
-                        # Direct credentials format
-                        logger.info(f"🔐 Using direct credentials format")
-                        username = confluence_creds['username']
-                        api_token = confluence_creds['api_token']
-                        logger.info(f"🔐 Username: {username[:3]}*** (masked)")
-                        logger.info(f"🔐 API Token length: {len(api_token)} characters")
-                        
-                        auth_string = f"{username}:{api_token}"
-                        headers['Authorization'] = f"Basic {base64.b64encode(auth_string.encode()).decode()}"
-                        logger.info(f"✅ Added authentication for Confluence integration: {selected_integration['integration_name']} (direct format)")
-                        logger.info(f"🔐 Auth header length: {len(headers['Authorization'])} characters")
-                    else:
-                        logger.error(f"❌ Confluence integration found but credentials format unexpected. Keys: {list(confluence_creds.keys()) if confluence_creds else 'None'}")
-                        logger.error(f"❌ Available credential keys: {list(confluence_creds.keys()) if confluence_creds else 'None'}")
-                        logger.error(f"❌ Has 'username' key: {'username' in confluence_creds if confluence_creds else 'None'}")
-                        logger.error(f"❌ Has 'api_token' key: {'api_token' in confluence_creds if confluence_creds else 'None'}")
-                else:
-                    logger.warning(f"⚠️ No Confluence integrations found in database")
-                    logger.warning(f"⚠️ Available integration types: {[i.get('integration_type') for i in all_integrations]}")
-                    logger.warning("No Confluence integrations found, trying environment variables")
-                    
-                    # Fallback to environment variables
-                    confluence_username = os.getenv('CONFLUENCE_USERNAME')
-                    confluence_api_token = os.getenv('CONFLUENCE_API_TOKEN')
-                    
+                    logger.info("Added authentication from user Confluence integration")
+                elif _allow_confluence_env_credential_fallback():
+                    confluence_username = os.getenv("CONFLUENCE_USERNAME")
+                    confluence_api_token = os.getenv("CONFLUENCE_API_TOKEN")
                     if confluence_username and confluence_api_token:
                         auth_string = f"{confluence_username}:{confluence_api_token}"
-                        headers['Authorization'] = f"Basic {base64.b64encode(auth_string.encode()).decode()}"
-                        logger.info("Added authentication from environment variables")
+                        headers["Authorization"] = (
+                            f"Basic {base64.b64encode(auth_string.encode()).decode()}"
+                        )
+                        logger.info("Added authentication from environment (ALLOW_CONFLUENCE_ENV_CREDENTIAL_FALLBACK)")
                     else:
-                        logger.warning("No Confluence credentials found in environment variables")
-                        
-                db.close()
+                        logger.warning("No Confluence credentials for user and env fallback not configured")
+                else:
+                    logger.warning(
+                        "No Confluence credentials for user; set integration in Settings or "
+                        "ALLOW_CONFLUENCE_ENV_CREDENTIAL_FALLBACK=true for dev-only env fallback"
+                    )
             except Exception as e:
                 logger.error(f"Could not get Confluence credentials: {e}")
-                # Continue without authentication (might work for public pages)
         
         # Fetch the document
         logger.info(f"🌐 Starting HTTP request to fetch URL: {url}")
@@ -535,12 +562,16 @@ async def fetch_document_by_url(request: FetchDocumentRequest):
             logger.info(f"🔐 Authorization header preview: {headers['Authorization'][:20]}...")
         
         import aiohttp
+        try:
+            fetch_timeout = float(os.getenv("URL_FETCH_TIMEOUT_SECONDS", "45"))
+        except (TypeError, ValueError):
+            fetch_timeout = 45.0
         async with aiohttp.ClientSession() as session:
             logger.info(f"✅ Created aiohttp session, making request...")
-            logger.info(f"📡 Request details - URL: {url}, Timeout: 10s, Headers: {len(headers)}")
-            
+            logger.info(f"📡 Request details - URL: {url}, Timeout: {fetch_timeout}s, Headers: {len(headers)}")
+
             try:
-                async with session.get(url, timeout=aiohttp.ClientTimeout(total=10), headers=headers) as response:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=fetch_timeout), headers=headers) as response:
                     logger.info(f"📡 Got response with status: {response.status}")
                     logger.info(f"📡 Response headers: {dict(response.headers)}")
                     logger.info(f"📡 Content-Type: {response.headers.get('content-type', 'Not specified')}")
@@ -577,14 +608,35 @@ async def fetch_document_by_url(request: FetchDocumentRequest):
                         # Read content with progress logging for large files
                         content = await response.text()
                         logger.info(f"📄 Read {len(content)} characters of content")
-                        
-                        # Check if it's a login page
-                        if 'login' in content.lower() or 'sign in' in content.lower():
-                            logger.error(f"❌ Authentication failed - received login page instead of content")
-                            logger.error(f"❌ First 200 chars of content: {content[:200]}")
+
+                        def _looks_like_auth_page(text: str) -> bool:
+                            lower = (text or "").lower()
+                            # Atlassian often serves 200 OK login/SSO pages when auth is missing.
+                            auth_markers = (
+                                "log in with atlassian",
+                                "login with atlassian",
+                                "atlassian account",
+                                "sign in",
+                                "log in",
+                                "id.atlassian.com",
+                                "continue with google",
+                                "continue with microsoft",
+                                "two-step verification",
+                                "forgot your password",
+                                "javascript is disabled",
+                            )
+                            return any(m in lower for m in auth_markers)
+
+                        # Check if it's a login/auth page
+                        if _looks_like_auth_page(content):
+                            logger.error("❌ Authentication failed - received auth/login page instead of content")
+                            logger.error(f"❌ First 400 chars of content: {content[:400]}")
                             raise HTTPException(
                                 status_code=401,
-                                detail="Authentication failed - received login page. Please check Confluence credentials."
+                                detail=(
+                                    "Authentication failed - received Atlassian login/auth page "
+                                    "instead of the requested document. Check Confluence credentials/session."
+                                ),
                             )
                         
                         # Look for page title to confirm we got the right content
@@ -630,6 +682,29 @@ async def fetch_document_by_url(request: FetchDocumentRequest):
                     # If no title found, try HTML title tag
                     if title == "Confluence Document" and soup.title:
                         title = soup.title.get_text().strip()
+
+                    # Secondary auth-page guard using extracted title/body text.
+                    title_l = (title or "").lower()
+                    text_probe = soup.get_text(" ", strip=True)[:3000].lower()
+                    auth_title_markers = (
+                        "log in with atlassian account",
+                        "login with atlassian account",
+                        "sign in to continue",
+                        "log in",
+                        "sign in",
+                    )
+                    if any(m in title_l for m in auth_title_markers) or any(
+                        m in text_probe for m in auth_title_markers
+                    ):
+                        logger.error("❌ Authentication failed - extracted title/body indicates login page")
+                        logger.error(f"❌ Extracted title: {title}")
+                        raise HTTPException(
+                            status_code=401,
+                            detail=(
+                                "Authentication failed - fetched page appears to be Atlassian login page "
+                                f"(title: '{title}')."
+                            ),
+                        )
                     
                     # Convert to text
                     h = html2text.HTML2Text()
@@ -746,8 +821,14 @@ async def fetch_document_by_url(request: FetchDocumentRequest):
                     return {"document": document, "auto_analysis": document.get("auto_analysis", {})}
                     
             except asyncio.TimeoutError:
-                logger.error(f"❌ Request timeout after 10 seconds for URL: {url}")
-                raise HTTPException(status_code=408, detail="Request timeout - URL took too long to respond")
+                logger.error(f"❌ Request timeout after {fetch_timeout} seconds for URL: {url}")
+                raise HTTPException(
+                    status_code=408,
+                    detail=(
+                        f"Request timeout - URL took longer than {fetch_timeout:.0f}s to respond. "
+                        "Increase URL_FETCH_TIMEOUT_SECONDS if the source is slow."
+                    ),
+                )
             except aiohttp.ClientError as e:
                 logger.error(f"❌ HTTP client error: {e}")
                 logger.error(f"❌ URL: {url}")

@@ -1176,51 +1176,33 @@ class IntegrationsManager:
             integration_type = state.integration_type.lower() if state.integration_type else ""
             
             if integration_type == "confluence":
-                # Get credentials from database
                 db = next(get_db())
                 try:
-                    from app.database import (IntegrationCredentialsTable,
-                                              credential_manager)
-                    cred = db.query(IntegrationCredentialsTable).filter(
-                        IntegrationCredentialsTable.integration_name == state.integration_name
-                    ).first()
-                    
-                    if cred and cred.is_active:
-                        credentials = credential_manager.decrypt_credentials(cred.encrypted_credentials)
-                        integration = ConfluenceIntegration(credentials.get("base_url", ""))
-                        return integration
+                    from app.credentials_service import get_credentials_for_scoped_or_legacy_state
+
+                    credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
+                    if credentials:
+                        return ConfluenceIntegration(credentials.get("base_url", ""))
                 finally:
                     db.close()
             elif integration_type == "notion":
-                # Get credentials from database
                 db = next(get_db())
                 try:
-                    from app.database import (IntegrationCredentialsTable,
-                                              credential_manager)
-                    cred = db.query(IntegrationCredentialsTable).filter(
-                        IntegrationCredentialsTable.integration_name == state.integration_name
-                    ).first()
-                    
-                    if cred and cred.is_active:
-                        credentials = credential_manager.decrypt_credentials(cred.encrypted_credentials)
-                        integration = NotionIntegration()
-                        return integration
+                    from app.credentials_service import get_credentials_for_scoped_or_legacy_state
+
+                    credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
+                    if credentials:
+                        return NotionIntegration()
                 finally:
                     db.close()
             elif integration_type == "sharepoint":
-                # Get credentials from database
                 db = next(get_db())
                 try:
-                    from app.database import (IntegrationCredentialsTable,
-                                              credential_manager)
-                    cred = db.query(IntegrationCredentialsTable).filter(
-                        IntegrationCredentialsTable.integration_name == state.integration_name
-                    ).first()
-                    
-                    if cred and cred.is_active:
-                        credentials = credential_manager.decrypt_credentials(cred.encrypted_credentials)
-                        integration = SharePointIntegration(credentials.get("site_url", ""))
-                        return integration
+                    from app.credentials_service import get_credentials_for_scoped_or_legacy_state
+
+                    credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
+                    if credentials:
+                        return SharePointIntegration(credentials.get("site_url", ""))
                 finally:
                     db.close()
             elif integration_type in ["upload", "url"]:
@@ -1240,23 +1222,38 @@ class IntegrationsManager:
         try:
             db = next(get_db())
             try:
-                from app.database import (IntegrationCredentialsTable,
-                                          credential_manager)
-                cred = db.query(IntegrationCredentialsTable).filter(
-                    IntegrationCredentialsTable.integration_name == name
-                ).first()
-                
-                if cred and cred.is_active:
-                    credentials = credential_manager.decrypt_credentials(cred.encrypted_credentials)
-                    success = await integration.authenticate(credentials)
-                    
-                    # Update connection status
-                    cred.connection_status = "connected" if success else "failed"
-                    cred.last_tested = datetime.utcnow()
-                    db.commit()
-                    
-                    return success
-                return False
+                from app.credentials_service import (
+                    UserIntegrationCredentialsService,
+                    get_credentials_for_scoped_or_legacy_state,
+                )
+                from app.database import IntegrationCredentialsTable, credential_manager
+                from app.integration_scope import parse_scoped_integration_name
+
+                credentials = get_credentials_for_scoped_or_legacy_state(db, name)
+                if not credentials:
+                    return False
+                success = await integration.authenticate(credentials)
+
+                parsed = parse_scoped_integration_name(name)
+                if parsed:
+                    uid, slug = parsed
+                    UserIntegrationCredentialsService.update_connection_status(
+                        db, uid, slug, "connected" if success else "failed"
+                    )
+                else:
+                    cred = (
+                        db.query(IntegrationCredentialsTable)
+                        .filter(
+                            IntegrationCredentialsTable.integration_name == name,
+                            IntegrationCredentialsTable.is_active == True,
+                        )
+                        .first()
+                    )
+                    if cred:
+                        cred.connection_status = "connected" if success else "failed"
+                        cred.last_tested = datetime.utcnow()
+                        db.commit()
+                return success
             finally:
                 db.close()
         except Exception as e:
@@ -1302,57 +1299,63 @@ class IntegrationsManager:
     async def _load_integrations_from_database(self):
         """Load active integrations from database"""
         try:
-            from app.credentials_service import IntegrationCredentialsService
+            from app.credentials_service import (
+                IntegrationCredentialsService,
+                UserIntegrationCredentialsService,
+            )
             from app.database import get_db
-            
+            from app.integration_scope import parse_scoped_integration_name
+
             db = next(get_db())
             try:
-                # Get all active integrations
-                active_integrations = IntegrationCredentialsService.list_active_integrations(db)
-                logger.info(f"Found {len(active_integrations)} active integrations in database")
-                
-                for integration_info in active_integrations:
-                    name = integration_info['integration_name']
-                    integration_type = integration_info['integration_type']
-                    
-                    # Skip if already loaded
+                to_load: List[Tuple[str, str, Dict[str, Any]]] = []
+
+                for uid in UserIntegrationCredentialsService.list_distinct_user_ids_with_integrations(db):
+                    for info in UserIntegrationCredentialsService.list_active_integrations(db, uid):
+                        slug = info["integration_name"]
+                        creds = UserIntegrationCredentialsService.get_credentials(db, uid, slug)
+                        if creds:
+                            to_load.append(
+                                (info["scoped_integration_name"], info["integration_type"].lower(), creds)
+                            )
+
+                legacy = IntegrationCredentialsService.list_active_integrations(db)
+                for integration_info in legacy:
+                    name = integration_info["integration_name"]
+                    integration_type = integration_info["integration_type"].lower()
+                    if integration_type == "openai":
+                        continue
+                    if integration_type not in ("confluence", "notion", "sharepoint"):
+                        continue
+                    if parse_scoped_integration_name(name):
+                        continue
+                    creds = IntegrationCredentialsService.get_credentials(db, name)
+                    if creds:
+                        to_load.append((name, integration_type, creds))
+
+                logger.info(f"Found {len(to_load)} knowledge integrations to load from database")
+
+                for name, integration_type, credentials in to_load:
                     if name in self.integrations:
                         continue
-                    
-                    # Skip non-knowledge integrations like OpenAI
-                    if integration_type == 'openai':
-                        logger.debug(f"Skipping LLM integration: {name}")
-                        continue
-                    
                     try:
-                        # Get credentials (returns decrypted credentials directly)
-                        credentials = IntegrationCredentialsService.get_credentials(db, name)
-                        if not credentials:
-                            logger.warning(f"No credentials found for integration: {name}")
-                            continue
-                        
-                        # Create integration based on type
-                        if integration_type == 'confluence':
-                            integration = ConfluenceIntegration(credentials.get('base_url', ''))
-                        elif integration_type == 'notion':
+                        if integration_type == "confluence":
+                            integration = ConfluenceIntegration(credentials.get("base_url", ""))
+                        elif integration_type == "notion":
                             integration = NotionIntegration()
-                        elif integration_type == 'sharepoint':
-                            integration = SharePointIntegration(credentials.get('site_url', ''))
+                        elif integration_type == "sharepoint":
+                            integration = SharePointIntegration(credentials.get("site_url", ""))
                         else:
-                            logger.info(f"Skipping unsupported integration type: {integration_type} for {name}")
                             continue
-                        
-                        # Authenticate and add to manager
+
                         auth_success = await integration.authenticate(credentials)
                         if auth_success:
                             await self.add_integration(name, integration)
                             logger.info(f"Successfully loaded and authenticated integration: {name}")
                         else:
                             logger.warning(f"Failed to authenticate integration: {name}")
-                            
                     except Exception as e:
                         logger.error(f"Error loading integration {name}: {e}")
-                        
             finally:
                 db.close()
                 
