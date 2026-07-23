@@ -1,4 +1,7 @@
-/** Mock auth: obtain JWT via POST /api/auth/login when missing or stale. Disable with NEXT_PUBLIC_AUTO_LOGIN=false. */
+/** Dev auth: obtain JWT via POST /api/auth/login when missing or stale.
+ * Defaults to hardcoded admin/admin (matches backend BOOTSTRAP_DEFAULT_ADMIN).
+ * Disable with NEXT_PUBLIC_AUTO_LOGIN=false.
+ */
 
 export function readBrowserAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -25,6 +28,9 @@ function autoLoginEnabled(): boolean {
   return true;
 }
 
+const DEV_LOGIN_EMAIL = process.env.NEXT_PUBLIC_DEV_LOGIN_EMAIL || 'admin';
+const DEV_LOGIN_PASSWORD = process.env.NEXT_PUBLIC_DEV_LOGIN_PASSWORD || 'admin';
+
 let inFlight: Promise<void> | null = null;
 
 export async function ensureSessionAuth(): Promise<void> {
@@ -48,7 +54,10 @@ export async function ensureSessionAuth(): Promise<void> {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify({
+          email: DEV_LOGIN_EMAIL,
+          password: DEV_LOGIN_PASSWORD,
+        }),
       });
       if (!res.ok) {
         console.warn('ensureSessionAuth: login failed', res.status);

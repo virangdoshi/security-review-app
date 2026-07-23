@@ -61,7 +61,8 @@ ALLOW_SELF_REGISTRATION = os.getenv("ALLOW_SELF_REGISTRATION", "false").lower() 
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    # Plain str so local-dev bootstrap can use identifier ``admin`` (not an email).
+    email: str = Field(..., min_length=1, max_length=320)
     password: str = Field(..., min_length=1, max_length=512)
 
 
