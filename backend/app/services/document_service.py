@@ -3,7 +3,7 @@ import weakref
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import PyPDF2
+from pypdf import PdfReader
 from app.logging_config import get_request_aware_logger, log_performance
 from app.models import Document, DocumentType
 from app.services.vector_service import VectorService
@@ -666,7 +666,7 @@ class DocumentService:
         """Extract text content from PDF file"""
         try:
             with open(file_path, 'rb') as file:
-                pdf_reader = PyPDF2.PdfReader(file)
+                pdf_reader = PdfReader(file)
                 text = ""
                 for page_num in range(len(pdf_reader.pages)):
                     page = pdf_reader.pages[page_num]
