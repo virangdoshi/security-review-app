@@ -1,144 +1,175 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react'
+import { getAuthHeadersAsync } from '../lib/authHeaders'
+import { apiUrl } from '../lib/apiBase'
 
 interface Space {
-  key: string;
-  name: string;
-  type: string;
-  description: string;
-  status: string;
+  key: string
+  name: string
+  type: string
+  description: string
+  status: string
 }
 
 interface ConfluenceSpaceSelectorProps {
-  integrationName: string;
-  onSpaceSelected: (spaceKey: string) => void;
-  onIndexSpace: (spaceKey: string) => void;
-  isIndexing?: boolean;
+  integrationName: string
+  onSpaceSelected: (spaceKey: string) => void
+  onIndexSpace: (spaceKey: string) => void
+  isIndexing?: boolean
 }
 
 const ConfluenceSpaceSelector: React.FC<ConfluenceSpaceSelectorProps> = ({
   integrationName,
   onSpaceSelected,
   onIndexSpace,
-  isIndexing = false
+  isIndexing = false,
 }) => {
-  const [spaces, setSpaces] = useState<Space[]>([]);
-  const [selectedSpace, setSelectedSpace] = useState<string>('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>('');
+  const [spaces, setSpaces] = useState<Space[]>([])
+  const [selectedSpace, setSelectedSpace] = useState<string>('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string>('')
 
   useEffect(() => {
-    fetchSpaces();
-  }, [integrationName]);
+    fetchSpaces()
+  }, [integrationName])
 
   const fetchSpaces = async () => {
-    setLoading(true);
-    setError('');
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || '';
+    setLoading(true)
+    setError('')
     try {
-      const response = await fetch(`${apiBase}/api/integrations/${integrationName}/spaces`);
-      const data = await response.json();
-      
+      const response = await fetch(
+        apiUrl(`/api/integrations/${integrationName}/spaces`),
+        { headers: await getAuthHeadersAsync() }
+      )
+      const data = await response.json()
+
       if (response.ok) {
-        setSpaces(data.spaces || []);
+        setSpaces(data.spaces || [])
       } else {
-        setError(data.error || 'Failed to fetch spaces');
+        setError(data.error || 'Failed to fetch spaces')
       }
     } catch (err) {
-      setError('Network error while fetching spaces');
+      setError('Network error while fetching spaces')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   const handleSpaceChange = (spaceKey: string) => {
-    setSelectedSpace(spaceKey);
-    onSpaceSelected(spaceKey);
-  };
+    setSelectedSpace(spaceKey)
+    onSpaceSelected(spaceKey)
+  }
 
   const handleIndexSpace = async () => {
-    if (!selectedSpace) return;
-    
-    onIndexSpace(selectedSpace);
-  };
+    if (!selectedSpace) return
+    onIndexSpace(selectedSpace)
+  }
+
+  const selected = spaces.find((s) => s.key === selectedSpace)
 
   return (
-    <div className="confluence-space-selector p-4 border rounded-lg bg-white">
-      <h3 className="text-lg font-semibold mb-4">Select Confluence Space</h3>
-      
-      {loading && (
-        <div className="text-gray-500">Loading available spaces...</div>
-      )}
-      
-      {error && (
-        <div className="text-red-500 mb-4 p-2 bg-red-50 rounded">
-          Error: {error}
-        </div>
-      )}
-      
-      {!loading && !error && (
-        <>
-          <div className="mb-4">
-            <label htmlFor="space-select" className="block text-sm font-medium text-gray-700 mb-2">
-              Available Spaces:
-            </label>
-            <select
-              id="space-select"
-              value={selectedSpace}
-              onChange={(e) => handleSpaceChange(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-              disabled={spaces.length === 0}
-            >
-              <option value="">Select a space...</option>
-              {spaces.map((space) => (
-                <option key={space.key} value={space.key}>
-                  {space.name} ({space.key}) - {space.type}
-                </option>
-              ))}
-            </select>
+    <div className="panel">
+      <div className="panel-header">
+        <span>Select Confluence space</span>
+      </div>
+      <div className="p-4 space-y-3">
+        {loading && (
+          <div className="text-xs text-fg-muted flex items-center gap-2">
+            <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
+            Loading available spaces…
           </div>
-          
-          {selectedSpace && (
-            <div className="mb-4 p-3 bg-gray-50 rounded">
-              <h4 className="font-medium text-gray-900 mb-2">Selected Space Details:</h4>
-              <div className="text-sm text-gray-600">
-                <p><strong>Name:</strong> {spaces.find(s => s.key === selectedSpace)?.name}</p>
-                <p><strong>Key:</strong> {selectedSpace}</p>
-                <p><strong>Type:</strong> {spaces.find(s => s.key === selectedSpace)?.type}</p>
-                <p><strong>Status:</strong> {spaces.find(s => s.key === selectedSpace)?.status}</p>
-                {spaces.find(s => s.key === selectedSpace)?.description && (
-                  <p><strong>Description:</strong> {spaces.find(s => s.key === selectedSpace)?.description}</p>
-                )}
-              </div>
-            </div>
-          )}
-          
-          <div className="flex gap-2">
-            <button
-              onClick={handleIndexSpace}
-              disabled={!selectedSpace || isIndexing}
-              className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
-            >
-              {isIndexing ? 'Indexing...' : 'Index Space'}
-            </button>
-            
-            <button
-              onClick={fetchSpaces}
-              disabled={loading}
-              className="px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700 disabled:bg-gray-400"
-            >
-              Refresh Spaces
-            </button>
-          </div>
-        </>
-      )}
-      
-      {spaces.length === 0 && !loading && !error && (
-        <div className="text-gray-500">
-          No Confluence spaces available. Please check your integration configuration.
-        </div>
-      )}
-    </div>
-  );
-};
+        )}
 
-export default ConfluenceSpaceSelector;
+        {error && (
+          <div
+            className="panel p-2.5 text-xs"
+            style={{
+              borderColor: 'rgb(var(--bad) / 0.4)',
+              background: 'rgb(var(--bad) / 0.05)',
+              color: 'rgb(var(--bad))',
+            }}
+          >
+            Error: {error}
+          </div>
+        )}
+
+        {!loading && !error && (
+          <>
+            <div>
+              <label
+                htmlFor="space-select"
+                className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle"
+              >
+                Available spaces
+              </label>
+              <select
+                id="space-select"
+                value={selectedSpace}
+                onChange={(e) => handleSpaceChange(e.target.value)}
+                className="input mt-1.5"
+                disabled={spaces.length === 0}
+              >
+                <option value="">Select a space…</option>
+                {spaces.map((space) => (
+                  <option key={space.key} value={space.key}>
+                    {space.name} ({space.key}) — {space.type}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {selected && (
+              <div className="panel p-3 bg-panel-2">
+                <h4 className="text-2xs font-semibold uppercase tracking-wider text-fg-subtle mb-1.5">
+                  Selected space details
+                </h4>
+                <dl className="text-xs text-fg-muted grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+                  <dt className="font-semibold text-fg">Name:</dt>
+                  <dd>{selected.name}</dd>
+                  <dt className="font-semibold text-fg">Key:</dt>
+                  <dd className="font-mono">{selectedSpace}</dd>
+                  <dt className="font-semibold text-fg">Type:</dt>
+                  <dd>{selected.type}</dd>
+                  <dt className="font-semibold text-fg">Status:</dt>
+                  <dd>{selected.status}</dd>
+                  {selected.description && (
+                    <>
+                      <dt className="font-semibold text-fg">Description:</dt>
+                      <dd>{selected.description}</dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                onClick={handleIndexSpace}
+                disabled={!selectedSpace || isIndexing}
+                className="btn btn-primary disabled:opacity-50"
+              >
+                {isIndexing ? 'Indexing…' : 'Index space'}
+              </button>
+
+              <button
+                onClick={fetchSpaces}
+                disabled={loading}
+                className="btn btn-outline disabled:opacity-50"
+              >
+                Refresh
+              </button>
+            </div>
+          </>
+        )}
+
+        {spaces.length === 0 && !loading && !error && (
+          <div className="text-xs text-fg-muted">
+            No Confluence spaces available. Please check your integration
+            configuration.
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default ConfluenceSpaceSelector

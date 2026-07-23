@@ -4,7 +4,10 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 from app.credentials_service import IntegrationCredentialsService
+from app.credentials_service import UserIntegrationCredentialsService
 from app.database import get_db
+from app.models import User
+from app.routers.auth import get_current_user
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -70,11 +73,17 @@ async def save_analysis_to_confluence(
         raise HTTPException(status_code=500, detail=f"Failed to save to Confluence: {str(e)}")
 
 @router.get("/confluence-spaces")
-async def get_available_confluence_spaces(db=Depends(get_db)):
+async def get_available_confluence_spaces(
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get available Confluence spaces for saving"""
     try:
-        # Get Confluence credentials
-        confluence_creds = IntegrationCredentialsService.get_credentials(db, "confluence-main")
+        confluence_creds = UserIntegrationCredentialsService.get_credentials(
+            db, current_user.id, "confluence"
+        )
+        if not confluence_creds:
+            confluence_creds = IntegrationCredentialsService.get_credentials(db, "confluence-main")
         if not confluence_creds:
             raise HTTPException(status_code=400, detail="Confluence integration not configured")
         

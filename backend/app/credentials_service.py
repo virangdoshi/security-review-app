@@ -12,7 +12,17 @@ from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 from contextlib import contextmanager
 
-from app.database import IntegrationCredentialsTable, credential_manager
+from app.database import (
+    IntegrationCredentialsTable,
+    IntegrationStateTable,
+    UserIntegrationCredentialsTable,
+    credential_manager,
+)
+from app.integration_scope import (
+    ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS,
+    parse_scoped_integration_name,
+    scoped_integration_name,
+)
 from app.logging_config import get_logger
 from sqlalchemy.orm import Session
 
@@ -594,3 +604,238 @@ class IntegrationCredentialsService:
             logger.error(f"Failed to delete credentials for {integration_name}: {e}")
             db.rollback()
             return False
+
+
+def _user_integration_cache_key(user_id: str, integration_slug: str) -> str:
+    return f"u:{user_id}:{integration_slug}"
+
+
+class UserIntegrationCredentialsService:
+    """Per-user knowledge integration credentials (Confluence, Notion, SharePoint)."""
+
+    @staticmethod
+    def store_credentials(
+        db: Session,
+        user_id: str,
+        integration_slug: str,
+        integration_type: str,
+        credentials: Dict[str, Any],
+    ) -> bool:
+        try:
+            if integration_slug not in ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS:
+                logger.error(f"Unsupported integration slug: {integration_slug}")
+                return False
+            if integration_type.lower() == "confluence" and "selected_spaces" not in credentials:
+                credentials = dict(credentials)
+                credentials["selected_spaces"] = []
+
+            encrypted_creds = credential_manager.encrypt_credentials(credentials)
+            existing = (
+                db.query(UserIntegrationCredentialsTable)
+                .filter(
+                    UserIntegrationCredentialsTable.user_id == user_id,
+                    UserIntegrationCredentialsTable.integration_slug == integration_slug,
+                )
+                .first()
+            )
+
+            if existing:
+                existing.encrypted_credentials = encrypted_creds
+                existing.integration_type = integration_type
+                existing.updated_at = datetime.utcnow()
+                existing.connection_status = "unknown"
+                existing.test_results = None
+                existing.is_active = True
+            else:
+                new_row = UserIntegrationCredentialsTable(
+                    id=str(uuid.uuid4()),
+                    user_id=user_id,
+                    integration_slug=integration_slug,
+                    integration_type=integration_type,
+                    encrypted_credentials=encrypted_creds,
+                    is_active=True,
+                )
+                db.add(new_row)
+
+            db.commit()
+            credential_cache.invalidate(_user_integration_cache_key(user_id, integration_slug))
+
+            scoped = scoped_integration_name(user_id, integration_slug)
+            state = (
+                db.query(IntegrationStateTable)
+                .filter(IntegrationStateTable.integration_name == scoped)
+                .first()
+            )
+            if not state:
+                db.add(
+                    IntegrationStateTable(
+                        integration_name=scoped,
+                        integration_type=integration_type.lower(),
+                        is_active=True,
+                        sync_status="pending",
+                    )
+                )
+                db.commit()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to store user integration credentials: {e}")
+            db.rollback()
+            return False
+
+    @staticmethod
+    def get_credentials(
+        db: Session, user_id: str, integration_slug: str
+    ) -> Optional[Dict[str, Any]]:
+        cache_key = _user_integration_cache_key(user_id, integration_slug)
+        cached = credential_cache.get(cache_key)
+        if cached:
+            return cached
+        try:
+            row = (
+                db.query(UserIntegrationCredentialsTable)
+                .filter(
+                    UserIntegrationCredentialsTable.user_id == user_id,
+                    UserIntegrationCredentialsTable.integration_slug == integration_slug,
+                    UserIntegrationCredentialsTable.is_active == True,
+                )
+                .first()
+            )
+            if not row:
+                return None
+            creds = credential_manager.decrypt_credentials(row.encrypted_credentials)
+            credential_cache.set(cache_key, creds)
+            return creds
+        except Exception as e:
+            logger.error(f"Failed to get user integration credentials: {e}")
+            return None
+
+    @staticmethod
+    def list_active_integrations(db: Session, user_id: str) -> List[Dict[str, Any]]:
+        try:
+            rows = (
+                db.query(UserIntegrationCredentialsTable)
+                .filter(
+                    UserIntegrationCredentialsTable.user_id == user_id,
+                    UserIntegrationCredentialsTable.is_active == True,
+                )
+                .all()
+            )
+            out = []
+            for row in rows:
+                scoped = scoped_integration_name(user_id, row.integration_slug)
+                out.append(
+                    {
+                        "integration_name": row.integration_slug,
+                        "scoped_integration_name": scoped,
+                        "integration_type": row.integration_type,
+                        "created_at": row.created_at.isoformat() if row.created_at else None,
+                        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+                        "connection_status": row.connection_status or "unknown",
+                    }
+                )
+            return out
+        except Exception as e:
+            logger.error(f"Failed to list user integrations: {e}")
+            return []
+
+    @staticmethod
+    def list_distinct_user_ids_with_integrations(db: Session) -> List[str]:
+        try:
+            q = (
+                db.query(UserIntegrationCredentialsTable.user_id)
+                .filter(UserIntegrationCredentialsTable.is_active == True)
+                .distinct()
+            )
+            return [r[0] for r in q.all()]
+        except Exception as e:
+            logger.error(f"Failed to list user ids for indexing: {e}")
+            return []
+
+    @staticmethod
+    def update_space_preferences(
+        db: Session, user_id: str, integration_slug: str, selected_spaces: List[str]
+    ) -> bool:
+        try:
+            row = (
+                db.query(UserIntegrationCredentialsTable)
+                .filter(
+                    UserIntegrationCredentialsTable.user_id == user_id,
+                    UserIntegrationCredentialsTable.integration_slug == integration_slug,
+                    UserIntegrationCredentialsTable.is_active == True,
+                )
+                .first()
+            )
+            if not row:
+                return False
+            credentials = credential_manager.decrypt_credentials(row.encrypted_credentials)
+            credentials["selected_spaces"] = selected_spaces or []
+            row.encrypted_credentials = credential_manager.encrypt_credentials(credentials)
+            row.updated_at = datetime.utcnow()
+            db.commit()
+            credential_cache.invalidate(_user_integration_cache_key(user_id, integration_slug))
+            return True
+        except Exception as e:
+            logger.error(f"Failed to update space preferences: {e}")
+            db.rollback()
+            return False
+
+    @staticmethod
+    def delete_credentials(db: Session, user_id: str, integration_slug: str) -> bool:
+        try:
+            row = (
+                db.query(UserIntegrationCredentialsTable)
+                .filter(
+                    UserIntegrationCredentialsTable.user_id == user_id,
+                    UserIntegrationCredentialsTable.integration_slug == integration_slug,
+                )
+                .first()
+            )
+            if not row:
+                return False
+            row.is_active = False
+            row.updated_at = datetime.utcnow()
+            db.commit()
+            credential_cache.invalidate(_user_integration_cache_key(user_id, integration_slug))
+            return True
+        except Exception as e:
+            logger.error(f"Failed to delete user integration: {e}")
+            db.rollback()
+            return False
+
+    @staticmethod
+    def update_connection_status(
+        db: Session,
+        user_id: str,
+        integration_slug: str,
+        status: str,
+    ) -> None:
+        try:
+            row = (
+                db.query(UserIntegrationCredentialsTable)
+                .filter(
+                    UserIntegrationCredentialsTable.user_id == user_id,
+                    UserIntegrationCredentialsTable.integration_slug == integration_slug,
+                )
+                .first()
+            )
+            if row:
+                row.connection_status = status
+                row.last_tested = datetime.utcnow()
+                db.commit()
+        except Exception as e:
+            logger.error(f"update_connection_status failed: {e}")
+            db.rollback()
+
+
+def get_credentials_for_scoped_or_legacy_state(
+    db: Session, state_integration_name: str
+) -> Optional[Dict[str, Any]]:
+    """
+    Resolve credentials for an IntegrationStateTable.integration_name.
+    Supports per-user scoped names ('{user_id}:{slug}') and legacy global names.
+    """
+    parsed = parse_scoped_integration_name(state_integration_name)
+    if parsed:
+        uid, slug = parsed
+        return UserIntegrationCredentialsService.get_credentials(db, uid, slug)
+    return IntegrationCredentialsService.get_credentials(db, state_integration_name)

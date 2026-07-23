@@ -1,10 +1,10 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { 
-  DocumentTextIcon, 
-  MagnifyingGlassIcon, 
-  ChevronDownIcon, 
+import {
+  DocumentTextIcon,
+  MagnifyingGlassIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   ClipboardDocumentIcon,
   ArrowDownTrayIcon,
@@ -12,11 +12,12 @@ import {
   XMarkIcon,
   InformationCircleIcon,
   CodeBracketIcon,
-  ShieldCheckIcon
+  ShieldCheckIcon,
 } from '@heroicons/react/24/outline'
 
 interface EnhancedRawOutputViewerProps {
   analysis: any
+  /** @deprecated Theme now comes from CSS tokens. */
   darkMode?: boolean
 }
 
@@ -28,7 +29,53 @@ interface ParsedSection {
   count?: number
 }
 
-export default function EnhancedRawOutputViewer({ analysis, darkMode = false }: EnhancedRawOutputViewerProps) {
+function frameworkBadge(type: string) {
+  switch (type) {
+    case 'owasp':
+    case 'accent':
+    case 'nist':
+    case 'architecture':
+      return 'badge-accent'
+    case 'mitre':
+      return 'badge-bad'
+    case 'cis':
+      return 'badge-ok'
+    case 'risk':
+      return 'badge-warn'
+    default:
+      return 'badge-neutral'
+  }
+}
+
+function frameworkIcon(type: string) {
+  const color =
+    type === 'owasp'
+      ? 'rgb(var(--accent))'
+      : type === 'mitre'
+      ? 'rgb(var(--bad))'
+      : type === 'nist'
+      ? 'rgb(var(--accent))'
+      : type === 'cis'
+      ? 'rgb(var(--ok))'
+      : type === 'risk'
+      ? 'rgb(var(--warn))'
+      : type === 'architecture'
+      ? 'rgb(var(--accent))'
+      : 'rgb(var(--fg-subtle))'
+
+  const Icon =
+    type === 'owasp' || type === 'cis'
+      ? ShieldCheckIcon
+      : type === 'mitre' || type === 'risk' || type === 'architecture'
+      ? CodeBracketIcon
+      : type === 'nist'
+      ? InformationCircleIcon
+      : DocumentTextIcon
+
+  return <Icon className="h-4 w-4" style={{ color }} />
+}
+
+export default function EnhancedRawOutputViewer({ analysis }: EnhancedRawOutputViewerProps) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set())
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedFramework, setSelectedFramework] = useState<string>('all')
@@ -49,96 +96,43 @@ export default function EnhancedRawOutputViewer({ analysis, darkMode = false }: 
     const sections: ParsedSection[] = []
 
     try {
-      // Try to parse as JSON first
       const jsonData = JSON.parse(rawOutput)
-      
-      // Extract different framework sections
-      if (jsonData.owasp_findings) {
-        sections.push({
-          title: 'OWASP 2025 Findings',
-          content: JSON.stringify(jsonData.owasp_findings, null, 2),
-          type: 'owasp',
-          count: jsonData.owasp_findings.length
-        })
-      }
 
-      if (jsonData.llm_findings) {
-        sections.push({
-          title: 'LLM Security Risks',
-          content: JSON.stringify(jsonData.llm_findings, null, 2),
-          type: 'owasp',
-          count: jsonData.llm_findings.length
-        })
-      }
+      const mapping: Array<[string, ParsedSection['type'], string]> = [
+        ['owasp_findings', 'owasp', 'OWASP 2025 findings'],
+        ['llm_findings', 'owasp', 'LLM security risks'],
+        ['mitre_threats', 'mitre', 'MITRE ATT&CK threats'],
+        ['nist_gaps', 'nist', 'NIST CSF gaps'],
+        ['cis_gaps', 'cis', 'CIS controls'],
+        ['vulnerabilities', 'risk', 'Vulnerabilities'],
+        ['architecture_analysis', 'architecture', 'Architecture analysis'],
+        ['risk_summary', 'risk', 'Risk summary'],
+      ]
 
-      if (jsonData.mitre_threats) {
+      const processedKeys = new Set<string>()
+      mapping.forEach(([key, type, title]) => {
+        if (jsonData[key] === undefined) return
+        processedKeys.add(key)
+        const value = jsonData[key]
         sections.push({
-          title: 'MITRE ATT&CK Threats',
-          content: JSON.stringify(jsonData.mitre_threats, null, 2),
-          type: 'mitre',
-          count: jsonData.mitre_threats.length
+          title,
+          content: JSON.stringify(value, null, 2),
+          type,
+          count: Array.isArray(value) ? value.length : undefined,
         })
-      }
+      })
 
-      if (jsonData.nist_gaps) {
-        sections.push({
-          title: 'NIST CSF Gaps',
-          content: JSON.stringify(jsonData.nist_gaps, null, 2),
-          type: 'nist',
-          count: jsonData.nist_gaps.length
-        })
-      }
-
-      if (jsonData.cis_gaps) {
-        sections.push({
-          title: 'CIS Controls',
-          content: JSON.stringify(jsonData.cis_gaps, null, 2),
-          type: 'cis',
-          count: jsonData.cis_gaps.length
-        })
-      }
-
-      if (jsonData.vulnerabilities) {
-        sections.push({
-          title: 'Vulnerabilities',
-          content: JSON.stringify(jsonData.vulnerabilities, null, 2),
-          type: 'risk',
-          count: jsonData.vulnerabilities.length
-        })
-      }
-
-      if (jsonData.architecture_analysis) {
-        sections.push({
-          title: 'Architecture Analysis',
-          content: JSON.stringify(jsonData.architecture_analysis, null, 2),
-          type: 'architecture'
-        })
-      }
-
-      if (jsonData.risk_summary) {
-        sections.push({
-          title: 'Risk Summary',
-          content: JSON.stringify(jsonData.risk_summary, null, 2),
-          type: 'risk'
-        })
-      }
-
-      // Add any remaining data as general
-      const processedKeys = new Set(['owasp_findings', 'llm_findings', 'mitre_threats', 'nist_gaps', 'cis_gaps', 'vulnerabilities', 'architecture_analysis', 'risk_summary'])
       const remainingData = Object.fromEntries(
         Object.entries(jsonData).filter(([key]) => !processedKeys.has(key))
       )
-      
       if (Object.keys(remainingData).length > 0) {
         sections.push({
-          title: 'Additional Data',
+          title: 'Additional data',
           content: JSON.stringify(remainingData, null, 2),
-          type: 'general'
+          type: 'general',
         })
       }
-
     } catch (error) {
-      // If JSON parsing fails, treat as plain text and try to extract sections
       const textSections = extractTextSections(rawOutput)
       sections.push(...textSections)
     }
@@ -148,72 +142,39 @@ export default function EnhancedRawOutputViewer({ analysis, darkMode = false }: 
 
   const extractTextSections = (text: string): ParsedSection[] => {
     const sections: ParsedSection[] = []
-    
-    // Look for common section headers
+
     const sectionPatterns = [
-      { pattern: /OWASP.*?Findings/gi, type: 'owasp' as const, title: 'OWASP Findings' },
-      { pattern: /MITRE.*?Threats/gi, type: 'mitre' as const, title: 'MITRE Threats' },
-      { pattern: /NIST.*?Gaps/gi, type: 'nist' as const, title: 'NIST Gaps' },
-      { pattern: /CIS.*?Controls/gi, type: 'cis' as const, title: 'CIS Controls' },
-      { pattern: /Risk.*?Summary/gi, type: 'risk' as const, title: 'Risk Summary' },
-      { pattern: /Architecture.*?Analysis/gi, type: 'architecture' as const, title: 'Architecture Analysis' }
+      { pattern: /OWASP.*?Findings/gi, type: 'owasp' as const, title: 'OWASP findings' },
+      { pattern: /MITRE.*?Threats/gi, type: 'mitre' as const, title: 'MITRE threats' },
+      { pattern: /NIST.*?Gaps/gi, type: 'nist' as const, title: 'NIST gaps' },
+      { pattern: /CIS.*?Controls/gi, type: 'cis' as const, title: 'CIS controls' },
+      { pattern: /Risk.*?Summary/gi, type: 'risk' as const, title: 'Risk summary' },
+      {
+        pattern: /Architecture.*?Analysis/gi,
+        type: 'architecture' as const,
+        title: 'Architecture analysis',
+      },
     ]
 
     sectionPatterns.forEach(({ pattern, type, title }) => {
       const matches = text.match(pattern)
       if (matches) {
-        sections.push({
-          title,
-          content: matches.join('\n\n'),
-          type
-        })
+        sections.push({ title, content: matches.join('\n\n'), type })
       }
     })
 
-    // If no structured sections found, add the entire text
     if (sections.length === 0) {
-      sections.push({
-        title: 'Raw Output',
-        content: text,
-        type: 'general'
-      })
+      sections.push({ title: 'Raw output', content: text, type: 'general' })
     }
 
     return sections
   }
 
-  const toggleSection = (sectionTitle: string) => {
-    const newExpanded = new Set(expandedSections)
-    if (newExpanded.has(sectionTitle)) {
-      newExpanded.delete(sectionTitle)
-    } else {
-      newExpanded.add(sectionTitle)
-    }
-    setExpandedSections(newExpanded)
-  }
-
-  const getFrameworkIcon = (type: string) => {
-    switch (type) {
-      case 'owasp': return <ShieldCheckIcon className="h-4 w-4 text-purple-500" />
-      case 'mitre': return <CodeBracketIcon className="h-4 w-4 text-red-500" />
-      case 'nist': return <InformationCircleIcon className="h-4 w-4 text-blue-500" />
-      case 'cis': return <ShieldCheckIcon className="h-4 w-4 text-green-500" />
-      case 'risk': return <CodeBracketIcon className="h-4 w-4 text-orange-500" />
-      case 'architecture': return <CodeBracketIcon className="h-4 w-4 text-indigo-500" />
-      default: return <DocumentTextIcon className="h-4 w-4 text-gray-500" />
-    }
-  }
-
-  const getFrameworkColor = (type: string) => {
-    switch (type) {
-      case 'owasp': return 'bg-purple-100 text-purple-800 border-purple-200'
-      case 'mitre': return 'bg-red-100 text-red-800 border-red-200'
-      case 'nist': return 'bg-blue-100 text-blue-800 border-blue-200'
-      case 'cis': return 'bg-green-100 text-green-800 border-green-200'
-      case 'risk': return 'bg-orange-100 text-orange-800 border-orange-200'
-      case 'architecture': return 'bg-indigo-100 text-indigo-800 border-indigo-200'
-      default: return 'bg-gray-100 text-gray-800 border-gray-200'
-    }
+  const toggleSection = (title: string) => {
+    const next = new Set(expandedSections)
+    if (next.has(title)) next.delete(title)
+    else next.add(title)
+    setExpandedSections(next)
   }
 
   const copyToClipboard = (content: string) => {
@@ -232,96 +193,80 @@ export default function EnhancedRawOutputViewer({ analysis, darkMode = false }: 
     URL.revokeObjectURL(url)
   }
 
-  const filterSections = () => {
-    return parsedSections.filter(section => {
-      const matchesFramework = selectedFramework === 'all' || section.type === selectedFramework
-      const matchesSearch = searchTerm === '' || 
-        section.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        section.content.toLowerCase().includes(searchTerm.toLowerCase())
-      return matchesFramework && matchesSearch
-    })
-  }
+  const filteredSections = parsedSections.filter((section) => {
+    const matchesFramework = selectedFramework === 'all' || section.type === selectedFramework
+    const matchesSearch =
+      searchTerm === '' ||
+      section.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      section.content.toLowerCase().includes(searchTerm.toLowerCase())
+    return matchesFramework && matchesSearch
+  })
 
-  const renderContentWithLineNumbers = (content: string) => {
+  const renderContent = (content: string) => {
     const lines = content.split('\n')
     return (
       <div className="flex">
         {showLineNumbers && (
-          <div className={`text-right pr-4 select-none ${darkMode ? 'text-gray-500' : 'text-gray-400'} text-xs font-mono`}>
+          <div className="text-right pr-3 select-none text-2xs font-mono text-fg-subtle">
             {lines.map((_, index) => (
               <div key={index}>{index + 1}</div>
             ))}
           </div>
         )}
-        <div className="flex-1">
-          <pre className={`text-xs font-mono whitespace-pre-wrap ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-            {content}
-          </pre>
-        </div>
+        <pre className="flex-1 text-xs font-mono whitespace-pre-wrap text-fg">{content}</pre>
       </div>
     )
   }
 
-  const filteredSections = filterSections()
-
   return (
-    <div className={`rounded-lg border p-6 ${darkMode ? 'bg-zinc-900 border-zinc-800' : 'bg-white border-gray-200'}`}>
-      <div className="flex items-center justify-between mb-4">
-        <h2 className={`text-xl font-bold flex items-center gap-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-          <DocumentTextIcon className="h-6 w-6 text-indigo-500" />
-          Enhanced Raw LLM Output
-        </h2>
-        <div className="flex items-center space-x-2">
+    <div className="panel">
+      <div className="panel-header">
+        <span className="flex items-center gap-2">
+          <DocumentTextIcon className="w-4 h-4" style={{ color: 'rgb(var(--accent))' }} />
+          Enhanced raw LLM output
+        </span>
+        <div className="flex items-center gap-1 normal-case tracking-normal">
           <button
             onClick={() => setShowLineNumbers(!showLineNumbers)}
-            className={`px-3 py-1 text-xs font-medium rounded border ${
-              darkMode ? 'bg-zinc-800 border-zinc-700 text-zinc-300' : 'bg-gray-100 border-gray-300 text-gray-700'
-            }`}
+            className="btn btn-outline h-7 px-2 text-2xs"
           >
-            {showLineNumbers ? 'Hide' : 'Show'} Lines
+            {showLineNumbers ? 'Hide lines' : 'Show lines'}
           </button>
           <button
             onClick={() => downloadContent(analysis?.raw_llm_output || '', 'raw-llm-output.txt')}
-            className={`px-3 py-1 text-xs font-medium rounded border flex items-center gap-1 ${
-              darkMode ? 'bg-zinc-800 border-zinc-700 text-zinc-300' : 'bg-gray-100 border-gray-300 text-gray-700'
-            }`}
+            className="btn btn-outline h-7 px-2 text-2xs"
           >
-            <ArrowDownTrayIcon className="h-3 w-3" />
+            <ArrowDownTrayIcon className="w-3 h-3" />
             Export
           </button>
         </div>
       </div>
 
-      {/* Search and Filter Controls */}
-      <div className="mb-4 space-y-3">
-        <div className="flex items-center space-x-2">
+      <div className="p-4 space-y-3">
+        <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <MagnifyingGlassIcon className="h-4 w-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+            <MagnifyingGlassIcon className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />
             <input
               type="text"
-              placeholder="Search in raw output..."
+              placeholder="Search in raw output…"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className={`w-full pl-10 pr-4 py-2 text-sm border rounded-lg ${
-                darkMode ? 'bg-zinc-800 border-zinc-700 text-white placeholder-gray-400' : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
-              }`}
+              className="input pl-8"
             />
           </div>
-          <div className="flex items-center space-x-1">
-            <FunnelIcon className="h-4 w-4 text-gray-400" />
+          <div className="flex items-center gap-1.5">
+            <FunnelIcon className="w-4 h-4 text-fg-subtle" />
             <select
               value={selectedFramework}
               onChange={(e) => setSelectedFramework(e.target.value)}
-              className={`px-3 py-2 text-sm border rounded-lg ${
-                darkMode ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300 text-gray-900'
-              }`}
+              className="input w-auto"
             >
-              <option value="all">All Frameworks</option>
+              <option value="all">All frameworks</option>
               <option value="owasp">OWASP</option>
               <option value="mitre">MITRE</option>
               <option value="nist">NIST</option>
               <option value="cis">CIS</option>
-              <option value="risk">Risk Analysis</option>
+              <option value="risk">Risk analysis</option>
               <option value="architecture">Architecture</option>
               <option value="general">General</option>
             </select>
@@ -329,101 +274,106 @@ export default function EnhancedRawOutputViewer({ analysis, darkMode = false }: 
         </div>
 
         {searchTerm && (
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              Found {filteredSections.length} section{filteredSections.length !== 1 ? 's' : ''} matching "{searchTerm}"
+          <div className="flex items-center justify-between text-xs">
+            <p className="text-fg-muted">
+              Found {filteredSections.length} section
+              {filteredSections.length !== 1 ? 's' : ''} matching &ldquo;{searchTerm}&rdquo;
             </p>
             <button
               onClick={() => setSearchTerm('')}
-              className="text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              className="text-fg-subtle hover:text-fg transition-colors"
             >
-              <XMarkIcon className="h-4 w-4" />
+              <XMarkIcon className="w-4 h-4" />
             </button>
           </div>
         )}
-      </div>
 
-      {/* Parsed Sections */}
-      {parsedSections.length > 0 ? (
-        <div className="space-y-4">
-          {filteredSections.map((section) => (
-            <div key={section.title} className={`border rounded-lg ${darkMode ? 'bg-zinc-800 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}>
-              <div 
-                className="p-4 cursor-pointer hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors"
-                onClick={() => toggleSection(section.title)}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    {expandedSections.has(section.title) ? 
-                      <ChevronDownIcon className="h-5 w-5 text-gray-500" /> : 
-                      <ChevronRightIcon className="h-5 w-5 text-gray-500" />
-                    }
-                    {getFrameworkIcon(section.type)}
-                    <h3 className="font-medium text-gray-900 dark:text-white">
-                      {section.title}
-                    </h3>
-                    {section.count && (
-                      <span className={`px-2 py-1 text-xs font-medium rounded ${getFrameworkColor(section.type)}`}>
-                        {section.count} items
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center space-x-2">
+        {parsedSections.length > 0 ? (
+          <div className="space-y-2">
+            {filteredSections.map((section) => {
+              const isExpanded = expandedSections.has(section.title)
+              return (
+                <div key={section.title} className="panel">
+                  <div className="panel-header">
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        copyToClipboard(section.content)
-                      }}
-                      className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-zinc-600 ${
-                        darkMode ? 'text-gray-400' : 'text-gray-600'
-                      }`}
+                      type="button"
+                      onClick={() => toggleSection(section.title)}
+                      className="flex items-center gap-2 flex-1 min-w-0 normal-case tracking-normal"
                     >
-                      <ClipboardDocumentIcon className="h-4 w-4" />
+                      {isExpanded ? (
+                        <ChevronDownIcon className="h-3.5 w-3.5 text-fg-subtle" />
+                      ) : (
+                        <ChevronRightIcon className="h-3.5 w-3.5 text-fg-subtle" />
+                      )}
+                      {frameworkIcon(section.type)}
+                      <h3 className="text-xs font-semibold text-fg uppercase tracking-wider">
+                        {section.title}
+                      </h3>
+                      {section.count !== undefined && (
+                        <span className={`badge ${frameworkBadge(section.type)}`}>
+                          {section.count} items
+                        </span>
+                      )}
                     </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        downloadContent(section.content, `${section.title.toLowerCase().replace(/\s+/g, '-')}.txt`)
-                      }}
-                      className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-zinc-600 ${
-                        darkMode ? 'text-gray-400' : 'text-gray-600'
-                      }`}
-                    >
-                      <ArrowDownTrayIcon className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1 normal-case tracking-normal">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          copyToClipboard(section.content)
+                        }}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-panel transition-colors"
+                        title="Copy"
+                      >
+                        <ClipboardDocumentIcon className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          downloadContent(
+                            section.content,
+                            `${section.title.toLowerCase().replace(/\s+/g, '-')}.txt`
+                          )
+                        }}
+                        className="h-6 w-6 inline-flex items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-panel transition-colors"
+                        title="Download"
+                      >
+                        <ArrowDownTrayIcon className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              {expandedSections.has(section.title) && (
-                <div className="border-t border-gray-200 dark:border-zinc-700 p-4">
-                  <div className="max-h-96 overflow-y-auto">
-                    {renderContentWithLineNumbers(section.content)}
-                  </div>
+                  {isExpanded && (
+                    <div className="p-3 max-h-96 overflow-y-auto bg-panel-2">
+                      {renderContent(section.content)}
+                    </div>
+                  )}
                 </div>
-              )}
+              )
+            })}
+          </div>
+        ) : (
+          <div className="text-center py-8 text-fg-muted">
+            <DocumentTextIcon className="h-10 w-10 mx-auto mb-2 text-fg-subtle" />
+            <p className="text-sm font-medium text-fg">No raw output available</p>
+            <p className="text-xs mt-1">Raw LLM output is not available for this analysis.</p>
+          </div>
+        )}
+
+        <div className="panel">
+          <div className="panel-body flex items-start gap-2">
+            <InformationCircleIcon
+              className="w-4 h-4 flex-shrink-0 mt-0.5"
+              style={{ color: 'rgb(var(--accent))' }}
+            />
+            <div>
+              <p className="text-xs font-medium text-fg">About raw output</p>
+              <p className="text-xs text-fg-muted mt-0.5">
+                Complete, unprocessed output from the LLM analysis. It contains structured data
+                from multiple security frameworks (OWASP 2025, MITRE ATT&CK, NIST CSF, CIS
+                Controls) along with risk assessments and architecture insights. Use the search and
+                filter controls to explore specific sections.
+              </p>
             </div>
-          ))}
-        </div>
-      ) : (
-        <div className={`text-center py-8 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-          <DocumentTextIcon className="h-12 w-12 mx-auto mb-4" />
-          <p className="text-lg font-medium">No Raw Output Available</p>
-          <p className="text-sm mt-2">Raw LLM output is not available for this analysis.</p>
-        </div>
-      )}
-
-      {/* Context Information */}
-      <div className={`mt-6 p-4 rounded-lg ${darkMode ? 'bg-zinc-800' : 'bg-blue-50'}`}>
-        <div className="flex items-start space-x-2">
-          <InformationCircleIcon className="h-4 w-4 text-blue-500 mt-0.5" />
-          <div className="text-sm">
-            <p className={`font-medium ${darkMode ? 'text-blue-400' : 'text-blue-800'}`}>About Raw Output</p>
-            <p className={`mt-1 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-              This is the complete, unprocessed output from the LLM analysis. It contains structured data from multiple security frameworks 
-              (OWASP 2025, MITRE ATT&CK, NIST CSF, CIS Controls) along with risk assessments and architecture insights. 
-              Use the search and filter options to explore specific sections.
-            </p>
           </div>
         </div>
       </div>

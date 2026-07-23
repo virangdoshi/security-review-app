@@ -1,9 +1,9 @@
 import os
 import weakref
 from datetime import datetime
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import PyPDF2
+from pypdf import PdfReader
 from app.logging_config import get_request_aware_logger, log_performance
 from app.models import Document, DocumentType
 from app.services.vector_service import VectorService
@@ -61,6 +61,49 @@ class DocumentService:
             })
         except:
             pass  # Ignore errors during cleanup
+
+    def _is_placeholder_title(self, title: str) -> bool:
+        normalized = " ".join((title or "").strip().lower().split())
+        if not normalized:
+            return True
+        poor_patterns = (
+            "log in with atlassian account",
+            "login with atlassian account",
+            "login in with atlassian account",
+            "javascript is disabled",
+            "atlassian javascript load error",
+            "viewpage.action",
+            "viewpage",
+            "untitled",
+            "unknown",
+        )
+        if normalized in {"confluence", "atlassian", "url document"}:
+            return True
+        return any(p in normalized for p in poor_patterns)
+
+    def _resolve_display_title(
+        self,
+        candidates: List[str],
+        content: str = "",
+        url: str = "",
+    ) -> str:
+        # First prefer explicit non-placeholder source titles from metadata.
+        for candidate in candidates:
+            cleaned = (candidate or "").strip()
+            if cleaned and not self._is_placeholder_title(cleaned):
+                return cleaned
+
+        # If we only have placeholders, defer to vector service title extraction.
+        fallback_seed = next((c for c in candidates if (c or "").strip()), "")
+        try:
+            generated = self.vector_service._generate_better_title(fallback_seed, content or "", url or "")
+            if generated and not self._is_placeholder_title(generated):
+                return generated
+            if generated:
+                return generated
+        except Exception:
+            pass
+        return fallback_seed or "Untitled Document"
 
     @log_performance("create_document")
     async def create_document(
@@ -311,9 +354,21 @@ class DocumentService:
                         # Fallback to current time if both formats fail
                         uploaded_at = datetime.utcnow()
                 
+                metadata = document.get("metadata", {}) if isinstance(document.get("metadata", {}), dict) else {}
+                resolved_title = self._resolve_display_title(
+                    [
+                        document.get("title", ""),
+                        metadata.get("page_title", ""),
+                        metadata.get("source_title", ""),
+                        metadata.get("document_title", ""),
+                        metadata.get("filename", ""),
+                    ],
+                    content=document.get("content", ""),
+                    url=document.get("url", ""),
+                )
                 return Document(
                     id=document.get('id'),
-                    filename=document.get('title', ''),
+                    filename=resolved_title,
                     document_type=document.get('metadata', {}).get('document_type', 'unknown'),
                     uploaded_at=uploaded_at,
                     size_bytes=0,  # Not stored in Pinecone
@@ -330,21 +385,21 @@ class DocumentService:
                     
                     # Combine all chunks into a single document
                     combined_content = ""
-                    title = ""
+                    title_candidates: List[str] = []
                     url = ""
                     document_type = "external_url"
                     created_at = datetime.utcnow().isoformat()
                     
                     for chunk in chunks:
                         combined_content += chunk.get('content', '') + "\n"
-                        
-                        # Better title selection logic for chunked documents
-                        chunk_title = chunk.get('title', '')
-                        if not title:
-                            title = chunk_title
-                        elif chunk_title and not chunk_title.startswith('chunk_') and not chunk_title.startswith('main_chunk'):
-                            # Prefer non-chunk titles (likely the real document title)
-                            title = chunk_title
+                        chunk_metadata = chunk.get("metadata", {}) if isinstance(chunk.get("metadata", {}), dict) else {}
+                        title_candidates.extend([
+                            chunk.get("title", ""),
+                            chunk_metadata.get("page_title", ""),
+                            chunk_metadata.get("source_title", ""),
+                            chunk_metadata.get("document_title", ""),
+                            chunk_metadata.get("filename", ""),
+                        ])
                         
                         if not url:
                             url = chunk.get('url', '')
@@ -365,6 +420,7 @@ class DocumentService:
                             # Fallback to current time if both formats fail
                             uploaded_at = datetime.utcnow()
                     
+                    title = self._resolve_display_title(title_candidates, content=combined_content, url=url)
                     return Document(
                         id=document_id,
                         filename=title,
@@ -382,20 +438,20 @@ class DocumentService:
                 if url_chunks:
                     # Combine URL chunks into document
                     combined_content = ""
-                    title = "URL Document"
+                    title_candidates: List[str] = []
                     url = ""
                     created_at = datetime.utcnow().isoformat()
                     
                     for chunk in url_chunks:
                         combined_content += chunk.get('content', '') + "\n"
-                        
-                        # Better title selection logic for URL chunks
-                        chunk_title = chunk.get('title', '')
-                        if chunk_title and title == "URL Document":
-                            title = chunk_title
-                        elif chunk_title and not chunk_title.startswith('chunk_') and not chunk_title.startswith('main_chunk'):
-                            # Prefer non-chunk titles (likely the real document title)
-                            title = chunk_title
+                        chunk_metadata = chunk.get("metadata", {}) if isinstance(chunk.get("metadata", {}), dict) else {}
+                        title_candidates.extend([
+                            chunk.get("title", ""),
+                            chunk_metadata.get("page_title", ""),
+                            chunk_metadata.get("source_title", ""),
+                            chunk_metadata.get("document_title", ""),
+                            chunk_metadata.get("filename", ""),
+                        ])
                         
                         if chunk.get('url'):
                             url = chunk.get('url')
@@ -414,6 +470,7 @@ class DocumentService:
                             # Fallback to current time if both formats fail
                             uploaded_at = datetime.utcnow()
                     
+                    title = self._resolve_display_title(title_candidates, content=combined_content, url=url)
                     logger.info(f"URL document {document_id} reconstructed from {len(url_chunks)} Pinecone chunks")
                     return Document(
                         id=document_id,
@@ -609,7 +666,7 @@ class DocumentService:
         """Extract text content from PDF file"""
         try:
             with open(file_path, 'rb') as file:
-                pdf_reader = PyPDF2.PdfReader(file)
+                pdf_reader = PdfReader(file)
                 text = ""
                 for page_num in range(len(pdf_reader.pages)):
                     page = pdf_reader.pages[page_num]

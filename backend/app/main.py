@@ -4,6 +4,7 @@ Main FastAPI Application Entry Point
 Fixed import issue - added IntegrationCredentialsTable import
 """
 
+import asyncio
 import logging
 import os
 import time
@@ -23,24 +24,48 @@ _load_backend_env = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..
 if os.path.isfile(_load_backend_env):
     load_dotenv(_load_backend_env)
 
-# Configure logging
+# Configure logging (stdout always; optional file for self-hosted / VM deployments)
 log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+_log_handlers: list[logging.Handler] = [logging.StreamHandler()]
+if os.getenv("LOG_TO_FILE", "false").lower() in ("1", "true", "yes"):
+    _log_path = os.getenv("LOG_FILE_PATH", "backend.log")
+    try:
+        _log_handlers.append(logging.FileHandler(_log_path))
+    except OSError:
+        pass  # configured below after basicConfig
 logging.basicConfig(
     level=getattr(logging, log_level, logging.INFO),
     format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler("backend.log")
-    ]
+    handlers=_log_handlers,
 )
+if (
+    os.getenv("LOG_TO_FILE", "false").lower() in ("1", "true", "yes")
+    and len(_log_handlers) == 1
+):
+    logging.getLogger(__name__).warning(
+        "LOG_TO_FILE enabled but file handler could not be created; stderr only"
+    )
 logger = logging.getLogger(__name__)
 
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
-# Rate limiting configuration
-limiter = Limiter(key_func=get_remote_address)
+from app.config import trusted_host_list
+from app.rate_limit import limiter
+
+
+async def _run_startup_indexing_background() -> None:
+    """Heavy Confluence/Pinecone work — must not block ASGI lifespan or Uvicorn never binds /health."""
+    try:
+        from app.services.indexing_service import IndexingService
+
+        startup_stats = await IndexingService.perform_startup_indexing()
+        summary = IndexingService.get_indexing_summary(startup_stats)
+        logger.info("✅ Background startup indexing complete: %s", summary)
+    except Exception as e:
+        logger.exception("❌ Background startup indexing failed: %s", e)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -49,10 +74,23 @@ async def lifespan(app: FastAPI):
     logger.info("🚀 Application startup - Initializing services...")
     
     try:
+        from app.config import validate_production_settings
+
+        validate_production_settings()
+
         # Initialize database
-        from app.database import init_db
+        from app.database import SessionLocal, init_db
         await init_db()
         logger.info("✅ Database initialized successfully")
+
+        # Local-dev default admin (admin/admin) for frontend auto-login — skipped in prod.
+        try:
+            from app.services import user_service
+
+            with SessionLocal() as db:
+                user_service.ensure_dev_default_admin(db)
+        except Exception:
+            logger.exception("Failed to ensure default admin user")
 
         # Index knowledge integrations and Pinecone; re-ingest SQL uploads missing from vectors
         skip_indexing = os.getenv("SKIP_STARTUP_INDEXING", "false").lower() in (
@@ -63,12 +101,13 @@ async def lifespan(app: FastAPI):
                 "SKIP_STARTUP_INDEXING is set — skipping startup document indexing (Pinecone/integrations)"
             )
         else:
-            from app.services.indexing_service import IndexingService
+            # Run indexing in the background so the server accepts traffic immediately.
+            # Awaiting here blocked /health for minutes (Confluence + embeddings), which broke start scripts and probes.
+            app.state.startup_indexing_task = asyncio.create_task(_run_startup_indexing_background())
+            logger.info(
+                "🔄 Startup indexing running in background — API ready (set SKIP_STARTUP_INDEXING=true to skip entirely)"
+            )
 
-            startup_stats = await IndexingService.perform_startup_indexing()
-            summary = IndexingService.get_indexing_summary(startup_stats)
-            logger.info("✅ Startup indexing complete: %s", summary)
-        
         logger.info("🌐 Application ready to serve requests")
         
     except Exception as e:
@@ -76,8 +115,17 @@ async def lifespan(app: FastAPI):
         raise
     
     yield
-    
+
     # Shutdown
+    task = getattr(app.state, "startup_indexing_task", None)
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        logger.info("Cancelled background startup indexing task")
+
     logger.info("🔄 Application shutdown - Cleaning up resources...")
     try:
         # Cleanup integration resources
@@ -103,11 +151,15 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Security middleware
-allowed_hosts = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+# Rate limiting (shared limiter for routers in app.rate_limit)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
+
+# Security middleware — hostnames only; see TRUSTED_HOST_ALLOW_ALL for emergency bypass
 app.add_middleware(
-    TrustedHostMiddleware, 
-    allowed_hosts=allowed_hosts + ["*"]  # Allow all in development
+    TrustedHostMiddleware,
+    allowed_hosts=trusted_host_list(),
 )
 
 # CORS middleware with secure configuration
@@ -116,7 +168,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=["X-Total-Count"]
 )
@@ -132,6 +184,13 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if os.getenv("ENABLE_HSTS", "false").lower() in ("1", "true", "yes"):
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains; preload"
+        )
+    response.headers["Permissions-Policy"] = (
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+    )
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
@@ -303,10 +362,16 @@ async def root():
         "health_check": "/health"
     }
 
-# Health check endpoint
+@app.get("/health/live")
+async def health_live():
+    """Liveness probe — no database; use for orchestrator health checks."""
+    return {"status": "alive", "service": "backend"}
+
+
+# Health check endpoint (readiness: database)
 @app.get("/health")
-@limiter.limit("60/minute")
-async def health_check(request: Request):
+@app.get("/health/ready")
+async def health_check():
     """Health check endpoint for monitoring"""
     try:
         from app.database import get_db_status
@@ -396,7 +461,3 @@ async def global_exception_handler(request: Request, exc: Exception):
                 "request_id": request_id
             }
         )
-
-# Rate limiting
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
