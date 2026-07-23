@@ -64,7 +64,7 @@ success = await self.vector_service.process_and_ingest_document(
 ```
 
 **Content Extraction Methods**:
-- ✅ **PDF Extraction**: `PyPDF2` for text extraction
+- ✅ **PDF Extraction**: `pypdf` for text extraction
 - ✅ **Markdown Extraction**: UTF-8 text reading
 - ✅ **Text Extraction**: UTF-8 text reading
 - ✅ **Error Handling**: Comprehensive try-catch blocks
@@ -111,7 +111,7 @@ pinecone_index=self.vector_service.index
 ## 📋 **Supported File Types**
 
 ### **PDF Files** (.pdf)
-- ✅ **Extraction**: PyPDF2 text extraction
+- ✅ **Extraction**: `pypdf` text extraction
 - ✅ **Vectorization**: OpenAI text embeddings
 - ✅ **Image Processing**: CLIP embeddings for images
 - ✅ **Storage**: Pinecone vector database
@@ -299,7 +299,7 @@ UPLOAD_DIR=./uploads
 ### **Dependencies**
 ```python
 # Core dependencies for uploads
-PyPDF2              # PDF text extraction
+pypdf               # PDF text extraction
 sentence-transformers # CLIP model for images
 torch               # PyTorch for CLIP
 Pillow             # Image processing
