@@ -6,6 +6,8 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - DEV_RELOAD=true
+      - SECRET_KEY=${SECRET_KEY:-dev-only-change-me-in-production-min-32-chars!!}
       - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@db:5432/security_review
       - REDIS_URL=redis://redis:6379
       - OPENAI_API_KEY=${OPENAI_API_KEY}
@@ -20,11 +22,15 @@ services:
       - ./uploads:/app/uploads
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
     ports:
       - "3000:3000"
     environment:
       - NEXT_PUBLIC_API_URL=http://localhost:8000
+      # Server-side rewrites from inside the frontend container to the API service
+      - INTERNAL_API_URL=http://backend:8000
     depends_on:
       - backend
     volumes:

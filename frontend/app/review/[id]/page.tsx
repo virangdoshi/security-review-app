@@ -1,26 +1,23 @@
 'use client'
 
-import { useParams, useRouter } from 'next/navigation'
 import { useEffect } from 'react'
+import { useParams, useRouter } from 'next/navigation'
 
-/** Redirect /review/[id] to /reviews/[id] for backward compatibility. */
+/** Redirect /review/[id] → /reviews/[id] for backward compatibility. */
 export default function ReviewIdRedirect() {
   const params = useParams()
   const router = useRouter()
 
   useEffect(() => {
-    if (params.id) {
-      router.replace(`/reviews/${params.id}`)
-    } else {
-      router.replace('/reviews')
-    }
-  }, [params.id, router])
+    if (params?.id) router.replace(`/reviews/${params.id}`)
+    else router.replace('/reviews')
+  }, [params, router])
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
-      <div className="text-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4" />
-        <p className="text-gray-600 dark:text-gray-400">Redirecting to review...</p>
+    <div className="min-h-screen bg-bg flex items-center justify-center">
+      <div className="flex items-center gap-3 text-fg-muted text-sm">
+        <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
+        Redirecting to review…
       </div>
     </div>
   )

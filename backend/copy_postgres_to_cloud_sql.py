@@ -68,6 +68,7 @@ TABLES = [
     "chat_messages",
     "feedback",
     "integration_credentials",
+    "user_integration_credentials",
     "integration_states",
     "document_indices",
     "user_settings",

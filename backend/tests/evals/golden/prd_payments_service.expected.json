@@ -1,0 +1,53 @@
+{
+  "doc_id": "prd_payments_service",
+  "components": [
+    {"id": "payments_api", "name": "Payments API", "type": "service"},
+    {"id": "receipts_db", "name": "Receipts DB", "type": "database"},
+    {"id": "event_queue", "name": "Event Queue", "type": "queue"},
+    {"id": "admin_console", "name": "Admin Console", "type": "frontend"}
+  ],
+  "expected_findings": [
+    {
+      "key": "payments_api::authorization",
+      "component": "payments_api",
+      "weakness_family": "authorization",
+      "severity_min": "high",
+      "must_include_any": [
+        "receipt", "/receipt", "ownership", "IDOR", "authorization"
+      ]
+    },
+    {
+      "key": "payments_api::logging_monitoring",
+      "component": "payments_api",
+      "weakness_family": "logging_monitoring",
+      "severity_min": "medium",
+      "must_include_any": ["log", "audit", "email"]
+    },
+    {
+      "key": "receipts_db::cryptography",
+      "component": "receipts_db",
+      "weakness_family": "cryptography",
+      "severity_min": "medium",
+      "must_include_any": ["encrypt", "at rest", "PII"]
+    },
+    {
+      "key": "payments_api::misconfiguration",
+      "component": "payments_api",
+      "weakness_family": "misconfiguration",
+      "severity_min": "high",
+      "must_include_any": ["IAM", "s3", "role", "wildcard", "permission"]
+    },
+    {
+      "key": "admin_console::authentication",
+      "component": "admin_console",
+      "weakness_family": "authentication",
+      "severity_min": "medium",
+      "must_include_any": ["shared", "service account", "admin"]
+    }
+  ],
+  "quality_thresholds": {
+    "precision": 0.60,
+    "recall": 0.60,
+    "coverage_families": ["authorization", "logging_monitoring", "cryptography", "misconfiguration"]
+  }
+}
