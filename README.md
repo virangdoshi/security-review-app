@@ -263,6 +263,20 @@ pytest tests/integration -v
 
 Tooling configured in `pyproject.toml`: **pytest** (coverage gate), **black**, **isort**, **mypy**, **bandit**. See [backend/tests/README.md](backend/tests/README.md) for layout and conventions.
 
+### Dependency security
+
+Pinned application dependencies live in `backend/requirements.txt` / `backend/requirements-test.txt` and `frontend/package.json` (with npm `overrides` for transitive fixes). Prefer Dependabot PRs and local audits when upgrading:
+
+```bash
+# Frontend
+cd frontend && npm audit
+
+# Backend (from a venv with pip-audit installed)
+cd backend && pip-audit -r requirements.txt
+```
+
+PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
+
 ---
 
 ## Scripts (root)
@@ -288,6 +302,8 @@ Tooling configured in `pyproject.toml`: **pytest** (coverage gate), **black**, *
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues |
 | [docs/KNOWLEDGE_BASE_SETUP.md](docs/KNOWLEDGE_BASE_SETUP.md) | Integrations |
 | [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md) | System design |
+| [docs/ops/DEPENDENCY_SECURITY.md](docs/ops/DEPENDENCY_SECURITY.md) | Dependency audits and pins |
+| [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md) | Secrets / key rotation |
 
 Additional guides (Confluence, Jira, Gemini, moderation, metrics, etc.) live under [docs/](docs/).
 
