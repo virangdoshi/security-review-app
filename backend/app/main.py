@@ -79,9 +79,18 @@ async def lifespan(app: FastAPI):
         validate_production_settings()
 
         # Initialize database
-        from app.database import init_db
+        from app.database import SessionLocal, init_db
         await init_db()
         logger.info("✅ Database initialized successfully")
+
+        # Local-dev default admin (admin/admin) for frontend auto-login — skipped in prod.
+        try:
+            from app.services import user_service
+
+            with SessionLocal() as db:
+                user_service.ensure_dev_default_admin(db)
+        except Exception:
+            logger.exception("Failed to ensure default admin user")
 
         # Index knowledge integrations and Pinecone; re-ingest SQL uploads missing from vectors
         skip_indexing = os.getenv("SKIP_STARTUP_INDEXING", "false").lower() in (
