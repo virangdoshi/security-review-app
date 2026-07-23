@@ -681,7 +681,7 @@ The content includes various text elements and formatting.
     
     def _extract_pdf_text(self, pdf_data: bytes) -> str:
         """Simulate PDF text extraction"""
-        # Simple simulation - in real implementation, use PyPDF2 or similar
+        # Simple simulation - in real implementation, use pypdf or similar
         try:
             text = pdf_data.decode('utf-8', errors='ignore')
             # Extract text-like content
