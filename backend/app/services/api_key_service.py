@@ -243,8 +243,21 @@ class ApiKeyService:
                 client.models.list()
                 return True
             elif provider == "anthropic":
-                # For now, we'll skip anthropic validation since we're switching to GPT-5.0-mini
+                # Basic format check; full validation can be added with a lightweight API call
+                if not api_key or len(api_key) < 20:
+                    return False
                 return True
+            elif provider == "gemini":
+                try:
+                    import google.genai as genai
+
+                    client = genai.Client(api_key=api_key)
+                    pager = client.models.list()
+                    next(iter(pager), None)
+                    return True
+                except Exception as ge:
+                    logger.warning(f"Gemini API key validation failed: {ge}")
+                    return False
             else:
                 return False
                 

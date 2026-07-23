@@ -37,8 +37,9 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Root-only: bare `lib/` also matched frontend/lib/ and hid app helpers from git.
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -48,6 +49,7 @@ wheels/
 *.egg
 
 # Virtual environments
+.venv/
 venv/
 env/
 ENV/
@@ -108,6 +110,31 @@ backend/uploads/*
 *.pem
 *.crt
 *.p12
+
+# Explicitly deny known-sensitive artifacts that were previously tracked.
+# Removing them from the index alone is not enough once they've been committed;
+# a history scrub (git-filter-repo / BFG) is still required — see
+# docs/ops/SECRETS_ROTATION.md.
+backend/encryption.key
+backend/app.db
+backend/*.db
+backend/coverage.xml
+backend/htmlcov/
+backend.log
+backend.pid
+cloud-sql-proxy.log
+cloud-sql-proxy.pid
+service-account.json
+service-account*.json
+google-credentials.json
+
+# Build / IDE artefacts that should not be committed
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
 
 # Test results and reports
 *_test_results.json

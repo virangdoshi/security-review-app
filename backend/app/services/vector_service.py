@@ -1426,25 +1426,38 @@ class VectorService:
 
     def _generate_better_title(self, original_title: str, content: str, url: str) -> str:
         """Generate a better title from content if original title is poor"""
-        # Poor title indicators
-        poor_titles = [
+        # Poor title indicators seen in Confluence/Atlassian gate pages and generic placeholders.
+        poor_title_patterns = [
             "log in with atlassian account",
-            "confluence",
+            "login with atlassian account",
+            "login in with atlassian account",
             "javascript is disabled",
             "atlassian javascript load error",
             "viewpage.action",
             "viewpage",
             "untitled",
-            "unknown"
+            "unknown",
         ]
-        
-        original_lower = original_title.lower().strip()
+
+        def _normalize_title(value: str) -> str:
+            return " ".join((value or "").lower().strip().split())
+
+        def _is_poor_title(value: str) -> bool:
+            normalized = _normalize_title(value)
+            if not normalized:
+                return True
+
+            if normalized in {"confluence", "atlassian"}:
+                return True
+
+            return any(pattern in normalized for pattern in poor_title_patterns)
+
+        original_lower = _normalize_title(original_title)
         
         # If original title is good, return it
         if (len(original_title) > 10 and 
             original_title.strip() != "" and
-            not any(poor in original_lower for poor in poor_titles) and
-            not any(original_lower.startswith(poor) for poor in poor_titles)):
+            not _is_poor_title(original_title)):
             return original_title
         
         # Try to extract title from content FIRST (better for Confluence)
@@ -1465,37 +1478,52 @@ class VectorService:
             for line in lines[:10]:  # Check first 10 lines
                 line = line.strip()
                 if line.startswith('# '):
-                    return line[2:].strip()
+                    candidate = line[2:].strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
                 elif line.startswith('## '):
-                    return line[3:].strip()
+                    candidate = line[3:].strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
             
             # Look for title-like lines (capitalized, not too long)
             for line in lines[:5]:
                 line = line.strip()
                 if (len(line) > 10 and len(line) < 100 and 
                     line[0].isupper() and not line.endswith('.') and
-                    not any(char in line for char in ['<', '>', '{', '}', '[', ']'])):
+                    not any(char in line for char in ['<', '>', '{', '}', '[', ']']) and
+                    not _is_poor_title(line)):
                     return line
             
             # Look for "Title:" pattern
             for line in lines[:10]:
                 if line.lower().startswith('title:'):
-                    return line[6:].strip()
+                    candidate = line[6:].strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
             
             # Look for "Design Document:" pattern
             for line in lines[:10]:
                 if 'design document:' in line.lower():
-                    return line.strip()
+                    candidate = line.strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
                 
                 # Look for PRD patterns
                 if 'prd' in line.lower() and ('feature:' in line.lower() or ':' in line):
-                    return line.strip()
+                    candidate = line.strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
                 
                 # Look for specific patterns
                 if 'architecture migration' in line.lower():
-                    return line.strip()
+                    candidate = line.strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
                 if 'microservices' in line.lower() and 'architecture' in line.lower():
-                    return line.strip()
+                    candidate = line.strip()
+                    if not _is_poor_title(candidate):
+                        return candidate
         
         # Try to extract from URL
         if url:
@@ -1508,7 +1536,9 @@ class VectorService:
                 if parsed.query:
                     for param in parsed.query.split('&'):
                         if param.startswith('title='):
-                            return unquote(param[7:].replace('+', ' '))
+                            candidate = unquote(param[7:].replace('+', ' '))
+                            if not _is_poor_title(candidate):
+                                return candidate
                 
                 # Extract from path for Confluence
                 path_parts = [part for part in parsed.path.split('/') if part and part != 'wiki' and part != 'pages']
@@ -1521,12 +1551,12 @@ class VectorService:
                             if idx > 0:
                                 title_candidate = path_parts[idx - 1]
                                 title_candidate = unquote(title_candidate.replace('-', ' ').replace('+', ' '))
-                                if len(title_candidate) > 5:
+                                if len(title_candidate) > 5 and not _is_poor_title(title_candidate):
                                     return title_candidate.title()
                         # If it's not numeric, it might be the title
                         elif not part.isdigit():
                             title_candidate = unquote(part.replace('-', ' ').replace('+', ' '))
-                            if len(title_candidate) > 5 and not part.isdigit():
+                            if len(title_candidate) > 5 and not part.isdigit() and not _is_poor_title(title_candidate):
                                 return title_candidate.title()
             
             # General URL handling
@@ -1534,7 +1564,7 @@ class VectorService:
             if path_parts:
                 # Get the last meaningful part of the path
                 title_candidate = unquote(path_parts[-1]).replace('-', ' ').replace('+', ' ')
-                if len(title_candidate) > 5:
+                if len(title_candidate) > 5 and not _is_poor_title(title_candidate):
                     return title_candidate.title()
         
         # Fallback to a descriptive title based on content and context

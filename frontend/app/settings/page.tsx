@@ -1,360 +1,190 @@
-'use client';
+'use client'
 
-import { useState, useEffect } from 'react';
-import { ShieldCheckIcon, CheckCircleIcon, XCircleIcon, ExclamationTriangleIcon } from '@heroicons/react/24/outline';
-import Header from '@/components/Header';
-import SidebarNavigation from '@/components/SidebarNavigation';
-import BreadcrumbNav from '@/components/BreadcrumbNav';
-import PageTransition from '@/components/PageTransition';
-import { useDarkMode } from '@/contexts/DarkModeContext';
-import { formatToLocalDateTime } from '../../lib/dateUtils';
-
-interface LLMProvider {
-  provider: string;
-  name: string;
-  available: boolean;
-  status: string;
-  model?: string;
-  error?: string;
-}
+import { useCallback, useEffect, useState } from 'react'
+import {
+  CheckCircleIcon,
+  ExclamationTriangleIcon,
+} from '@heroicons/react/24/outline'
+import PageShell from '@/components/PageShell'
+import ApiKeysSettings from '@/components/settings/ApiKeysSettings'
+import type { LlmProviderRow } from '@/components/settings/ApiKeysSettings'
+import KnowledgeIntegrations from '@/components/KnowledgeIntegrations'
+import type { LlmApiKeyProviderId } from '@/lib/integrationsCatalog'
+import { formatToLocalDateTime } from '../../lib/dateUtils'
 
 interface ProvidersResponse {
-  providers: LLMProvider[];
-  current_provider: string;
-  timestamp: string;
+  providers: LlmProviderRow[]
+  current_provider: string
+  timestamp: string
 }
 
 interface SettingResponse {
-  provider: string;
-  status: string;
-  timestamp: string;
+  provider: string
+  status: string
+  timestamp: string
+}
+
+const FALLBACK_PROVIDERS: ProvidersResponse = {
+  providers: [
+    { provider: 'openai',    name: 'OpenAI',           available: true,  status: 'Connected',     model: 'gpt-5.0-mini', error: undefined },
+    { provider: 'anthropic', name: 'Anthropic Claude', available: false, status: 'Not configured', model: undefined,      error: 'API key not found' },
+    { provider: 'gemini',    name: 'Google Gemini',    available: false, status: 'Not configured', model: undefined,      error: 'API key not found' },
+  ],
+  current_provider: 'openai',
+  timestamp: new Date().toISOString(),
 }
 
 export default function SettingsPage() {
-  const [providers, setProviders] = useState<ProvidersResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [updating, setUpdating] = useState(false);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const { darkMode } = useDarkMode();
+  const [providers, setProviders] = useState<ProvidersResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [updating, setUpdating] = useState(false)
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [mounted, setMounted] = useState(false)
 
-  const fetchProviders = async () => {
+  useEffect(() => setMounted(true), [])
+
+  const fetchProviders = useCallback(async () => {
     try {
-      setLoading(true);
-      setError(null);
-      const response = await fetch('/api/settings/providers');
-      const data = await response.json();
-      
-      // If API returns null or empty, create mock data for demonstration
+      setLoading(true)
+      setError(null)
+      const response = await fetch('/api/settings/providers')
+      let data: ProvidersResponse | null = null
+      if (response.ok) {
+        try {
+          data = await response.json()
+        } catch {
+          data = null
+        }
+      }
       if (!data || !data.providers || data.providers.length === 0) {
-        const mockProviders = {
-          providers: [
-            {
-              provider: "openai",
-              name: "OpenAI",
-              available: true,
-              status: "Connected",
-              model: "gpt-5.0-mini",
-              error: undefined
-            },
-            {
-              provider: "anthropic",
-              name: "Anthropic Claude",
-              available: false,
-              status: "Not configured",
-              model: undefined,
-              error: "API key not found"
-            },
-            {
-              provider: "gemini",
-              name: "Google Gemini",
-              available: false,
-              status: "Not configured", 
-              model: undefined,
-              error: "API key not found"
-            }
-          ],
-          current_provider: "openai",
-          timestamp: new Date().toISOString()
-        };
-        setProviders(mockProviders);
+        setProviders({ ...FALLBACK_PROVIDERS, timestamp: new Date().toISOString() })
       } else {
-        setProviders(data);
+        setProviders(data)
       }
     } catch (err) {
-      setError('Failed to fetch provider status');
-      console.error('Error fetching providers:', err);
-      
-      // Set mock data on error too
-      const mockProviders = {
-        providers: [
-          {
-            provider: "openai",
-            name: "OpenAI",
-            available: true,
-            status: "Connected",
-            model: "gpt-5.0-mini",
-            error: undefined
-          },
-          {
-            provider: "anthropic",
-            name: "Anthropic Claude",
-            available: false,
-            status: "Not configured",
-            model: undefined,
-            error: "API key not found"
-          },
-          {
-            provider: "gemini",
-            name: "Google Gemini",
-            available: false,
-            status: "Not configured",
-            model: undefined,
-            error: "API key not found"
-          }
-        ],
-        current_provider: "openai",
-        timestamp: new Date().toISOString()
-      };
-      setProviders(mockProviders);
+      setError('Failed to fetch provider status')
+      console.error('Error fetching providers:', err)
+      setProviders({ ...FALLBACK_PROVIDERS, timestamp: new Date().toISOString() })
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }, [])
 
-  const handleProviderChange = async (provider: string) => {
-    if (!providers?.providers.find(p => p.provider === provider && p.available)) {
-      return;
-    }
+  useEffect(() => {
+    void fetchProviders()
+  }, [fetchProviders])
 
+  const handleProviderChange = async (provider: LlmApiKeyProviderId) => {
+    if (!providers?.providers.find((p) => p.provider === provider && p.available)) return
     try {
-      setUpdating(true);
-      setSuccessMessage(null);
-      
+      setUpdating(true)
+      setSuccessMessage(null)
       const response = await fetch('/api/settings/provider', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider }),
-      });
-
+      })
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to update provider');
+        let detail = 'Failed to update provider'
+        try {
+          const errorData = await response.json()
+          detail = errorData.detail || detail
+        } catch {}
+        throw new Error(detail)
       }
-
-      const result: SettingResponse = await response.json();
-      setSuccessMessage(`Successfully switched to ${result.provider}`);
-      
-      // Refresh providers status
-      await fetchProviders();
-      
-      // Clear success message after 3 seconds
-      setTimeout(() => setSuccessMessage(null), 3000);
+      const result: SettingResponse = await response.json()
+      setSuccessMessage(`Default provider set to ${result.provider}`)
+      await fetchProviders()
+      setTimeout(() => setSuccessMessage(null), 3000)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update provider');
-      console.error('Error updating provider:', err);
+      setError(err instanceof Error ? err.message : 'Failed to update provider')
+      console.error('Error updating provider:', err)
     } finally {
-      setUpdating(false);
+      setUpdating(false)
     }
-  };
-
-  const getProviderIcon = (provider: string) => {
-    switch (provider) {
-      case 'openai':
-        return '🤖';
-      case 'anthropic':
-        return '🧠';
-      case 'gemini':
-        return '💎';
-      default:
-        return '🔧';
-    }
-  };
-
-  const getStatusIcon = (provider: LLMProvider) => {
-    if (!provider.available) {
-      return <XCircleIcon className="w-5 h-5 text-red-500" />;
-    }
-    return <CheckCircleIcon className="w-5 h-5 text-green-500" />;
-  };
-
-  const getStatusColor = (provider: LLMProvider) => {
-    if (!provider.available) {
-      return 'border-red-200 bg-red-50';
-    }
-    return 'border-green-200 bg-green-50';
-  };
-
-  if (loading) {
-    return (
-      <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'}`}>
-        <div className="flex h-screen overflow-hidden">
-          <SidebarNavigation />
-          <div className="flex-1 flex flex-col overflow-hidden">
-            <Header />
-            <div className="flex-1 flex items-center justify-center">
-              <div className="text-center">
-                <div className="w-8 h-8 border-4 border-primary-200 rounded-full animate-spin border-t-primary-600 mx-auto mb-4"></div>
-                <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>Loading settings...</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
   }
 
+  if (!mounted) return null
+
   return (
-    <div className={`min-h-screen ${darkMode ? 'bg-gray-900' : 'bg-gray-50'}`}>
-      <div className="flex h-screen overflow-hidden">
-        <SidebarNavigation />
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <Header />
-          <div className="flex-1 overflow-y-auto">
-            <div className="w-full max-w-full mx-auto px-3 sm:px-4 lg:px-6 py-2 lg:py-4">
-              <div className={`${darkMode ? 'text-white' : 'text-gray-900'} min-w-0`}>
-            {/* Breadcrumb Navigation */}
-            <div className="mb-4">
-              <BreadcrumbNav 
-                items={[{ label: 'Settings', active: true }]} 
-                darkMode={darkMode} 
-              />
-            </div>
-
-            {/* Page Header */}
-            <PageTransition isEntering={true}>
-              <div className="mb-4 sm:mb-6">
-                <div className={`flex items-center gap-3 p-4 sm:p-6 rounded-xl ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} border shadow-sm`}>
-                  <ShieldCheckIcon className={`w-8 h-8 ${darkMode ? 'text-primary-400' : 'text-primary-600'}`} />
-                  <div>
-                    <h1 className={`text-xl sm:text-2xl font-bold ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                      Settings
-                    </h1>
-                    <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
-                      Manage your LLM provider preferences and security analysis settings
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </PageTransition>
-
-            {/* Success Message */}
-            {successMessage && (
-              <div className={`mb-6 p-4 ${darkMode ? 'bg-green-900/20 border-green-800' : 'bg-green-50 border-green-200'} border rounded-lg`}>
-                <div className="flex items-center gap-2">
-                  <CheckCircleIcon className={`w-5 h-5 ${darkMode ? 'text-green-400' : 'text-green-600'}`} />
-                  <p className={darkMode ? 'text-green-200' : 'text-green-800'}>{successMessage}</p>
-                </div>
-              </div>
-            )}
-
-            {/* Error Message */}
-            {error && (
-              <div className={`mb-6 p-4 ${darkMode ? 'bg-red-900/20 border-red-800' : 'bg-red-50 border-red-200'} border rounded-lg`}>
-                <div className="flex items-center gap-2">
-                  <ExclamationTriangleIcon className={`w-5 h-5 ${darkMode ? 'text-red-400' : 'text-red-600'}`} />
-                  <p className={darkMode ? 'text-red-200' : 'text-red-800'}>{error}</p>
-                </div>
-              </div>
-            )}
-
-            {/* LLM Provider Selection */}
-            <div className={`mb-4 sm:mb-6 lg:mb-8`}>
-              <div className={`p-6 rounded-xl ${darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} border shadow-sm`}>
-                <h2 className={`text-lg font-semibold ${darkMode ? 'text-white' : 'text-gray-900'} mb-6`}>
-                  LLM Provider Selection
-                </h2>
-                
-                <div className="mb-4">
-                  <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-600'} mb-4`}>
-                    Choose your preferred LLM provider for security analysis. Only providers with active connections are available.
-                  </p>
-                  
-                  {providers && providers.providers && (
-                    <div className={`text-sm ${darkMode ? 'text-gray-500' : 'text-gray-500'}`}>
-                      Current provider: <span className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-                        {providers.providers.find(p => p.provider === providers.current_provider)?.name || providers.current_provider || 'Unknown'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-3">
-                  {providers?.providers?.map((provider) => (
-                    <div
-                      key={provider.provider}
-                      className={`relative p-4 rounded-lg border-2 transition-all cursor-pointer ${
-                        provider.available
-                          ? getStatusColor(provider)
-                          : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900'
-                      } ${
-                        provider.available && providers.current_provider !== provider.provider
-                          ? 'hover:border-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20'
-                          : ''
-                      } ${
-                        providers.current_provider === provider.provider
-                          ? 'ring-2 ring-blue-500 ring-offset-2'
-                          : ''
-                      }`}
-                      onClick={() => provider.available && handleProviderChange(provider.provider)}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span className="text-2xl">{getProviderIcon(provider.provider)}</span>
-                          <div>
-                            <h3 className="font-medium text-gray-900 dark:text-white">
-                              {provider.name}
-                            </h3>
-                            <p className="text-sm text-gray-600 dark:text-gray-400">
-                              {provider.model && `Model: ${provider.model}`}
-                            </p>
-                          </div>
-                        </div>
-                        
-                        <div className="flex items-center gap-2">
-                          {getStatusIcon(provider)}
-                          <span className={`text-sm font-medium ${
-                            provider.available
-                              ? 'text-green-700 dark:text-green-300'
-                              : 'text-red-700 dark:text-red-300'
-                          }`}>
-                            {provider.status}
-                          </span>
-                        </div>
-                      </div>
-                      
-                      {!provider.available && provider.error && (
-                        <div className="mt-2 text-sm text-red-600 dark:text-red-400">
-                          {provider.error}
-                        </div>
-                      )}
-                      
-                      {providers.current_provider === provider.provider && (
-                        <div className="absolute top-2 right-2">
-                          <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                            Current
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Last Updated */}
-            {providers && (
-              <div className={`text-center text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-                Last updated: {formatToLocalDateTime(providers.timestamp)}
-              </div>
-            )}
-              </div>
-            </div>
+    <PageShell
+      crumbs={[{ label: 'System' }, { label: 'Settings' }]}
+      title="Settings"
+      description="Language models, API keys, and knowledge integrations."
+      showBack
+      maxWidth={1100}
+    >
+      {loading ? (
+        <div className="panel p-6">
+          <div className="flex items-center gap-3 text-fg-muted text-sm">
+            <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
+            Loading settings…
           </div>
         </div>
-      </div>
+      ) : (
+        <>
+          {successMessage && (
+            <Banner tone="ok" icon={<CheckCircleIcon className="w-4 h-4" />}>
+              {successMessage}
+            </Banner>
+          )}
+          {error && (
+            <Banner tone="bad" icon={<ExclamationTriangleIcon className="w-4 h-4" />}>
+              {error}
+            </Banner>
+          )}
+
+          <section aria-labelledby="settings-models-heading">
+            <h2 id="settings-models-heading" className="sr-only">
+              Language models and API keys
+            </h2>
+            <ApiKeysSettings
+              onKeysChanged={() => void fetchProviders()}
+              llmProviders={providers}
+              onActiveProviderChange={(id) => void handleProviderChange(id)}
+              activeProviderUpdating={updating}
+            />
+          </section>
+
+          <section aria-labelledby="settings-knowledge-heading">
+            <h2 id="settings-knowledge-heading" className="sr-only">
+              Knowledge integrations
+            </h2>
+            <KnowledgeIntegrations layout="settings" />
+          </section>
+
+          {providers?.timestamp && (
+            <p className="text-center text-2xs text-fg-subtle pt-2">
+              Provider status updated {formatToLocalDateTime(providers.timestamp)}
+            </p>
+          )}
+        </>
+      )}
+    </PageShell>
+  )
+}
+
+function Banner({
+  tone,
+  icon,
+  children,
+}: {
+  tone: 'ok' | 'bad'
+  icon: React.ReactNode
+  children: React.ReactNode
+}) {
+  const toneClass = tone === 'ok' ? 'badge-ok' : 'badge-bad'
+  return (
+    <div
+      className="panel flex items-start gap-2 px-3 py-2.5 text-sm"
+      style={{
+        borderColor:
+          tone === 'ok' ? 'rgb(var(--ok) / 0.35)' : 'rgb(var(--bad) / 0.35)',
+      }}
+    >
+      <span className={`badge ${toneClass} mt-0.5`}>{icon}</span>
+      <p className="text-fg">{children}</p>
     </div>
-  );
+  )
 }

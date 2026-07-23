@@ -51,6 +51,11 @@ class LLMProvidersResponse(BaseModel):
     current_provider: str
     timestamp: str
 
+
+class SetLlmProviderRequest(BaseModel):
+    provider: str
+
+
 # Helper functions
 def get_setting(db: Session, user_id: str, setting_key: str) -> Optional[UserSettingsTable]:
     """Get a specific setting for a user"""
@@ -118,32 +123,6 @@ async def set_dark_mode(
         "dark_mode": request.dark_mode,
         "timestamp": datetime.utcnow().isoformat()
     }
-
-@router.get("/{setting_key}", response_model=Optional[SettingResponse])
-async def get_setting_endpoint(
-    setting_key: str,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Get a specific setting by key"""
-    setting = get_setting(db, current_user.id, setting_key)
-    
-    if not setting:
-        return None
-    
-    return setting
-
-@router.post("/{setting_key}", response_model=SettingResponse)
-async def set_setting_endpoint(
-    setting_key: str, 
-    setting_value: str,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Set a specific setting by key"""
-    setting = upsert_setting(db, current_user.id, setting_key, setting_value)
-    
-    return setting
 
 @router.get("/providers/status", response_model=LLMProvidersResponse)
 async def get_llm_providers_status_nested(db: Session = Depends(get_db)):
@@ -239,8 +218,12 @@ async def get_llm_providers_status(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"Failed to get provider status: {str(e)}")
 
 @router.post("/provider")
-async def set_llm_provider(provider: str, db: Session = Depends(get_db)):
-    """Set the default LLM provider"""
+async def set_llm_provider(
+    body: SetLlmProviderRequest,
+    db: Session = Depends(get_db),
+):
+    """Set the default LLM provider; JSON body must include `provider` (openai, anthropic, or gemini)."""
+    provider = body.provider
     try:
         # Validate provider
         valid_providers = ["openai", "anthropic", "gemini"]
@@ -286,3 +269,32 @@ async def list_settings(
     ).all()
     
     return settings
+
+
+# Register static paths before /{setting_key} or paths like /provider match the param route.
+@router.get("/{setting_key}", response_model=Optional[SettingResponse])
+async def get_setting_endpoint(
+    setting_key: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get a specific setting by key"""
+    setting = get_setting(db, current_user.id, setting_key)
+
+    if not setting:
+        return None
+
+    return setting
+
+
+@router.post("/{setting_key}", response_model=SettingResponse)
+async def set_setting_endpoint(
+    setting_key: str,
+    setting_value: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Set a specific setting by key"""
+    setting = upsert_setting(db, current_user.id, setting_key, setting_value)
+
+    return setting

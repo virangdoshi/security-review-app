@@ -1,386 +1,190 @@
 """
-Hybrid Security Analysis Service
+Hybrid Security Analysis Service — canonical pipeline.
 
-Performs comprehensive security analysis with 2 LLM calls:
-1. Single prompt for component extraction + all framework analysis
-2. Separate call for risk synthesis and business impact
+This is the default analyzer path (``ANALYSIS_APPROACH=hybrid``). It deliberately
+keeps the LLM surface small and pushes determinism into
+:mod:`app.services.review`:
 
-This balances performance (2 calls vs 3) with reliability (isolated risk synthesis).
+    1. Chunk the document (no silent truncation).
+    2. Call :meth:`LLMService.analyze_security` once per chunk, passing any
+       retrieved context (design-doc chunks, Confluence / Pinecone hits).
+    3. Merge chunk-level findings, deduping later via the review pipeline.
+    4. Return a structure compatible with what ``analysis_service`` expects.
+
+Historical note: earlier revisions of this file built a 180-line inline
+prompt and a separate "risk synthesis" prompt, neither of which was ever
+sent to the model — both code paths invoked
+:meth:`LLMService.analyze_security` and ignored the locally-constructed
+prompts. Those dead prompts have been removed. The canonical analysis
+prompt lives in :mod:`app.services.prompts.llm_unified_prompts`.
 """
 
-import json
+from __future__ import annotations
+
 import uuid
-from typing import Any, Dict, List, Optional
 from datetime import datetime
+from typing import Any, Dict, List, Optional, Sequence
 
 from app.logging_config import get_logger
-from app.models import Component, Finding, Priority, SourceType, Threat
+from app.models import Component
 from app.services.llm_service import LLMService
+from app.services.review.prompt_versions import get_prompt_version
+from app.services.review.text_chunking import Chunk, chunk_document
 
 logger = get_logger(__name__)
 
+def _as_dict(obj: Any) -> Optional[Dict[str, Any]]:
+    """Normalize Pydantic models / mapping-like objects to plain dicts."""
+    if isinstance(obj, dict):
+        return obj
+    if hasattr(obj, "model_dump"):
+        try:
+            return obj.model_dump()
+        except Exception:
+            return None
+    if hasattr(obj, "dict"):
+        try:
+            return obj.dict()
+        except Exception:
+            return None
+    return None
+
+
 class HybridSecurityAnalyzer:
+    """Hybrid (canonical) security analyzer.
+
+    Runs a single logical pass over the document — per-chunk when the
+    document is large — and returns merged results. Risk synthesis is
+    intentionally left to a downstream stage if the product wants it; the
+    previous "stage 2" synthesis just re-called ``analyze_security`` with
+    no useful additional signal, so it was removed to keep cost and
+    complexity down.
     """
-    Hybrid security analysis using 2 LLM calls:
-    1. Single prompt: Component extraction + OWASP 2025 + MITRE + NIST + CIS + LLM
-    2. Risk synthesis: Business impact and prioritization
-    """
-    
+
     def __init__(self, llm_service: LLMService):
         self.llm_service = llm_service
-    
+
     async def perform_hybrid_analysis(
         self,
         content: str,
-        user_id: Optional[str] = None
+        user_id: Optional[str] = None,
+        *,
+        doc_id: Optional[str] = None,
+        components: Optional[Sequence[Component]] = None,
+        context_chunks: Optional[List[Dict[str, Any]]] = None,
+        provider: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """
-        Perform comprehensive security analysis with 2 LLM calls
-        
-        Args:
-            content: Document content
-            user_id: User ID for context
-            
-        Returns:
-            Dictionary containing complete security analysis
-        """
-        logger.info("=== STARTING HYBRID SECURITY ANALYSIS ===", {
-            'content_length': len(content),
-            'approach': '2-call hybrid',
-            'user_id': user_id
-        })
-        
-        start_time = datetime.utcnow()
-        analysis_results = {
-            "analysis_timestamp": start_time.isoformat(),
-            "stages_completed": [],
-            "all_findings": [],
-            "all_threats": [],
-            "compliance_gaps": [],
-            "risk_summary": {}
-        }
-        
-        # Initialize components_data to ensure it's always defined
-        components_data = []
-        
-        # Stage 1: Single prompt for everything except risk synthesis
-        try:
-            logger.info("Stage 1: Comprehensive single-prompt analysis")
-            comprehensive_results = await self._single_prompt_comprehensive_analysis(content)
-            analysis_results["comprehensive_analysis"] = comprehensive_results
-            analysis_results["stages_completed"].append("comprehensive_analysis")
-            
-            # Extract all findings from single prompt
-            analysis_results["all_findings"].extend(comprehensive_results.get("owasp_findings", []))
-            analysis_results["all_threats"].extend(comprehensive_results.get("mitre_threats", []))
-            analysis_results["compliance_gaps"].extend(comprehensive_results.get("nist_gaps", []))
-            analysis_results["compliance_gaps"].extend(comprehensive_results.get("cis_gaps", []))
-            analysis_results["all_findings"].extend(comprehensive_results.get("llm_findings", []))
-            analysis_results["all_findings"].extend(comprehensive_results.get("vulnerabilities", []))
-            
-            # Store components for next stage
-            components_data = comprehensive_results.get("components", [])
-            
-            logger.info(f"Stage 1 completed - Components: {len(components_data)}, OWASP: {len(comprehensive_results.get('owasp_findings', []))}, MITRE: {len(comprehensive_results.get('mitre_threats', []))}, LLM: {len(comprehensive_results.get('llm_findings', []))}")
-            
-        except Exception as e:
-            logger.error(f"Stage 1 failed: {e}")
-            raise
+        """Run the hybrid security analysis.
 
-        if not components_data and not analysis_results.get("all_findings"):
-            raise RuntimeError("Hybrid analysis produced no components and no findings")
-        
-        try:
-            logger.info("Stage 2: Risk synthesis and business impact")
-            if not components_data:
-                logger.warning("No components available for risk synthesis, using fallback")
-                risk_summary = {
-                    "top_risks": [],
-                    "remediation_roadmap": {"immediate": [], "short_term": [], "long_term": []},
-                    "overall_risk_level": "medium",
-                    "risk_metrics": {"average_risk_score": 5.0, "critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "total_risks": 0, "cross_framework_correlations": 0},
-                    "business_impact_summary": "Risk synthesis unavailable due to component extraction failure",
-                    "executive_summary": "Unable to complete risk synthesis - components not available",
-                    "compliance_status": {"owasp_compliance": "unknown", "nist_compliance": "unknown", "cis_compliance": "unknown", "llm_security": "unknown"},
-                    "recommendations": {"strategic": [], "tactical": [], "operational": []}
-                }
-            else:
-                risk_summary = await self._synthesize_risks_hybrid(
-                    analysis_results.get("all_findings", []),
-                    analysis_results.get("all_threats", []),
-                    components_data
+        Args:
+            content: Full design document text. Never truncated silently.
+            user_id: Passed through for moderation / tracing.
+            doc_id: Optional document id for stable chunk ids.
+            components: Optional pre-extracted components; passed into the
+                analysis prompt so findings can cite them by name.
+            context_chunks: Optional retrieved context (org KB, past
+                reviews) injected into the LLM prompt.
+            provider: Optional provider override.
+
+        Returns:
+            Dict with: ``comprehensive_analysis`` (per-framework bucketed
+            findings, kept for back-compat), ``all_findings``,
+            ``all_threats``, ``compliance_gaps``, ``risk_summary`` (empty
+            placeholder; synthesis is now the caller's job), ``chunks``
+            (list of :class:`Chunk` used), and ``analysis_metrics``.
+        """
+        start_time = datetime.utcnow()
+        logger.info(
+            "=== STARTING HYBRID SECURITY ANALYSIS ===",
+            {
+                "content_length": len(content or ""),
+                "user_id": user_id,
+                "doc_id": doc_id,
+                "component_count": len(components or []),
+                "context_chunk_count": len(context_chunks or []),
+                "provider": provider or getattr(self.llm_service, "default_provider", None),
+                "prompt_version": get_prompt_version("security_analysis"),
+            },
+        )
+
+        if not content:
+            raise ValueError("Hybrid analysis requires non-empty content")
+
+        chunks: List[Chunk] = chunk_document(content, doc_id=doc_id)
+
+        all_findings: List[Dict[str, Any]] = []
+        all_threats: List[Dict[str, Any]] = []
+        extracted_components: List[Dict[str, Any]] = []
+
+        # Run one LLM call per chunk. For single-chunk documents this is
+        # equivalent to the previous behaviour; for larger docs we now
+        # actually analyze the whole text.
+        for chunk in chunks:
+            try:
+                result = await self.llm_service.analyze_security(
+                    components=list(components or []),
+                    content=chunk.text,
+                    user_id=user_id,
+                    context_chunks=context_chunks,
+                    provider=provider,
                 )
-            analysis_results["risk_summary"] = risk_summary
-            analysis_results["stages_completed"].append("risk_synthesis")
-            logger.info("Stage 2 completed: Risk synthesis")
-        except Exception as e:
-            logger.error(f"Stage 2 failed: {e}")
-            # Provide fallback risk summary
-            analysis_results["risk_summary"] = {
-                "top_risks": [],
-                "remediation_roadmap": {"immediate": [], "short_term": [], "long_term": []},
-                "overall_risk_level": "medium",
-                "risk_metrics": {"average_risk_score": 5.0, "critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "total_risks": 0, "cross_framework_correlations": 0},
-                "business_impact_summary": f"Risk synthesis failed: {str(e)}",
-                "executive_summary": "Risk synthesis encountered an error",
-                "compliance_status": {"owasp_compliance": "unknown", "nist_compliance": "unknown", "cis_compliance": "unknown", "llm_security": "unknown"},
-                "recommendations": {"strategic": [], "tactical": [], "operational": []}
-            }
-        
-        # Calculate overall metrics
-        analysis_results["analysis_metrics"] = {
-            "analysis_type": "hybrid_security_review",
-            "total_findings": len(analysis_results.get("all_findings", [])),
-            "total_threats": len(analysis_results.get("all_threats", [])),
-            "total_compliance_gaps": len(analysis_results.get("compliance_gaps", [])),
-            "critical_findings": len([
-                f
-                for f in (analysis_results.get("all_findings", []) or [])
-                if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "critical"
-            ]),
-            "high_findings": len([
-                f
-                for f in (analysis_results.get("all_findings", []) or [])
-                if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "high"
-            ]),
-            "stages_completed": len(analysis_results.get("stages_completed", [])),
-            "duration_seconds": (datetime.utcnow() - start_time).total_seconds(),
-            "llm_calls_used": 2,
-            "efficiency_gain": "~96% reduction vs comprehensive"
-        }
-        
-        logger.info("=== HYBRID SECURITY ANALYSIS COMPLETED ===", {
-            'total_findings': analysis_results["analysis_metrics"]["total_findings"],
-            'total_threats': analysis_results["analysis_metrics"]["total_threats"],
-            'critical_findings': analysis_results["analysis_metrics"]["critical_findings"],
-            'duration_seconds': analysis_results["analysis_metrics"]["duration_seconds"],
-            'llm_calls_used': 2
-        })
-        
-        return analysis_results
-    
-    async def _single_prompt_comprehensive_analysis(self, content: str) -> Dict[str, Any]:
-        """
-        Single LLM call to perform: component extraction + all framework analysis
-        """
-        
-        prompt = f"""
-        PERFORM COMPREHENSIVE SECURITY ANALYSIS - ALL IN ONE
-        
-        DOCUMENT CONTENT:
-        {content[:15000]}
-        
-        TASKS TO COMPLETE:
-        
-        1. COMPONENT EXTRACTION
-        Extract ALL system components with detailed information:
-        - Technical components (databases, APIs, services, frontends)
-        - Infrastructure components (load balancers, firewalls, caches)
-        - Security components (authentication, authorization, encryption)
-        - Data components (data stores, message queues)
-        - External integrations and third-party services
-        - AI/ML components (LLMs, machine learning models, training pipelines)
-        
-        For each component provide:
-        - Name, Type (frontend, backend, database, cache, queue, auth, api, infrastructure, ai, llm, ml)
-        - Description, Technologies used
-        - Trust boundary, Data classification level
-        - Security controls mentioned
-        
-        2. OWASP TOP 10 2025 ANALYSIS
-        Analyze all OWASP 2025 categories:
-        - A01: Broken Access Control
-        - A02: Cryptographic Failures
-        - A03: Injection (including LLM prompt injection)
-        - A04: Insecure Design (including AI/ML design gaps)
-        - A05: Security Misconfiguration (including AI model config)
-        - A06: Vulnerable and Outdated Components (including ML models)
-        - A07: Authentication and Session Management Failures
-        - A08: Software and Data Integrity Failures (including training data poisoning)
-        - A09: Logging and Monitoring Failures (including AI model monitoring)
-        - A10: Server-Side Request Forgery (including AI model SSRF)
-        
-        3. LLM SECURITY ANALYSIS (if AI/ML components detected)
-        Analyze LLM Top 10 risks:
-        - LLM01: Prompt Injection
-        - LLM02: Insecure Output Handling
-        - LLM03: Training Data Poisoning
-        - LLM04: Model Inversion
-        - LLM05: Model Theft
-        - LLM06: Adversarial Attacks
-        - LLM07: Supply Chain Attacks
-        - LLM08: Excessive Agency
-        - LLM09: Data Privacy Violations
-        - LLM10: Unbounded Resource Consumption
-        
-        4. MITRE ATT&CK ANALYSIS
-        Identify relevant tactics and techniques:
-        - Initial Access, Execution, Persistence, Privilege Escalation
-        - Defense Evasion, Credential Access, Discovery, Lateral Movement
-        - Collection, Command and Control, Exfiltration, Impact
-        
-        5. NIST CSF COMPLIANCE
-        Assess all 5 functions:
-        - Identify, Protect, Detect, Respond, Recover
-        
-        6. CIS CONTROLS ANALYSIS
-        Evaluate top 10 controls:
-        - Inventory, Data Protection, Access Control, etc.
-        
-        7. OWASP SAMM MATURITY ANALYSIS
-        Assess security maturity across all business functions:
-        - Governance: Strategy & Metrics, Culture & Education, Policy & Guidance
-        - Design: Threat Assessment, Security Requirements, Security Architecture
-        - Implementation: Secure Build, Secure Deployment, Defect Management
-        - Verification: Architecture Assessment, Requirements Testing, Security Testing
-        - Operations: Incident Management, Environment Management, Operational Management
-        
-        RETURN COMPREHENSIVE JSON:
-        {{
-            "components": [
-                {{
-                    "id": "unique_id",
-                    "name": "Component Name",
-                    "type": "component_type",
-                    "description": "Detailed description",
-                    "technologies": ["tech1", "tech2"],
-                    "trust_boundary": "internal|external|dmz|secure_zone",
-                    "data_classification": "public|internal|confidential|restricted",
-                    "security_controls": ["control1", "control2"],
-                    "interfaces": ["interface1", "interface2"],
-                    "dependencies": ["dep1", "dep2"]
-                }}
-            ],
-            "owasp_findings": [
-                {{
-                    "id": "owasp-1",
-                    "title": "Finding title",
-                    "description": "Detailed description",
-                    "severity": "critical|high|medium|low",
-                    "priority": "P0|P1|P2|P3",
-                    "affected_components": ["comp1"],
-                    "evidence": "Evidence from document",
-                    "recommendation": "How to fix",
-                    "owasp_category": "A01",
-                    "risk_score": 8.5,
-                    "ai_related": false
-                }}
-            ],
-            "llm_findings": [
-                {{
-                    "id": "llm-1",
-                    "llm_category": "LLM01",
-                    "title": "LLM Risk title",
-                    "description": "LLM-specific risk description",
-                    "severity": "critical|high|medium|low",
-                    "priority": "P0|P1|P2|P3",
-                    "affected_components": ["comp1"],
-                    "evidence": "Evidence from document",
-                    "recommendation": "How to mitigate LLM risk",
-                    "risk_score": 8.5,
-                    "ai_related": true
-                }}
-            ],
-            "mitre_threats": [
-                {{
-                    "id": "mitre-1",
-                    "tactic": "Initial Access",
-                    "technique": "Technique name",
-                    "description": "Threat description",
-                    "affected_components": ["comp1"],
-                    "likelihood": "low|medium|high",
-                    "impact": "low|medium|high|critical",
-                    "mitigation": "How to prevent",
-                    "detection": "How to detect"
-                }}
-            ],
-            "nist_gaps": [
-                {{
-                    "id": "nist-1",
-                    "function": "Protect",
-                    "category": "Access Control",
-                    "title": "Gap title",
-                    "description": "Gap description",
-                    "compliance_status": "compliant|partial|non-compliant",
-                    "recommendation": "How to achieve compliance"
-                }}
-            ],
-            "cis_gaps": [
-                {{
-                    "id": "cis-1",
-                    "control_id": "1",
-                    "title": "Gap title",
-                    "description": "Gap description",
-                    "compliance_status": "compliant|partial|non-compliant",
-                    "implementation_effort": "low|medium|high"
-                }}
-            ],
-            "vulnerabilities": [
-                {{
-                    "id": "vuln-1",
-                    "title": "Vulnerability title",
-                    "description": "Vulnerability description",
-                    "severity": "critical|high|medium|low",
-                    "affected_components": ["comp1"],
-                    "category": "configuration|deployment|operational",
-                    "cvss_score": 7.5,
-                    "recommendation": "How to fix"
-                }}
-            ],
-            "samm_maturity_gaps": [
-                {{
-                    "id": "samm-1",
-                    "business_function": "Governance",
-                    "practice": "Strategy & Metrics",
-                    "current_maturity": 1,
-                    "target_maturity": 3,
-                    "title": "Maturity gap title",
-                    "description": "Gap description",
-                    "improvement_actions": ["action1", "action2"],
-                    "business_risk": "high|medium|low"
-                }}
-            ],
-            "analysis_summary": {{
-                "total_components": 10,
-                "ai_components_detected": 2,
-                "owasp_risk_level": "high",
-                "mitre_threat_level": "medium",
-                "nist_compliance": "partial",
-                "cis_compliance": "partial",
-                "samm_maturity_level": 1.2
-            }}
-        }}
-        
-        FOCUS ON:
-        - Evidence-based findings from the document
-        - Cross-framework correlations
-        - Business impact and risk prioritization
-        - Actionable, specific recommendations
-        - AI/ML security when applicable
-        """
-        
-        try:
-            # Use provider-agnostic analyze_security method for comprehensive analysis
-            analysis_result = await self.llm_service.analyze_security(
-                components=[],
-                content=content,
-                user_id="hybrid_analyzer",
-                context_chunks=None,
-                provider=None
-            )
-            
-            # Normalize LLM threats to format expected by analysis_service (tactic, technique, affected_components)
-            raw_threats = analysis_result.get("threats", []) or []
-            mitre_threats = []
-            for t in raw_threats:
-                if not isinstance(t, dict):
+            except Exception as exc:
+                logger.error(
+                    "Chunk analysis failed",
+                    {"chunk_id": chunk.id, "error": str(exc)},
+                )
+                continue
+
+            # Stamp chunk + prompt metadata on every finding so the verifier
+            # and the UI can trace back.
+            raw_chunk_findings = list(result.get("findings", []) or [])
+            chunk_findings: List[Dict[str, Any]] = []
+            for raw_f in raw_chunk_findings:
+                f = _as_dict(raw_f)
+                if not isinstance(f, dict):
                     continue
-                comp = t.get("component") or t.get("affected_component")
-                affected = t.get("affected_assets", t.get("affected_components", [comp] if comp else []))
-                if not isinstance(affected, list):
-                    affected = [affected] if affected else []
-                mitre_threats.append({
-                    "id": t.get("id", str(uuid.uuid4())),
+                f.setdefault("id", str(uuid.uuid4()))
+                f.setdefault("prompt_version", get_prompt_version("security_analysis"))
+                # Seed an evidence_citations entry from chunk context if the
+                # model only produced a legacy ``evidence`` string.
+                if not f.get("evidence_citations") and isinstance(f.get("evidence"), str):
+                    f["evidence_citations"] = [
+                        {
+                            "quote": f["evidence"],
+                            "chunk_id": chunk.id,
+                            "doc_id": chunk.doc_id,
+                        }
+                    ]
+                else:
+                    for cite in f.get("evidence_citations") or []:
+                        if isinstance(cite, dict):
+                            cite.setdefault("chunk_id", chunk.id)
+                            cite.setdefault("doc_id", chunk.doc_id)
+                chunk_findings.append(f)
+            all_findings.extend(chunk_findings)
+
+            for t in result.get("threats", []) or []:
+                if isinstance(t, dict):
+                    t.setdefault("id", str(uuid.uuid4()))
+                    t.setdefault("prompt_version", get_prompt_version("security_analysis"))
+                    all_threats.append(t)
+
+            # analyze_security does not always return components; the first
+            # chunk usually has the highest signal for extraction.
+            for c in result.get("components", []) or []:
+                if isinstance(c, dict) and c.get("name"):
+                    extracted_components.append(c)
+
+        # Normalize threats to the shape the rest of the pipeline expects.
+        normalized_threats: List[Dict[str, Any]] = []
+        for t in all_threats:
+            comp = t.get("component") or t.get("affected_component")
+            affected = t.get("affected_assets", t.get("affected_components", [comp] if comp else []))
+            if not isinstance(affected, list):
+                affected = [affected] if affected else []
+            normalized_threats.append(
+                {
+                    "id": t.get("id"),
                     "tactic": t.get("stride_category", t.get("category", "Unknown")),
                     "category": t.get("category", t.get("stride_category", "Unknown")),
                     "technique": t.get("title", t.get("attack_vector", "Security Threat")),
@@ -390,196 +194,116 @@ class HybridSecurityAnalyzer:
                     "likelihood": t.get("likelihood", "medium"),
                     "impact": t.get("impact", "medium"),
                     "mitigation": t.get("mitigation", ""),
-                    "framework": "comprehensive",
-                })
-
-            # Extract findings from the analysis result and structure for hybrid format
-            result = {
-                "components": analysis_result.get("components", []) or [],
-                "owasp_findings": analysis_result.get("findings", []) or [],
-                "llm_findings": [
-                    f
-                    for f in (analysis_result.get("findings", []) or [])
-                    if (f.get("ai_related", False) if isinstance(f, dict) else getattr(f, "ai_related", False))
-                ],
-                "mitre_threats": mitre_threats,
-                "nist_gaps": analysis_result.get("nist_gaps", []) or [],
-                "cis_gaps": analysis_result.get("cis_gaps", []) or [],
-                "vulnerabilities": analysis_result.get("vulnerabilities", []) or [],
-                "samm_maturity_gaps": analysis_result.get("samm_maturity_gaps", []) or [],
-                "analysis_summary": {
-                    "total_components": len(analysis_result.get("components", []) or []),
-                    "ai_components_detected": len([c for c in (analysis_result.get("components", []) or []) if isinstance(c, dict) and any("ai" in str(v).lower() or "llm" in str(v).lower() for v in c.values())]),
-                    "owasp_risk_level": "medium",
-                    "mitre_threat_level": "medium",
-                    "nist_compliance": "partial",
-                    "cis_compliance": "partial",
-                    "samm_maturity_level": 2
+                    "framework": t.get("framework", "comprehensive"),
+                    "prompt_version": t.get("prompt_version"),
                 }
-            }
-            
-            # Log comprehensive results
-            logger.info(f"Single-prompt analysis completed - Components: {len(result.get('components', []))}, OWASP: {len(result.get('owasp_findings', []))}, MITRE: {len(result.get('mitre_threats', []))}, NIST: {len(result.get('nist_gaps', []))}, CIS: {len(result.get('cis_gaps', []))}, LLM: {len(result.get('llm_findings', []))}, SAMM: {len(result.get('samm_maturity_gaps', []))}")
-            
-            return result
-            
-        except Exception as e:
-            logger.error(f"Single-prompt comprehensive analysis failed: {e}")
-            raise
-    
-    async def _synthesize_risks_hybrid(
-        self,
-        findings: List[Dict[str, Any]],
-        threats: List[Dict[str, Any]],
-        components: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
-        """Synthesize risks and provide business impact assessment"""
-        
-        prompt = f"""
-        Synthesize security risks and provide business impact assessment:
-        
-        FINDINGS ({len(findings)}):
-        {json.dumps(findings[:15], indent=2)}
-        
-        THREATS ({len(threats)}):
-        {json.dumps(threats[:10], indent=2)}
-        
-        COMPONENTS:
-        {json.dumps(components[:10], indent=2)}
-        
-        Provide comprehensive risk synthesis:
-        1. Top 10 prioritized risks across all frameworks
-        2. Business impact assessment
-        3. Cross-framework risk correlations
-        4. Remediation roadmap with timelines
-        5. Risk metrics and scoring
-        6. Executive summary
-        
-        Return JSON:
-        {{
-            "top_risks": [
-                {{
-                    "rank": 1,
-                    "title": "Risk title",
-                    "description": "Risk description",
-                    "risk_score": 9.5,
-                    "business_impact": "Impact description",
-                    "affected_components": ["comp1"],
-                    "frameworks": ["OWASP", "MITRE"],
-                    "remediation_priority": "immediate|high|medium|low",
-                    "estimated_effort": "hours|days|weeks|months",
-                    "quick_wins": ["action1", "action2"],
-                    "related_findings": ["finding1", "finding2"]
-                }}
-            ],
-            "remediation_roadmap": {{
-                "immediate": ["action1", "action2"],
-                "short_term": ["action3", "action4"], 
-                "long_term": ["action5", "action6"]
-            }},
-            "overall_risk_level": "critical|high|medium|low",
-            "risk_metrics": {{
-                "average_risk_score": 6.5,
-                "critical_count": 2,
-                "high_count": 5,
-                "medium_count": 10,
-                "low_count": 15,
-                "total_risks": 32,
-                "cross_framework_correlations": 3
-            }},
-            "business_impact_summary": "Overall business impact assessment",
-            "executive_summary": "High-level summary for executives",
-            "compliance_status": {{
-                "owasp_compliance": "partial",
-                "nist_compliance": "partial", 
-                "cis_compliance": "partial",
-                "llm_security": "not_applicable|partial|compliant"
-            }},
-            "recommendations": {{
-                "strategic": ["rec1", "rec2"],
-                "tactical": ["rec3", "rec4"],
-                "operational": ["rec5", "rec6"]
-            }}
-        }}
-        """
-        
-        try:
-            # Use provider-agnostic analyze_security for risk synthesis
-            # This will automatically route to the configured provider (OpenAI, Gemini, etc.)
-            analysis_result = await self.llm_service.analyze_security(
-                components=components,
-                content=f"Findings: {json.dumps(findings[:10])}\nThreats: {json.dumps(threats[:10])}",
-                user_id="hybrid_analyzer_risk_synthesis"
             )
-            
-            # Structure the result for risk synthesis format
-            result = {
-                "top_risks": analysis_result.get("findings", [])[:10],
-                "remediation_roadmap": {
-                    "immediate": [
-                        (f.get("recommendation", "") if isinstance(f, dict) else getattr(f, "recommendation", ""))
-                        for f in (analysis_result.get("findings", []) or [])[:3]
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "critical"
-                    ],
-                    "short_term": [
-                        (f.get("recommendation", "") if isinstance(f, dict) else getattr(f, "recommendation", ""))
-                        for f in (analysis_result.get("findings", []) or [])
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "high"
-                    ][:5],
-                    "long_term": [
-                        (f.get("recommendation", "") if isinstance(f, dict) else getattr(f, "recommendation", ""))
-                        for f in (analysis_result.get("findings", []) or [])
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) in ["medium", "low"]
-                    ][:5]
-                },
-                "overall_risk_level": "medium",
-                "risk_metrics": {
-                    "average_risk_score": 5.0,
-                    "critical_count": len([
-                        f for f in (analysis_result.get("findings", []) or [])
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "critical"
-                    ]),
-                    "high_count": len([
-                        f for f in (analysis_result.get("findings", []) or [])
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "high"
-                    ]),
-                    "medium_count": len([
-                        f for f in (analysis_result.get("findings", []) or [])
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "medium"
-                    ]),
-                    "low_count": len([
-                        f for f in (analysis_result.get("findings", []) or [])
-                        if (f.get("severity") if isinstance(f, dict) else getattr(f, "severity", None)) == "low"
-                    ]),
-                    "total_risks": len(analysis_result.get("findings", [])),
-                    "cross_framework_correlations": 0
-                },
-                "business_impact_summary": analysis_result.get("summary", {}).get("executive_summary", ""),
-                "executive_summary": analysis_result.get("summary", {}).get("executive_summary", ""),
-                "compliance_status": {
-                    "owasp_compliance": "partial",
-                    "nist_compliance": "partial",
-                    "cis_compliance": "partial",
-                    "llm_security": "partial"
-                },
-                "recommendations": {
-                    "strategic": [],
-                    "tactical": [],
-                    "operational": []
-                }
-            }
-            logger.info(f"Risk synthesis completed using {self.llm_service.default_provider} - Top risks: {len(result.get('top_risks', []))}")
-            return result
-            
-        except Exception as e:
-            logger.error(f"Risk synthesis failed: {e}")
-            return {
+
+        # Dedup components by (name, type) so multi-chunk runs don't
+        # double-count.
+        component_dedup: Dict[str, Dict[str, Any]] = {}
+        for c in extracted_components:
+            key = f"{(c.get('name') or '').strip().lower()}::{(c.get('type') or '').strip().lower()}"
+            if key not in component_dedup:
+                component_dedup[key] = c
+
+        ai_findings = [
+            f for f in all_findings
+            if isinstance(f, dict) and f.get("ai_related") is True
+        ]
+
+        comprehensive_analysis: Dict[str, Any] = {
+            "components": list(component_dedup.values()),
+            "owasp_findings": all_findings,  # single canonical list
+            "llm_findings": ai_findings,
+            "mitre_threats": normalized_threats,
+            "nist_gaps": [],
+            "cis_gaps": [],
+            "vulnerabilities": [],
+            "samm_maturity_gaps": [],
+            "analysis_summary": {
+                "total_components": len(component_dedup),
+                "ai_components_detected": sum(
+                    1
+                    for c in component_dedup.values()
+                    if any("ai" in str(v).lower() or "llm" in str(v).lower() for v in c.values())
+                ),
+                "chunks_processed": len(chunks),
+            },
+        }
+
+        duration = (datetime.utcnow() - start_time).total_seconds()
+        analysis_results: Dict[str, Any] = {
+            "analysis_timestamp": start_time.isoformat(),
+            "stages_completed": ["comprehensive_analysis"],
+            "all_findings": all_findings,
+            "all_threats": normalized_threats,
+            "compliance_gaps": [],
+            "comprehensive_analysis": comprehensive_analysis,
+            "risk_summary": {
                 "top_risks": [],
                 "remediation_roadmap": {"immediate": [], "short_term": [], "long_term": []},
                 "overall_risk_level": "medium",
-                "risk_metrics": {"average_risk_score": 5.0, "critical_count": 0, "high_count": 0, "medium_count": 0, "low_count": 0, "total_risks": 0, "cross_framework_correlations": 0},
-                "business_impact_summary": "Risk synthesis failed",
-                "executive_summary": "Unable to complete risk synthesis",
-                "compliance_status": {"owasp_compliance": "unknown", "nist_compliance": "unknown", "cis_compliance": "unknown", "llm_security": "unknown"},
-                "recommendations": {"strategic": [], "tactical": [], "operational": []}
-            }
+                "risk_metrics": {
+                    "critical_count": sum(1 for f in all_findings if _severity_of(f) == "critical"),
+                    "high_count": sum(1 for f in all_findings if _severity_of(f) == "high"),
+                    "medium_count": sum(1 for f in all_findings if _severity_of(f) == "medium"),
+                    "low_count": sum(1 for f in all_findings if _severity_of(f) == "low"),
+                    "total_risks": len(all_findings),
+                    "cross_framework_correlations": 0,
+                    "average_risk_score": 0.0,
+                },
+                "business_impact_summary": "",
+                "executive_summary": "",
+                "compliance_status": {
+                    "owasp_compliance": "partial",
+                    "nist_compliance": "unknown",
+                    "cis_compliance": "unknown",
+                    "llm_security": "partial" if ai_findings else "not_applicable",
+                },
+                "recommendations": {"strategic": [], "tactical": [], "operational": []},
+            },
+            "chunks": [
+                {
+                    "id": c.id,
+                    "index": c.index,
+                    "char_start": c.char_start,
+                    "char_end": c.char_end,
+                    "doc_id": c.doc_id,
+                }
+                for c in chunks
+            ],
+            "analysis_metrics": {
+                "analysis_type": "hybrid_security_review",
+                "total_findings": len(all_findings),
+                "total_threats": len(normalized_threats),
+                "total_compliance_gaps": 0,
+                "critical_findings": sum(1 for f in all_findings if _severity_of(f) == "critical"),
+                "high_findings": sum(1 for f in all_findings if _severity_of(f) == "high"),
+                "stages_completed": 1,
+                "duration_seconds": duration,
+                "llm_calls_used": len(chunks),
+                "chunks_processed": len(chunks),
+                "prompt_version": get_prompt_version("security_analysis"),
+                "provider": provider or getattr(self.llm_service, "default_provider", None),
+                "frameworks_covered": ["OWASP", "MITRE", "LLM Top 10 (when AI components present)"],
+            },
+        }
+
+        logger.info(
+            "=== HYBRID SECURITY ANALYSIS COMPLETED ===",
+            {
+                "total_findings": len(all_findings),
+                "total_threats": len(normalized_threats),
+                "chunks_processed": len(chunks),
+                "duration_seconds": duration,
+                "llm_calls_used": len(chunks),
+            },
+        )
+        return analysis_results
+
+
+def _severity_of(finding: Any) -> str:
+    if isinstance(finding, dict):
+        return str(finding.get("severity", "") or "").lower()
+    return str(getattr(finding, "severity", "") or "").lower()

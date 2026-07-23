@@ -5,233 +5,371 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
 
+/* =============================================================
+   Design tokens (light + dark)
+   Values are RGB triplets so Tailwind's `<alpha-value>` works.
+   ============================================================= */
 @layer base {
+  :root {
+    /* surfaces */
+    --bg:            250 250 251;   /* page */
+    --panel:         255 255 255;   /* cards / tiles */
+    --panel-2:       246 247 249;   /* subtle inset */
+    --border:        228 230 234;   /* hairline */
+    --border-strong: 205 208 214;
+
+    /* text */
+    --fg:            17 24 39;      /* gray-900 */
+    --fg-muted:      75 85 99;      /* gray-600 */
+    --fg-subtle:     107 114 128;   /* gray-500 */
+
+    /* accent (blue) */
+    --accent:        59 130 246;    /* blue-500 */
+    --accent-hi:     37 99 235;     /* blue-600 */
+
+    /* semantic */
+    --ok:            16 185 129;    /* emerald-500 */
+    --warn:          245 158 11;    /* amber-500 */
+    --bad:           239 68 68;     /* rose-500 */
+    --crit:          220 38 38;     /* red-600 */
+  }
+
+  html.dark {
+    --bg:            11 13 17;      /* near-black, warm */
+    --panel:         18 21 26;      /* card */
+    --panel-2:       24 28 34;      /* inset / hover */
+    --border:        35 40 48;
+    --border-strong: 55 62 72;
+
+    --fg:            230 232 237;
+    --fg-muted:      163 170 181;
+    --fg-subtle:     120 128 140;
+
+    --accent:        96 165 250;    /* blue-400 */
+    --accent-hi:     59 130 246;    /* blue-500 */
+
+    --ok:            52 211 153;
+    --warn:          251 191 36;
+    --bad:           248 113 113;
+    --crit:          239 68 68;
+  }
+
   html {
     scroll-behavior: smooth;
   }
-  
+
   body {
-    font-family: 'Inter', sans-serif;
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    background-color: rgb(var(--bg));
+    color: rgb(var(--fg));
+    font-feature-settings: 'cv11', 'ss03', 'cv02';
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Dashboards read best with tabular, consistent-width numerals. */
+  .tabular,
+  [class*='stat-value'],
+  [class*='kpi-value'],
+  td,
+  th {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Crisper, thinner default scrollbars on dashboard surfaces. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--border-strong));
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(var(--fg-subtle));
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
   }
 }
 
+/* =============================================================
+   Component primitives
+   ============================================================= */
 @layer components {
+  /* ---------- Buttons ---------- */
   .btn {
-    @apply inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 transition-colors duration-200;
-    min-height: 2.5rem;
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md border border-transparent transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-accent/60 disabled:opacity-50 disabled:cursor-not-allowed;
+    min-height: 2rem;
   }
-  
-  .btn:focus-visible {
-    @apply focus:ring-2 focus:ring-offset-2;
-  }
-  
+
   .btn-primary {
-    @apply bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500 focus:ring-offset-2;
+    background-color: rgb(var(--accent-hi));
+    color: #fff;
   }
-  
-  .btn-primary-dark {
-    @apply bg-blue-700 text-white hover:bg-blue-800 focus:ring-blue-400 focus:ring-offset-gray-900;
-  }
-  
+  .btn-primary:hover { background-color: rgb(var(--accent)); }
+
   .btn-secondary {
-    @apply bg-secondary-600 text-white hover:bg-secondary-700 focus:ring-secondary-500;
+    background-color: rgb(var(--panel-2));
+    color: rgb(var(--fg));
+    border-color: rgb(var(--border));
   }
-  
-  .btn-success {
-    @apply bg-success-600 text-white hover:bg-success-700 focus:ring-success-500;
+  .btn-secondary:hover { background-color: rgb(var(--border)); }
+
+  .btn-ghost {
+    background-color: transparent;
+    color: rgb(var(--fg-muted));
   }
-  
-  .btn-warning {
-    @apply bg-warning-600 text-white hover:bg-warning-700 focus:ring-warning-500;
+  .btn-ghost:hover {
+    background-color: rgb(var(--panel-2));
+    color: rgb(var(--fg));
   }
-  
-  .btn-error {
-    @apply bg-red-600 text-white hover:bg-red-700 focus:ring-red-500;
-  }
-  
-  .btn-error-dark {
-    @apply bg-red-700 text-white hover:bg-red-800 focus:ring-red-400;
-  }
-  
+
   .btn-outline {
-    @apply bg-transparent border-gray-600 text-gray-800 hover:bg-gray-100 focus:ring-primary-500;
+    background-color: transparent;
+    color: rgb(var(--fg));
+    border-color: rgb(var(--border-strong));
   }
-  
-  .btn-outline-dark {
-    @apply bg-transparent border-gray-400 text-gray-200 hover:bg-gray-800 focus:ring-primary-400;
-  }
-  
+  .btn-outline:hover { background-color: rgb(var(--panel-2)); }
+
+  .btn-success { @apply bg-success-600 text-white hover:bg-success-700; }
+  .btn-warning { @apply bg-warning-600 text-white hover:bg-warning-700; }
+  .btn-error   { @apply bg-red-600 text-white hover:bg-red-700; }
+
+  /* Legacy variants kept for any existing screens. */
+  .btn-primary-dark { @apply bg-blue-700 text-white hover:bg-blue-800; }
+  .btn-error-dark   { @apply bg-red-700 text-white hover:bg-red-800; }
+  .btn-outline-dark { @apply bg-transparent border-gray-400 text-gray-200 hover:bg-gray-800; }
+
+  /* ---------- Inputs ---------- */
   .input {
-    @apply block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-primary-500 focus:border-primary-500 sm:text-sm;
+    @apply block w-full px-2.5 py-1.5 text-sm rounded-md transition-colors;
+    background-color: rgb(var(--panel));
+    color: rgb(var(--fg));
+    border: 1px solid rgb(var(--border));
   }
-  
-  .card {
-    @apply bg-white overflow-hidden shadow rounded-lg;
+  .input::placeholder { color: rgb(var(--fg-subtle)); }
+  .input:focus {
+    outline: none;
+    border-color: rgb(var(--accent));
+    box-shadow: 0 0 0 3px rgb(var(--accent) / 0.2);
   }
-  
-  .card-header {
-    @apply px-4 py-5 sm:px-6 border-b border-gray-200;
+
+  /* ---------- Panels / cards ---------- */
+  /* `.panel` is the new dashboard surface. `.card` is aliased to it
+     so legacy markup still renders with the new look. */
+  .panel {
+    background-color: rgb(var(--panel));
+    border: 1px solid rgb(var(--border));
+    border-radius: 8px;
+    overflow: hidden;
   }
-  
-  .card-body {
-    @apply px-4 py-5 sm:p-6;
+
+  .panel-header {
+    @apply flex items-center justify-between gap-2 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider;
+    color: rgb(var(--fg-muted));
+    border-bottom: 1px solid rgb(var(--border));
+    background-color: rgb(var(--panel-2));
   }
-  
+
+  .panel-body {
+    @apply p-4;
+  }
+
+  .panel-footer {
+    @apply flex items-center justify-between gap-2 px-4 py-2 text-xs;
+    color: rgb(var(--fg-muted));
+    border-top: 1px solid rgb(var(--border));
+    background-color: rgb(var(--panel-2));
+  }
+
+  .card        { @apply panel; }
+  .card-header { @apply panel-header; }
+  .card-body   { @apply panel-body; }
+
+  /* ---------- KPI tiles ---------- */
+  .kpi {
+    @apply panel flex flex-col gap-2 p-4;
+  }
+  .kpi-label {
+    @apply text-2xs font-semibold uppercase tracking-wider;
+    color: rgb(var(--fg-subtle));
+  }
+  .kpi-value {
+    @apply text-2xl font-semibold leading-none;
+    color: rgb(var(--fg));
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-delta {
+    @apply inline-flex items-center gap-1 text-xs font-medium;
+  }
+  .kpi-delta-up   { color: rgb(var(--ok)); }
+  .kpi-delta-down { color: rgb(var(--bad)); }
+
+  /* ---------- Data rows / tables ---------- */
+  .data-table {
+    @apply w-full text-sm;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .data-table thead th {
+    @apply px-4 py-2 text-left text-2xs font-semibold uppercase tracking-wider;
+    color: rgb(var(--fg-muted));
+    background-color: rgb(var(--panel-2));
+    border-bottom: 1px solid rgb(var(--border));
+  }
+  .data-table tbody td {
+    @apply px-4 py-2.5;
+    border-bottom: 1px solid rgb(var(--border));
+    color: rgb(var(--fg));
+  }
+  .data-table tbody tr:last-child td { border-bottom: 0; }
+  .data-table tbody tr:hover td {
+    background-color: rgb(var(--panel-2));
+  }
+
+  /* ---------- Badges / status pills ---------- */
   .badge {
-    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
+    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-2xs font-medium;
+    border: 1px solid transparent;
   }
-  
-  .badge-primary {
-    @apply bg-primary-100 text-primary-800;
+  .badge-neutral {
+    background-color: rgb(var(--panel-2));
+    color: rgb(var(--fg-muted));
+    border-color: rgb(var(--border));
   }
-  
-  .badge-secondary {
-    @apply bg-secondary-100 text-secondary-800;
+  .badge-ok       { background: rgb(var(--ok) / 0.12);   color: rgb(var(--ok));   border-color: rgb(var(--ok) / 0.3); }
+  .badge-warn     { background: rgb(var(--warn) / 0.12); color: rgb(var(--warn)); border-color: rgb(var(--warn) / 0.3); }
+  .badge-bad      { background: rgb(var(--bad) / 0.12);  color: rgb(var(--bad));  border-color: rgb(var(--bad) / 0.3); }
+  .badge-crit     { background: rgb(var(--crit) / 0.14); color: rgb(var(--crit)); border-color: rgb(var(--crit) / 0.35); }
+  .badge-accent   { background: rgb(var(--accent) / 0.12); color: rgb(var(--accent)); border-color: rgb(var(--accent) / 0.3); }
+
+  /* Legacy badge variants (still referenced in places). */
+  .badge-primary   { @apply bg-primary-100 text-primary-800; }
+  .badge-secondary { @apply bg-secondary-100 text-secondary-800; }
+  .badge-success   { @apply bg-success-100 text-success-800; }
+  .badge-warning   { @apply bg-warning-100 text-warning-800; }
+  .badge-error     { @apply bg-error-100 text-error-800; }
+
+  /* ---------- Keyboard shortcut pill ---------- */
+  .kbd {
+    @apply inline-flex items-center justify-center text-2xs font-mono px-1.5 py-0.5 rounded;
+    min-width: 1.25rem;
+    background-color: rgb(var(--panel-2));
+    color: rgb(var(--fg-muted));
+    border: 1px solid rgb(var(--border));
   }
-  
-  .badge-success {
-    @apply bg-success-100 text-success-800;
+
+  /* ---------- Severity dot ---------- */
+  .sev-dot {
+    @apply inline-block w-1.5 h-1.5 rounded-full;
   }
-  
-  .badge-warning {
-    @apply bg-warning-100 text-warning-800;
+  .sev-dot-crit { background-color: rgb(var(--crit)); box-shadow: 0 0 0 3px rgb(var(--crit) / 0.18); }
+  .sev-dot-bad  { background-color: rgb(var(--bad));  box-shadow: 0 0 0 3px rgb(var(--bad) / 0.18); }
+  .sev-dot-warn { background-color: rgb(var(--warn)); box-shadow: 0 0 0 3px rgb(var(--warn) / 0.18); }
+  .sev-dot-ok   { background-color: rgb(var(--ok));   box-shadow: 0 0 0 3px rgb(var(--ok) / 0.18); }
+
+  /* ---------- Sidebar nav item ---------- */
+  .nav-item {
+    @apply w-full flex items-center gap-2.5 px-2.5 py-1.5 text-sm rounded-md transition-colors relative;
+    color: rgb(var(--fg-muted));
   }
-  
-  .badge-error {
-    @apply bg-error-100 text-error-800;
+  .nav-item:hover {
+    background-color: rgb(var(--panel-2));
+    color: rgb(var(--fg));
+  }
+  .nav-item.is-active {
+    background-color: rgb(var(--accent) / 0.12);
+    color: rgb(var(--accent));
+  }
+  .nav-item.is-active::before {
+    content: '';
+    position: absolute;
+    left: -13px;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    background-color: rgb(var(--accent));
+    border-radius: 2px;
+  }
+
+  .nav-section-label {
+    @apply px-2.5 pt-4 pb-1 text-2xs font-semibold uppercase tracking-wider;
+    color: rgb(var(--fg-subtle));
   }
 }
 
+/* =============================================================
+   Utilities (kept mostly for backwards compatibility)
+   ============================================================= */
 @layer utilities {
   .text-balance {
     text-wrap: balance;
   }
-  
-  .animate-in {
-    animation: fadeIn 0.6s ease-out;
-  }
-  
-  .animate-up {
-    animation: slideUp 0.4s ease-out;
-  }
 
-  .animate-float {
-    animation: float 3s ease-in-out infinite;
-  }
-
-  .animate-pulse-slow {
-    animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  }
-
-  .animate-slide-in-left {
-    animation: slideInLeft 0.5s ease-out;
-  }
-
-  .animate-slide-in-right {
-    animation: slideInRight 0.5s ease-out;
-  }
-
-  .animate-scale-in {
-    animation: scaleIn 0.3s ease-out;
-  }
-
+  .animate-in    { animation: fadeIn 0.25s ease-out; }
+  .animate-up    { animation: slideUp 0.2s ease-out; }
+  .animate-float { animation: float 3s ease-in-out infinite; }
+  .animate-pulse-slow { animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+  .animate-slide-in-left  { animation: slideInLeft 0.3s ease-out; }
+  .animate-slide-in-right { animation: slideInRight 0.3s ease-out; }
+  .animate-scale-in       { animation: scaleIn 0.2s ease-out; }
   .animate-gradient {
     animation: gradient 8s ease infinite;
     background-size: 300% 300%;
   }
 
-  .hover-lift {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  /* Legacy hover flourishes — neutralized to stay calm on dashboards.
+     Keep the class names so existing markup still compiles, but drop the
+     bouncy transforms that fight the dense-data aesthetic. */
+  .hover-lift,
+  .hover-glow,
+  .card-hover,
+  .spring-hover,
+  .sidebar-item,
+  .tab-transition {
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
-
-  .hover-lift:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-  }
-
-  .hover-glow {
-    transition: all 0.3s ease;
-  }
-
-  .hover-glow:hover {
-    box-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
-  }
+  .hover-lift:hover     { background-color: rgb(var(--panel-2)); }
+  .card-hover:hover     { background-color: rgb(var(--panel-2)); }
+  .spring-hover:hover   { background-color: rgb(var(--panel-2)); }
 
   .gradient-text {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
+    color: rgb(var(--fg));
   }
 
-  .card-hover {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  .card-hover:hover {
-    transform: translateY(-8px) scale(1.02);
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-  }
-
-  .sidebar-item {
-    transition: all 0.2s ease;
-  }
-
-  .sidebar-item:hover {
-    transform: translateX(4px);
-  }
-
-  .tab-transition {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  /* Grid Pattern */
+  /* Grid / glass kept as-is for any splash views still using them. */
   .bg-grid-white\/5 {
-    background-image: 
-      linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
-    background-size: 50px 50px;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    background-size: 48px 48px;
   }
-
   .bg-grid-gray-900\/10 {
-    background-image: 
-      linear-gradient(to right, rgba(0, 0, 0, 0.1) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(0, 0, 0, 0.1) 1px, transparent 1px);
-    background-size: 50px 50px;
+    background-image:
+      linear-gradient(to right, rgba(0, 0, 0, 0.06) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(0, 0, 0, 0.06) 1px, transparent 1px);
+    background-size: 48px 48px;
   }
 
-  /* Glassmorphism */
-  .glass {
-    background: rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-  }
-
+  .glass,
   .glass-dark {
-    background: rgba(0, 0, 0, 0.1);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background-color: rgb(var(--panel));
+    border: 1px solid rgb(var(--border));
+    backdrop-filter: none;
   }
 
-  /* Spring physics hover */
-  .spring-hover {
-    transition: all 0.4s cubic-bezier(0.68, -0.55, 0.265, 1.55);
-  }
-
-  .spring-hover:hover {
-    transform: translateY(-8px) scale(1.05);
-  }
-
-  /* Skeleton loading */
-  .skeleton {
-    background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-    background-size: 200% 100%;
-    animation: loading 1.5s infinite;
-  }
-
+  .skeleton,
   .skeleton-dark {
-    background: linear-gradient(90deg, #374151 25%, #4b5563 50%, #374151 75%);
+    background: linear-gradient(
+      90deg,
+      rgb(var(--panel-2)) 25%,
+      rgb(var(--border)) 50%,
+      rgb(var(--panel-2)) 75%
+    );
     background-size: 200% 100%;
-    animation: loading 1.5s infinite;
+    animation: loading 1.4s infinite;
   }
 }
