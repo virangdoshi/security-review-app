@@ -25,7 +25,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 from app.services.knowledge_service import KnowledgeService
 from app.services.document_service import DocumentService
 from app.services.vector_service import VectorService
-from app.services.credentials_service import CredentialCache, IntegrationCredentialsService
+from app.credentials_service import CredentialCache, IntegrationCredentialsService
 from app.database import get_db, SessionLocal
 
 class MockDatabase:

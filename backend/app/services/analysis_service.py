@@ -28,6 +28,10 @@ from app.services.comprehensive_security_analyzer import ComprehensiveSecurityAn
 from app.services.optimized_security_analyzer import OptimizedSecurityAnalyzer
 from app.services.hybrid_security_analyzer import HybridSecurityAnalyzer
 from app.services.component_extractor import extract_components_comprehensive
+from app.services.review import (
+    chunk_document,
+    run_review_post_processing,
+)
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -203,6 +207,35 @@ class AnalysisService:
             })
         except:
             pass  # Ignore errors during cleanup
+
+    @staticmethod
+    def _looks_like_non_document_content(content: str) -> bool:
+        """Detect auth/error placeholders that should not be analyzed."""
+        text = (content or "").strip().lower()
+        if not text:
+            return True
+
+        auth_markers = (
+            "log in with atlassian",
+            "login with atlassian",
+            "atlassian account",
+            "sign in",
+            "log in",
+            "javascript is disabled",
+            "javascript load error",
+            "id-frontend.prod",
+            "continue with google",
+            "continue with microsoft",
+            "forgot your password",
+            "two-step verification",
+        )
+        if any(m in text for m in auth_markers):
+            return True
+
+        if len(text) < 500:
+            # Extremely short inputs are usually placeholders for this flow.
+            return True
+        return False
     
     async def _ensure_llm_service(self):
         if self._llm_initialized:
@@ -377,6 +410,21 @@ class AnalysisService:
                 'full_document_passed': True,
             })
 
+            if self._looks_like_non_document_content(content):
+                msg = (
+                    "Fetched content appears to be an authentication/error page "
+                    "(not the requested design document). Verify Confluence access/session."
+                )
+                self._logger.warning(
+                    "Aborting analysis due to non-document content",
+                    {
+                        "analysis_id": analysis_id,
+                        "document_id": document_id,
+                        "content_preview": content[:260],
+                    },
+                )
+                raise ValueError(msg)
+
             self._logger.info("Document content ready", {
                 'analysis_id': analysis_id,
                 'document_id': document_id,
@@ -408,38 +456,113 @@ class AnalysisService:
             })
             
             if analysis_approach == "hybrid":
-                # Stage 1-2: Perform hybrid security analysis (2 LLM calls)
-                self._logger.info("Stage 1-2: Running hybrid security analysis (2 LLM calls)")
+                # Stage 1: Extract components up-front so the analyzer can cite
+                # them by name. This is cheap and gives the hybrid prompt
+                # structural grounding. Components may also be re-extracted
+                # inside the analyzer if the LLM surfaces more.
+                self._logger.info("Stage 1 (hybrid): Extracting components for grounding")
+                components = await extract_components_comprehensive(self.llm_service, content)
+                self._logger.info(f"Hybrid: {len(components)} components extracted")
+
+                # Retrieval: pull org-KB context when enabled. Gated by env
+                # so existing deployments don't pay the latency / vendor
+                # dependency until they opt in.
+                grounding_enabled = os.getenv(
+                    "SECURITY_REVIEW_GROUND_WITH_KB", "true"
+                ).strip().lower() in ("1", "true", "yes", "on")
+                context_chunks: Optional[List[Dict[str, Any]]] = None
+                if grounding_enabled:
+                    try:
+                        context_chunks = await self._collect_minimal_context()
+                        self._logger.info(
+                            "Hybrid: retrieved context chunks",
+                            {"context_chunk_count": len(context_chunks or [])},
+                        )
+                    except Exception as ctx_err:
+                        self._logger.warning(
+                            "Hybrid: context retrieval failed; continuing without it",
+                            {"error": str(ctx_err)},
+                        )
+                        context_chunks = None
+
+                # Stage 2: Run the canonical hybrid analyzer.
+                self._logger.info("Stage 2 (hybrid): Running canonical hybrid security analyzer")
                 hybrid_analyzer = HybridSecurityAnalyzer(self.llm_service)
                 comprehensive_results = await hybrid_analyzer.perform_hybrid_analysis(
-                    content, self.user_id
+                    content,
+                    self.user_id,
+                    doc_id=document_id,
+                    components=components,
+                    context_chunks=context_chunks,
                 )
-                self._logger.info("Stage 1-2 completed", {
+                self._logger.info("Stage 2 (hybrid) completed", {
                     'analysis_id': analysis_id,
                     'elapsed_ms': int((datetime.utcnow() - step_start).total_seconds() * 1000)
                 })
                 step_start = datetime.utcnow()
-                # Extract components: analyze_security does not return "components", so get them via LLM (same as OpenAI/non-hybrid path)
-                components_data = comprehensive_results.get("comprehensive_analysis", {}).get("components", [])
-                components = []
-                for comp_data in components_data:
-                    component = Component(
-                        id=comp_data.get('id', str(uuid.uuid4())),
-                        name=comp_data.get('name', 'Unknown Component'),
-                        type=comp_data.get('type', 'unknown'),
-                        description=comp_data.get('description', ''),
-                        trust_boundary=comp_data.get('trust_boundary', 'internal'),
-                        data_classification=comp_data.get('data_classification', 'internal'),
-                        security_controls=comp_data.get('security_controls', []),
-                        related_features=None,
-                        technologies=comp_data.get('technologies', [])
+
+                # Top up components from the analyzer response if it found more.
+                analyzer_components = comprehensive_results.get(
+                    "comprehensive_analysis", {}
+                ).get("components", []) or []
+                known_names = {c.name.lower() for c in components if getattr(c, "name", None)}
+                for comp_data in analyzer_components:
+                    name = (comp_data.get("name") or "").strip()
+                    if not name or name.lower() in known_names:
+                        continue
+                    components.append(
+                        Component(
+                            id=comp_data.get("id", str(uuid.uuid4())),
+                            name=name,
+                            type=comp_data.get("type", "unknown"),
+                            description=comp_data.get("description", ""),
+                            trust_boundary=comp_data.get("trust_boundary", "internal"),
+                            data_classification=comp_data.get("data_classification", "internal"),
+                            related_features=None,
+                            technologies=comp_data.get("technologies", []),
+                        )
                     )
-                    components.append(component)
-                if not components:
-                    self._logger.info("Hybrid: no components from security call, extracting components via LLM (parity with non-hybrid)")
-                    components = await extract_components_comprehensive(self.llm_service, content)
-                self._logger.info(f"Hybrid analysis: {len(components)} components")
+                    known_names.add(name.lower())
+                self._logger.info(f"Hybrid analysis: {len(components)} components total")
+
+                # Stage 3: Deterministic review pipeline post-processing.
+                self._logger.info("Stage 3 (hybrid): Review pipeline post-processing")
+                doc_chunks = chunk_document(content, doc_id=document_id)
+                processed_findings, pipeline_metrics = await run_review_post_processing(
+                    findings=comprehensive_results.get("all_findings", []),
+                    components=components,
+                    chunks=doc_chunks,
+                    llm_service=self.llm_service,
+                )
+                comprehensive_results["all_findings"] = processed_findings
+                # Keep comprehensive_analysis in sync so downstream code that
+                # pulls from either key sees the processed output.
+                comprehensive_analysis = comprehensive_results.setdefault(
+                    "comprehensive_analysis", {}
+                )
+                comprehensive_analysis["owasp_findings"] = processed_findings
+                comprehensive_analysis["llm_findings"] = [
+                    f for f in processed_findings
+                    if isinstance(f, dict) and f.get("ai_related") is True
+                ]
+                analyzer_metrics = comprehensive_results.setdefault("analysis_metrics", {})
+                analyzer_metrics["pipeline"] = pipeline_metrics.as_dict()
+                analyzer_metrics["findings_in"] = pipeline_metrics.findings_in
+                analyzer_metrics["findings_out"] = pipeline_metrics.findings_out
+                self._logger.info(
+                    "Stage 3 (hybrid) completed",
+                    {
+                        "analysis_id": analysis_id,
+                        "elapsed_ms": int((datetime.utcnow() - step_start).total_seconds() * 1000),
+                        **pipeline_metrics.as_dict(),
+                    },
+                )
+                step_start = datetime.utcnow()
             else:
+                self._logger.warning(
+                    "Non-canonical analysis approach selected; hybrid is the supported path",
+                    {"analysis_approach": analysis_approach},
+                )
                 # Stage 1: Extract components using LLM-based analysis (for non-hybrid approaches)
                 self._logger.info("Stage 1: Extracting system components")
                 components = await extract_components_comprehensive(self.llm_service, content)
@@ -481,9 +604,31 @@ class AnalysisService:
             if analysis_approach == "hybrid":
                 # Hybrid approach has different structure
                 comp_analysis = comprehensive_results.get('comprehensive_analysis', {})
-                findings = comp_analysis.get('owasp_findings', [])
-                findings.extend(comp_analysis.get('llm_findings', []))
-                findings.extend(comp_analysis.get('vulnerabilities', []))
+                findings = list(comp_analysis.get('owasp_findings', []) or [])
+                findings.extend(comp_analysis.get('llm_findings', []) or [])
+                findings.extend(comp_analysis.get('vulnerabilities', []) or [])
+                # Avoid double-counting when llm_findings is a subset of
+                # owasp_findings (current hybrid analyzer behavior).
+                deduped_findings = []
+                seen_keys = set()
+                for f in findings:
+                    if isinstance(f, dict):
+                        key = (
+                            str(f.get("id") or "").strip().lower(),
+                            str(f.get("title") or "").strip().lower(),
+                            str(f.get("description") or "").strip().lower(),
+                        )
+                    else:
+                        key = (
+                            str(getattr(f, "id", "") or "").strip().lower(),
+                            str(getattr(f, "title", "") or "").strip().lower(),
+                            str(getattr(f, "description", "") or "").strip().lower(),
+                        )
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    deduped_findings.append(f)
+                findings = deduped_findings
                 threats_data = comp_analysis.get('mitre_threats', [])
                 
                 # Add SAMM maturity gaps to compliance gaps
@@ -519,6 +664,30 @@ class AnalysisService:
                 if llm_findings:
                     findings.extend(llm_findings)
                     self._logger.info(f"Added {len(llm_findings)} LLM-specific security findings")
+
+                # Run the same deterministic review pipeline on the legacy
+                # analyzers too — dedup, severity, verifier, and the
+                # mitigation catalog apply regardless of analyzer path.
+                try:
+                    doc_chunks = chunk_document(content, doc_id=document_id)
+                    findings, pipeline_metrics = await run_review_post_processing(
+                        findings=findings,
+                        components=components,
+                        chunks=doc_chunks,
+                        llm_service=self.llm_service,
+                    )
+                    comprehensive_results.setdefault("analysis_metrics", {})[
+                        "pipeline"
+                    ] = pipeline_metrics.as_dict()
+                    self._logger.info(
+                        "Non-hybrid review pipeline post-processing complete",
+                        pipeline_metrics.as_dict(),
+                    )
+                except Exception as pipeline_err:
+                    self._logger.warning(
+                        "Review pipeline post-processing failed; using raw findings",
+                        {"error": str(pipeline_err)},
+                    )
             
             # Convert threat dictionaries to Threat objects
             threats = []
@@ -609,15 +778,28 @@ class AnalysisService:
                 summary=summary,
                 confidence_score=0.90,
                 analysis_metadata={
-                    "analysis_version": "4.0.0-comprehensive",
-                    "frameworks_used": ["OWASP Top 10 2025", "MITRE ATT&CK", "NIST CSF", "CIS Controls", "OWASP SAMM", "LLM Security"],
+                    "analysis_version": "4.1.0-reviewed",
+                    "frameworks_used": ["OWASP Top 10 2025", "MITRE ATT&CK", "LLM Top 10"]
+                    + (["NIST CSF", "CIS Controls", "OWASP SAMM"] if analysis_approach != "hybrid" else []),
                     "analysis_duration": (datetime.utcnow() - start_time).total_seconds(),
-                    "reviewer_confidence": "High",
-                    "analysis_approach": "hybrid_2_call" if analysis_approach == "hybrid" else ("optimized_3_call" if analysis_approach == "optimized" else "multi_stage_comprehensive"),
+                    "analysis_approach": (
+                        "hybrid_chunked" if analysis_approach == "hybrid"
+                        else ("optimized_legacy" if analysis_approach == "optimized" else "multi_stage_comprehensive")
+                    ),
                     "stages_completed": comprehensive_results.get('stages_completed', []),
-                    "total_llm_calls": 2 if analysis_approach == "hybrid" else (3 if analysis_approach == "optimized" else len(comprehensive_results.get('stages_completed', [])) * 3),
+                    "total_llm_calls": comprehensive_results.get(
+                        "analysis_metrics", {}
+                    ).get("llm_calls_used"),
+                    "chunks_processed": comprehensive_results.get(
+                        "analysis_metrics", {}
+                    ).get("chunks_processed"),
+                    "pipeline": comprehensive_results.get("analysis_metrics", {}).get("pipeline"),
+                    "prompt_version": comprehensive_results.get(
+                        "analysis_metrics", {}
+                    ).get("prompt_version"),
                     "depth_focus": True,
-                    "model_used": "gpt-5.1"
+                    "model_used": getattr(self.llm_service, "default_model", None),
+                    "provider": getattr(self.llm_service, "default_provider", None),
                 },
                 raw_llm_output=json.dumps(comprehensive_results.get('analysis_metrics', {}), indent=2)
             )
@@ -773,7 +955,14 @@ class AnalysisService:
             
             for query in critical_queries:
                 try:
-                    integration_docs = await self.integrations_manager.search_all(query, limit=3)
+                    # Context grounding should be read-only and fast. Avoid
+                    # triggering auto-indexing during analysis status-sensitive
+                    # paths because indexing can add substantial latency.
+                    integration_docs = await self.integrations_manager.search_all(
+                        query,
+                        limit=3,
+                        auto_index=False,
+                    )
                     for doc in integration_docs:
                         context_chunks.append({
                             'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'custom'] else 'EXTERNAL_ASVS',
@@ -2479,6 +2668,30 @@ class AnalysisService:
         # Resolve document_title for each row (from cache or generic)
         title_by_idx: Dict[int, str] = {}
         generic_indices: List[int] = []
+        def _is_bad_review_title(title: str, document_id: str) -> bool:
+            normalized = " ".join((title or "").strip().lower().split())
+            if not normalized:
+                return True
+            generic_markers = {
+                f"document {str(document_id).lower()}",
+                "url document",
+                "security review",
+                "unknown",
+                "untitled document",
+            }
+            if normalized in generic_markers:
+                return True
+            bad_patterns = (
+                "log in with atlassian account",
+                "login with atlassian account",
+                "login in with atlassian account",
+                "javascript is disabled",
+                "atlassian javascript load error",
+                "viewpage.action",
+                "viewpage",
+            )
+            return any(p in normalized for p in bad_patterns)
+
         for i, analysis in enumerate(db_analyses):
             document_title = f"Document {analysis.document_id}"
             if analysis.analysis_metadata and isinstance(analysis.analysis_metadata, dict):
@@ -2488,6 +2701,7 @@ class AnalysisService:
                 document_title == f"Document {analysis.document_id}"
                 or document_title.startswith("Document url-")
                 or document_title == "URL Document"
+                or _is_bad_review_title(document_title, analysis.document_id)
             )
             if is_generic:
                 generic_indices.append(i)

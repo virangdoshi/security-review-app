@@ -7,6 +7,12 @@ import os
 import tempfile
 from unittest.mock import AsyncMock, MagicMock
 
+# app.database reads DATABASE_URL at import time; set defaults before importing app.*
+if "DATABASE_URL" not in os.environ:
+    os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+if "SECRET_KEY" not in os.environ:
+    os.environ["SECRET_KEY"] = "test_secret_key_32_characters_long_for_pytest"
+
 import pytest
 from app.database import Base, get_db
 # Import application and database
@@ -14,6 +20,7 @@ from app.main import app
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 # Test configuration
 TEST_DATABASE_URL = "sqlite:///:memory:"
@@ -36,13 +43,25 @@ def event_loop():
 
 @pytest.fixture(scope="function")
 def test_db():
-    """Create test database session"""
-    engine = create_engine(TEST_DATABASE_URL, echo=False)
+    """Create test database session.
+
+    SQLite :memory: databases are per-connection by default, and
+    ``check_same_thread=True`` blocks use from any thread other than the
+    creator. Starlette's TestClient dispatches requests on a worker thread, so
+    for in-memory DBs we must use ``StaticPool`` to share a single connection
+    across threads and disable the same-thread check.
+    """
+    engine = create_engine(
+        TEST_DATABASE_URL,
+        echo=False,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(engine)
-    
+
     SessionLocal = sessionmaker(bind=engine)
     db = SessionLocal()
-    
+
     try:
         yield db
     finally:

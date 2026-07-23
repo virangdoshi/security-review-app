@@ -1,78 +1,71 @@
-'use client';
+'use client'
 
-import React from 'react';
+import React from 'react'
 
 interface RiskGaugeProps {
-  score: number; // 0-10
-  darkMode: boolean;
+  score: number
+  /** @deprecated Theme now comes from CSS tokens. */
+  darkMode?: boolean
 }
 
-export default function RiskGauge({ score, darkMode }: RiskGaugeProps) {
-  const percentage = (score / 10) * 100;
-  const circumference = 2 * Math.PI * 70; // radius = 70
-  const strokeDashoffset = circumference - (percentage / 100) * circumference;
-  
-  // Determine color based on risk score
-  const getColor = () => {
-    if (score >= 8) return '#ef4444'; // red-500
-    if (score >= 6) return '#f97316'; // orange-500
-    if (score >= 4) return '#eab308'; // yellow-500
-    return '#3b82f6'; // blue-500
-  };
+export default function RiskGauge({ score }: RiskGaugeProps) {
+  const clamped = Math.max(0, Math.min(10, score))
+  const percentage = (clamped / 10) * 100
+  const radius = 70
+  const circumference = 2 * Math.PI * radius
+  const strokeDashoffset = circumference - (percentage / 100) * circumference
 
-  const getRiskLevel = () => {
-    if (score >= 8) return 'CRITICAL';
-    if (score >= 6) return 'HIGH';
-    if (score >= 4) return 'MEDIUM';
-    return 'LOW';
-  };
+  const token = (() => {
+    if (clamped >= 8) return { name: '--crit', label: 'CRITICAL' }
+    if (clamped >= 6) return { name: '--bad', label: 'HIGH' }
+    if (clamped >= 4) return { name: '--warn', label: 'MEDIUM' }
+    return { name: '--ok', label: 'LOW' }
+  })()
+
+  const stroke = `rgb(var(${token.name}))`
+  const tint = `rgb(var(${token.name}) / 0.14)`
+  const edge = `rgb(var(${token.name}) / 0.35)`
 
   return (
     <div className="flex flex-col items-center">
-      <div className="relative w-48 h-48">
-        <svg className="transform -rotate-90 w-48 h-48">
-          {/* Background circle */}
+      <div className="relative w-40 h-40">
+        <svg className="transform -rotate-90 w-40 h-40" viewBox="0 0 192 192">
           <circle
             cx="96"
             cy="96"
-            r="70"
-            stroke={darkMode ? '#27272a' : '#e5e7eb'}
-            strokeWidth="12"
+            r={radius}
+            stroke="rgb(var(--border))"
+            strokeWidth="10"
             fill="none"
           />
-          {/* Progress circle */}
           <circle
             cx="96"
             cy="96"
-            r="70"
-            stroke={getColor()}
-            strokeWidth="12"
+            r={radius}
+            stroke={stroke}
+            strokeWidth="10"
             fill="none"
             strokeDasharray={circumference}
             strokeDashoffset={strokeDashoffset}
             strokeLinecap="round"
-            className="transition-all duration-1000 ease-out"
+            className="transition-all duration-700 ease-out"
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <div className={`text-5xl font-bold font-mono ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-            {score.toFixed(1)}
+          <div className="text-4xl font-semibold font-mono text-fg tabular-nums">
+            {clamped.toFixed(1)}
           </div>
-          <div className={`text-sm font-semibold mt-1 ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
+          <div className="text-2xs font-medium mt-0.5 text-fg-muted uppercase tracking-wider">
             / 10
           </div>
         </div>
       </div>
-      <div 
-        className="mt-4 px-4 py-1.5 rounded-full text-xs font-bold tracking-wider"
-        style={{ 
-          backgroundColor: `${getColor()}20`,
-          color: getColor(),
-          border: `1px solid ${getColor()}40`
-        }}
+      <div
+        className="mt-3 px-2.5 py-1 rounded text-2xs font-semibold tracking-wider uppercase"
+        style={{ backgroundColor: tint, color: stroke, border: `1px solid ${edge}` }}
       >
-        {getRiskLevel()} RISK
+        {token.label} risk
       </div>
     </div>
-  );
+  )
 }
