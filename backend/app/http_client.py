@@ -6,7 +6,7 @@ import asyncio
 import logging
 import random
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 import aiohttp
 
@@ -24,7 +24,7 @@ class CircuitBreaker:
         self.failure_threshold = failure_threshold
         self.timeout = timeout
         self.failure_count = 0
-        self.last_failure_time: Optional[float] = None
+        self.last_failure_time: float | None = None
         self.state = "CLOSED"  # CLOSED, OPEN, HALF_OPEN
 
     def allow(self) -> bool:
@@ -55,13 +55,13 @@ async def request_json(
     method: str,
     url: str,
     *,
-    headers: Optional[Dict[str, str]] = None,
+    headers: dict[str, str] | None = None,
     json: Any = None,
-    params: Optional[Dict[str, Any]] = None,
-    auth: Optional[aiohttp.BasicAuth] = None,
-    breaker: Optional[CircuitBreaker] = None,
-    max_retries: Optional[int] = None,
-) -> Dict[str, Any]:
+    params: dict[str, Any] | None = None,
+    auth: aiohttp.BasicAuth | None = None,
+    breaker: CircuitBreaker | None = None,
+    max_retries: int | None = None,
+) -> dict[str, Any]:
     """GET/POST JSON with connect/read timeouts, retry+jitter, and circuit breaker."""
     settings = get_settings()
     retries = settings.http_max_retries if max_retries is None else max_retries
@@ -71,41 +71,43 @@ async def request_json(
         total=settings.http_connect_timeout + settings.http_read_timeout,
     )
 
-    last_exc: Optional[BaseException] = None
+    last_exc: BaseException | None = None
     for attempt in range(retries + 1):
         if not cb.allow():
             raise CircuitOpenError(f"Circuit open for outbound HTTP ({url})")
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.request(
+            async with (
+                aiohttp.ClientSession(timeout=timeout) as session,
+                session.request(
                     method.upper(),
                     url,
                     headers=headers,
                     json=json,
                     params=params,
                     auth=auth,
-                ) as resp:
-                    body: Any
-                    try:
-                        body = await resp.json(content_type=None)
-                    except Exception:
-                        body = {"raw": await resp.text()}
-                    if resp.status >= 500:
-                        raise aiohttp.ClientResponseError(
-                            resp.request_info,
-                            resp.history,
-                            status=resp.status,
-                            message=str(body),
-                        )
-                    if resp.status >= 400:
-                        return {"_status": resp.status, "_error": body}
-                    cb.record_success()
-                    if isinstance(body, dict):
-                        return body
-                    return {"data": body}
+                ) as resp,
+            ):
+                body: Any
+                try:
+                    body = await resp.json(content_type=None)
+                except (aiohttp.ContentTypeError, ValueError, TypeError):
+                    body = {"raw": await resp.text()}
+                if resp.status >= 500:
+                    raise aiohttp.ClientResponseError(
+                        resp.request_info,
+                        resp.history,
+                        status=resp.status,
+                        message=str(body),
+                    )
+                if resp.status >= 400:
+                    return {"_status": resp.status, "_error": body}
+                cb.record_success()
+                if isinstance(body, dict):
+                    return body
+                return {"data": body}
         except CircuitOpenError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — retry transient outbound failures
             last_exc = exc
             cb.record_failure()
             if attempt >= retries:

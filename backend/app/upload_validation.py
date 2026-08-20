@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Optional, Set
 
 from fastapi import HTTPException, UploadFile
 
@@ -12,7 +11,7 @@ from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS: Set[str] = {
+ALLOWED_EXTENSIONS: set[str] = {
     ".pdf",
     ".md",
     ".markdown",
@@ -21,7 +20,7 @@ ALLOWED_EXTENSIONS: Set[str] = {
     ".doc",
     ".docx",
 }
-BLOCKED_EXTENSIONS: Set[str] = {
+BLOCKED_EXTENSIONS: set[str] = {
     ".exe",
     ".bat",
     ".cmd",
@@ -69,7 +68,7 @@ async def read_upload_bounded(file: UploadFile) -> bytes:
     return data
 
 
-async def virus_scan_hook(filename: str, content: bytes) -> tuple[bool, Optional[str]]:
+async def virus_scan_hook(filename: str, content: bytes) -> tuple[bool, str | None]:
     """Optional virus-scan hook.
 
     Enable with ENABLE_VIRUS_SCAN=true and replace this stub with ClamAV /
