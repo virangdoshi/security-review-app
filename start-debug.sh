@@ -289,10 +289,6 @@ CONFLUENCE_API_TOKEN=
 
 NOTION_API_KEY=
 
-SHAREPOINT_CLIENT_ID=
-SHAREPOINT_CLIENT_SECRET=
-SHAREPOINT_TENANT_ID=
-SHAREPOINT_SITE_URL=
 
 # Security — generated locally; production MUST override via secret store.
 SECRET_KEY=${DEV_SECRET_KEY}
@@ -589,7 +585,7 @@ EOF
     echo "  • Upload any file (mock data processing + real backend)"
     echo "  • Run security analysis (mock data + real LLM if configured)"
     echo "  • Chat with AI assistant (real LLM if configured)"
-    echo "  • Connect external integrations (Confluence, Notion, SharePoint)"
+    echo "  • Connect external integrations (Confluence, Notion)"
     echo "  • Toggle between mock and real data sources"
     echo "  • View detailed debug logs and performance metrics"
     echo ""

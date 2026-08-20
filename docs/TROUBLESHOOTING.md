@@ -235,7 +235,7 @@ When reporting issues, include:
 If you're still stuck:
 1. **Email**: support@securityreview.com
 2. **AI Chat**: Use the built-in chat assistant
-3. **Documentation**: Check [FAQ](FAQ.md) and [User Guide](USER_GUIDE.md)
+3. **Documentation**: Check [FAQ](FAQ.md) and [Usage Guide](USAGE_GUIDE.md)
 4. **Community**: Check GitHub issues and discussions
 
 ---

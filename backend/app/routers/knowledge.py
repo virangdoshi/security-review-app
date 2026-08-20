@@ -2,7 +2,8 @@ import uuid
 from typing import List, Optional
 
 from app.database import get_db
-from app.models import KnowledgeSource, SourceType
+from app.models import KnowledgeSource, SourceType, User
+from app.routers.auth import get_current_user
 from app.services.knowledge_service import KnowledgeService
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
@@ -15,7 +16,9 @@ async def create_knowledge_source(
     url: Optional[str] = None,
     source_priority: str = SourceType.EXTERNAL_RECOMMENDED,
     background_tasks: BackgroundTasks = None,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Create a new integrations source
@@ -50,7 +53,9 @@ async def list_knowledge_sources(
     skip: int = 0,
     limit: int = 50,
     source_type: Optional[str] = None,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     List integrations sources
@@ -66,7 +71,9 @@ async def list_knowledge_sources(
 @router.get("/sources/{source_id}", response_model=KnowledgeSource)
 async def get_knowledge_source(
     source_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Get integrations source details
@@ -87,7 +94,9 @@ async def get_knowledge_source(
 async def ingest_knowledge_source(
     source_id: str,
     background_tasks: BackgroundTasks,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Manually trigger ingestion of an integrations source
@@ -114,7 +123,9 @@ async def ingest_knowledge_source(
 @router.delete("/sources/{source_id}")
 async def delete_knowledge_source(
     source_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Delete an integrations source
@@ -136,7 +147,9 @@ async def search_knowledge(
     query: str,
     limit: int = 10,
     source_type: Optional[str] = None,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Search integrations
@@ -156,7 +169,9 @@ async def connect_confluence(
     api_token: str,
     spaces: List[str],
     background_tasks: BackgroundTasks,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Connect to Confluence and ingest specified spaces
@@ -200,7 +215,8 @@ async def connect_git_repository(
     background_tasks: BackgroundTasks,
     branch: str = "main",
     paths: List[str] = None,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Connect to a Git repository and ingest documentation

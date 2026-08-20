@@ -5,22 +5,27 @@ from typing import List, Optional
 
 from app.database import get_db
 from app.logging_config import get_logger
-from app.models import Document, DocumentType, DocumentResponse, IndexedDocumentsListResponse
+from app.models import Document, DocumentType, DocumentResponse, IndexedDocumentsListResponse, User
+from app.rate_limit import limiter
+from app.routers.auth import get_current_user
 from app.services.auto_analysis_service import AutoAnalysisService
 from app.services.document_service import DocumentService
 from app.services.llm_service import LLMService
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 
 logger = get_logger(__name__)
 
 router = APIRouter()
 
 @router.post("/upload")
+@limiter.limit("30/minute")
 async def upload_document(
+    request: Request,
     file: UploadFile = File(...),
     document_type: Optional[str] = Form(None),
     source_url: Optional[str] = Form(None),
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict:
     """
     Upload documents for AI-powered analysis and threat assessment
@@ -41,17 +46,20 @@ async def upload_document(
             else:
                 raise HTTPException(status_code=400, detail="Unsupported file type")
         
-        # Create upload directory if it doesn't exist
-        upload_dir = os.getenv("UPLOAD_DIR", "./uploads")
+        from app.config import get_settings
+        from app.upload_validation import read_upload_bounded
+
+        upload_dir = get_settings().upload_dir
         os.makedirs(upload_dir, exist_ok=True)
         
+        content = await read_upload_bounded(file)
+
         # Save file
         file_id = str(uuid.uuid4())
         file_extension = os.path.splitext(file.filename)[1]
         file_path = os.path.join(upload_dir, f"{file_id}{file_extension}")
         
         with open(file_path, "wb") as buffer:
-            content = await file.read()
             buffer.write(content)
 
         # Text-like uploads: pass decoded text. PDF/binary: omit content so DocumentService extracts from file_path.
@@ -88,7 +96,8 @@ async def upload_document(
                 document_id=document.id,
                 document_title=document.filename,
                 db_session=db,
-                analysis_type="security_review"
+                analysis_type="security_review",
+                user_id=str(current_user.id),
             )
             
             logger.info(f"Auto-analysis result for uploaded document {document.id}: {auto_analysis}")
@@ -116,7 +125,9 @@ async def list_documents_api(
     skip: int = 0,
     limit: int = 50,
     document_type: Optional[str] = None,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """List all documents from Pinecone (no SQL)."""
     try:
@@ -148,6 +159,8 @@ async def list_all_indexed_documents(
     document_type: Optional[str] = None,
     q: Optional[str] = Query(None, description="Filter by substring: title, id, URL, or uploaded filename"),
     db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """List unique documents from the documents table (excludes analysis/review rows)."""
     try:
@@ -186,7 +199,9 @@ async def list_all_indexed_documents(
 async def search_documents(
     q: str,
     limit: int = 50,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Search documents using vector similarity
@@ -252,7 +267,9 @@ async def list_documents_root(
     skip: int = 0,
     limit: int = 50,
     document_type: Optional[str] = None,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """List uploaded documents (Pinecone-backed; same source as GET /documents)."""
     try:
@@ -264,7 +281,9 @@ async def list_documents_root(
 @router.get("/{document_id}", response_model=Document)
 async def get_document(
     document_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Get document details
@@ -284,7 +303,9 @@ async def get_document(
 @router.get("/{document_id}/content")
 async def get_document_content(
     document_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Get document content
@@ -304,7 +325,9 @@ async def get_document_content(
 @router.delete("/{document_id}")
 async def delete_document(
     document_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Delete a document
@@ -324,7 +347,9 @@ async def delete_document(
 @router.post("/{document_id}/process")
 async def process_document(
     document_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Process document content (extract text, etc.)
@@ -344,7 +369,9 @@ async def process_document(
 @router.post("/{document_id}/summary")
 async def generate_document_summary(
     document_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Generate a comprehensive summary of document content using LLM
@@ -396,7 +423,9 @@ async def generate_document_summary(
 async def update_document_source_url(
     document_id: str,
     source_url: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Update the source URL (KB link) for a document

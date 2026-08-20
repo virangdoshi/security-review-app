@@ -275,7 +275,7 @@ metadata = {
 ```
 
 ### **4. Cross-Platform Integration**
-- **Unified Search**: Search across Confluence, Notion, SharePoint
+- **Unified Search**: Search across Confluence and Notion
 - **Relevance Ranking**: Security relevance-based sorting
 - **Deduplication**: Remove duplicate documents across sources
 - **Citation Tracking**: Source attribution for findings

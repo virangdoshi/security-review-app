@@ -10,7 +10,7 @@ An AI-assisted **security architecture and design review** platform. It ingests 
 |------|----------------|
 | **Analysis** | Component extraction, threat modeling, security findings, gap-style observations, executive/technical summaries; analysis metadata includes optimization stats (e.g. `llm_calls_required`). |
 | **LLMs** | OpenAI, Anthropic, and Google Gemini (see `.env.example` for `DEFAULT_LLM_PROVIDER` / `DEFAULT_LLM_MODEL`). |
-| **Knowledge** | Custom knowledge sources, vector search (**Pinecone**, configured via server env), and per-user knowledge integrations (**Confluence**, **Notion**, **SharePoint**) with connect flows and indexing. |
+| **Knowledge** | Custom knowledge sources, vector search (**Pinecone**, configured via server env), and per-user knowledge integrations (**Confluence** and **Notion**) with connect flows and indexing. |
 | **Enterprise** | Content moderation hooks, export (e.g. PDF/DOCX flows via API), metrics, and a **Settings** area for LLM keys, knowledge connections, and provider selection. |
 | **Integrations** | **User-scoped** knowledge APIs under `/api/integrations/...` (authenticated). **Jira** and legacy **Confluence** helpers under `/api/jira` and `/api/confluence` (often server-stored credentials). Optional Redis-oriented background work via env. |
 
@@ -20,31 +20,168 @@ For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.m
 
 ## Architecture
 
-```
-┌─────────────────────┐     ┌─────────────────────┐     ┌──────────────────────┐
-│  Frontend (Next.js) │────▶│  Backend (FastAPI)  │────▶│  LLMs (OpenAI / etc.) │
-│  localhost:3000     │     │  localhost:8000     │     └──────────────────────┘
-└─────────────────────┘     │         │           │
-                            │         ▼           │
-                            │  ┌──────────────┐   │
-                            │  │  MySQL or    │   │
-                            │  │  PostgreSQL  │   │
-                            │  └──────────────┘   │
-                            │         │           │
-                            │         ▼           │
-                            │  ┌──────────────┐   │
-                            │  │ Redis (opt.) │   │
-                            │  └──────────────┘   │
-                            │         │           │
-                            │         ▼           │
-                            │  ┌──────────────┐   │
-                            │  │ Pinecone     │   │
-                            │  │ (optional)   │   │
-                            │  └──────────────┘   │
-                            └─────────────────────┘
+### System overview
+
+```mermaid
+flowchart TB
+  subgraph Clients["Presentation"]
+    UI["Next.js frontend<br/>Documents · Analysis · Settings · Export"]
+  end
+
+  subgraph API["API layer — FastAPI :8000"]
+    MW["Auth · Rate limit · Security headers"]
+    R_DOC["/api/documents"]
+    R_AN["/api/analysis"]
+    R_KB["/api/knowledge · /api/integrations"]
+    R_OUT["/api/export · /api/jira · /api/confluence"]
+    R_CHAT["/api/chat · /api/settings · /api/moderation"]
+  end
+
+  subgraph Services["Service layer"]
+    DocSvc["DocumentService"]
+    AnSvc["AnalysisService"]
+    Hybrid["HybridSecurityAnalyzer"]
+    Review["Review pipeline<br/>severity · dedup · evidence"]
+    VecSvc["VectorService"]
+    IntMgr["IntegrationsManager"]
+    LLM["LLMService"]
+    Mod["Moderation · PII"]
+  end
+
+  subgraph Data["Data stores"]
+    SQL[("PostgreSQL / MySQL<br/>analyses · users · credentials")]
+    PC[("Pinecone<br/>documents · integrations · analyses")]
+    FS["Upload files"]
+    Redis[("Redis — optional")]
+  end
+
+  subgraph External["External systems"]
+    LLMs["OpenAI · Anthropic · Gemini"]
+    Sources["Confluence · Notion"]
+    Jira["Jira"]
+  end
+
+  UI --> MW
+  MW --> R_DOC & R_AN & R_KB & R_OUT & R_CHAT
+  R_DOC --> DocSvc
+  R_AN --> AnSvc
+  R_KB --> IntMgr & VecSvc
+  R_OUT --> AnSvc
+  R_CHAT --> LLM
+
+  DocSvc --> VecSvc & FS & AnSvc
+  AnSvc --> Hybrid --> Review
+  AnSvc --> DocSvc & VecSvc & IntMgr & LLM & Mod
+  Hybrid --> LLM
+  LLM --> Mod --> LLMs
+  VecSvc --> PC & LLMs
+  IntMgr --> Sources & VecSvc
+  AnSvc --> SQL & PC
+  DocSvc --> SQL
+  IntMgr --> SQL
 ```
 
-**One-shot flow (conceptual):** document in → single structured LLM response → components, threats, findings, summary, and metadata.
+### End-to-end analysis data flow
+
+Default runtime path uses **hybrid chunked analysis** (`ANALYSIS_APPROACH=hybrid`): component extraction, optional KB grounding, per-chunk LLM analysis, then a deterministic review pipeline.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant UI as Next.js UI
+  participant API as FastAPI
+  participant Doc as DocumentService
+  participant Vec as VectorService / Pinecone
+  participant An as AnalysisService
+  participant Hybrid as HybridAnalyzer
+  participant KB as IntegrationsManager
+  participant LLM as LLMService
+  participant Rev as Review pipeline
+  participant DB as SQL DB
+
+  User->>UI: Upload PRD / design doc<br/>or fetch from Confluence/Notion
+  UI->>API: POST /api/documents/upload<br/>(or integrations fetch-by-url)
+  API->>Doc: Extract text (PDF / Markdown)
+  Doc->>Vec: Chunk → embed → upsert namespace "documents"
+  Doc->>DB: Store document metadata
+  Doc-->>API: document_id (+ optional auto_analysis_id)
+  API-->>UI: Navigate to /analysis?documentId=…
+
+  UI->>API: POST /api/analysis/analyze
+  API->>An: Create pending analysis (BackgroundTasks)
+  An->>DB: Persist status=pending
+  API-->>UI: analysis_id
+
+  loop Poll until complete
+    UI->>API: GET /api/analysis/analyze/{id}/status
+  end
+
+  An->>Doc: Load content from Pinecone
+  An->>LLM: Extract components
+  opt SECURITY_REVIEW_GROUND_WITH_KB
+    An->>KB: search_all (top KB chunks)
+    KB->>Vec: Vector search integrations namespaces
+  end
+  An->>Hybrid: Analyze document chunks
+  loop Each chunk
+    Hybrid->>LLM: analyze_security(chunk + components + KB context)
+    LLM-->>Hybrid: findings / threats / components
+  end
+  Hybrid->>Rev: Merge → severity → dedup → evidence verify
+  Rev-->>An: Structured AnalysisResponse
+  An->>DB: Save components, threats, findings, summary
+  An->>Vec: Optional upsert to "analyses" namespace
+  UI->>API: GET /api/analysis/analyze/{id}
+  API-->>UI: Full results (components · STRIDE threats · findings · summary)
+
+  opt Downstream actions
+    UI->>API: Export PDF/DOCX · create Jira tickets · save Confluence page
+  end
+```
+
+### Knowledge indexing & RAG path
+
+```mermaid
+flowchart LR
+  subgraph Connect["Connect"]
+    Creds["User credentials<br/>Settings UI"]
+    Conn["POST /api/integrations/{name}/connect"]
+  end
+
+  subgraph Index["Index — startup or on demand"]
+    Idx["IndexingService"]
+    Fetch["Fetch pages from<br/>Confluence / Notion"]
+    Classify["Classify · score security relevance"]
+    Chunk["Chunk + embed via LLMService"]
+    Upsert["Upsert Pinecone<br/>integrations_* namespaces"]
+    Meta["SQL catalog for UI listing"]
+  end
+
+  subgraph Use["Use at analysis time"]
+    Search["IntegrationsManager.search_all"]
+    Ground["Minimal KB context<br/>injected into hybrid prompts"]
+  end
+
+  Creds --> Conn --> Idx
+  Idx --> Fetch --> Classify --> Chunk --> Upsert
+  Classify --> Meta
+  Upsert --> Search --> Ground
+```
+
+### Flow summary
+
+| Stage | What happens |
+|-------|----------------|
+| **Ingest** | Upload or integration fetch → text extraction → chunk/embed → Pinecone `documents` (+ SQL metadata). |
+| **Analyze** | Pending analysis row → load content → LLM component extract → optional KB RAG → hybrid per-chunk LLM analysis → review pipeline. |
+| **Persist** | SQL `analyses` (components, threats, findings, summary, metadata); optional Pinecone `analyses` mirror. |
+| **Act** | UI polls results; export PDF/DOCX; open Jira tickets; publish to Confluence. |
+| **Knowledge** | Connect integrations → index into Pinecone → retrieve top chunks to ground analysis prompts. |
+
+LLM calls go through **LLMService** with **moderation/PII** hooks. Providers (OpenAI, Anthropic, Gemini) are selected from server defaults or per-user **Settings** keys. Alternative approaches (`optimized`, `comprehensive`, one-shot) remain available via env; hybrid is the default.
+
+More detail: [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [docs/DATA_FLOW_DIAGRAM.md](docs/DATA_FLOW_DIAGRAM.md), [docs/ONE_SHOT_OPTIMIZATION_GUIDE.md](docs/ONE_SHOT_OPTIMIZATION_GUIDE.md).
 
 ---
 
@@ -116,7 +253,7 @@ Full commentary: [.env.example](.env.example).
 
 ### Settings and credentials (high level)
 
-- **Settings** (web UI): save **OpenAI**, **Anthropic**, and **Gemini** API keys; connect **Confluence**, **Notion**, and **SharePoint** for your account; choose the active **LLM provider** when keys allow it.
+- **Settings** (web UI): save **OpenAI**, **Anthropic**, and **Gemini** API keys; connect **Confluence** and **Notion** for your account; choose the active **LLM provider** when keys allow it.
 - **Authentication**: integration and user key APIs expect a **JWT** (e.g. after `POST /api/auth/login`); the frontend sends `Authorization: Bearer …` using a token stored as `auth_token` (or `access_token`) in `localStorage`.
 - **Pinecone** remains **server-level** (env vars), not per-user in the UI.
 - **Jira** ticket flows use **server-side** integration credentials (e.g. `jira-main` or a fallback from Confluence-style credentials), not the same per-user connect model as the three knowledge sources above.
@@ -287,6 +424,8 @@ PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
 | `start-cloud-sql-proxy.sh` | Cloud SQL proxy for MySQL |
 | `start-backend.sh` | Backend helper that boots `uvicorn app.main:app` and provisions `backend/.env` if missing |
 | `start-debug.sh` | Debug-oriented startup for frontend + backend + checks (Cloud SQL proxy aware) |
+
+Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/).
 
 ---
 

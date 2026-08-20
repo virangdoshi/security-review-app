@@ -289,24 +289,18 @@ class KnowledgeService:
         return []
 
     async def store_confluence_config(self, source_id: str, config: Dict[str, Any]):
-        """Store Confluence configuration"""
-        # In production, this should be encrypted
-        # For now, store in a simple file
-        config_dir = "./configs"
-        os.makedirs(config_dir, exist_ok=True)
-        
-        config_file = os.path.join(config_dir, f"confluence_{source_id}.json")
-        with open(config_file, 'w') as f:
-            json.dump(config, f)
+        """Refuse plaintext config files — use encrypted credentials service instead."""
+        raise RuntimeError(
+            "Plaintext Confluence config storage is disabled. "
+            "Use UserIntegrationCredentialsService / IntegrationCredentialsService."
+        )
 
     async def store_git_config(self, source_id: str, config: Dict[str, Any]):
-        """Store Git configuration"""
-        config_dir = "./configs"
-        os.makedirs(config_dir, exist_ok=True)
-        
-        config_file = os.path.join(config_dir, f"git_{source_id}.json")
-        with open(config_file, 'w') as f:
-            json.dump(config, f)
+        """Refuse plaintext config files — use encrypted credentials service instead."""
+        raise RuntimeError(
+            "Plaintext Git config storage is disabled. "
+            "Use encrypted credential storage."
+        )
 
     async def _get_confluence_config(self, source_id: str) -> Optional[Dict[str, Any]]:
         """Get Confluence configuration"""
