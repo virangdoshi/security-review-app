@@ -7,7 +7,7 @@ from typing import List
 
 from app.database import SessionLocal, get_db
 from app.logging_config import get_request_aware_logger
-from app.models import AnalysisRequest, AnalysisResponse, Finding, Priority, SourceType, User
+from app.models import AnalysisRequest, AnalysisResponse, User
 from app.routers.auth import get_current_user, require_superuser
 from app.rate_limit import limiter
 from app.services.analysis_runner import run_analysis_background
@@ -439,16 +439,12 @@ async def analyze_document(
             "error_type": type(e).__name__,
             "stack_trace": traceback.format_exc()
         })
-        # Return placeholder with error info instead of raising exception
-        placeholder.findings = [Finding(
-            id=str(uuid.uuid4()),
-            title="Analysis Error",
-            description=f"Analysis failed: {str(e)}",
-            severity="high",
-            priority=Priority.P0,
-            source_type=SourceType.INTERNAL_MANDATORY
-        )]
-        return placeholder
+        # Do not return HTTP 200 with a pending placeholder — clients would poll a
+        # run that was never successfully scheduled and show a false "complete".
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to start analysis: {str(e)}",
+        )
 
 
 @router.post("/cleanup-stuck-analyses")
@@ -642,10 +638,27 @@ async def get_analysis_status(
         message = f"Analysis {final_status}"
         if final_status == "failed" and failure_reason:
             message = failure_reason
+        elif final_status == "processing":
+            if db_status == "pending":
+                message = "Queued — waiting to start"
+            else:
+                message = "Running security review pipeline"
+
+        # Soft progress for the UI (no fine-grained stage telemetry yet).
+        if final_status in ("completed", "failed"):
+            progress = 100
+        elif db_status == "pending":
+            progress = 5
+        elif elapsed_seconds is not None:
+            # Climb toward 90% over ~3 minutes while still running.
+            progress = min(90, int(10 + (elapsed_seconds / 180.0) * 80))
+        else:
+            progress = 15
 
         return {
             "analysis_id": analysis_id,
             "status": final_status,
+            "progress": progress,
             "findings_count": findings_count,
             "components_count": components_count,
             "confidence_score": confidence_score,

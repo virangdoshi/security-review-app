@@ -19,7 +19,10 @@ import ReportView from '@/components/ReportView'
 import EnhancedRawOutputViewer from '@/components/EnhancedRawOutputViewer'
 import FindingCardAccordion from '@/components/FindingCardAccordion'
 import PageShell from '@/components/PageShell'
-
+import AnalysisStatusPanel, {
+  AnalysisLiveStatus,
+  isAnalysisRunning,
+} from '@/components/AnalysisStatusPanel'
 function severityTone(severity?: string) {
   switch ((severity || '').toLowerCase()) {
     case 'critical':
@@ -77,52 +80,124 @@ export default function SimplifiedReviewPage() {
   const [selectedPriority, setSelectedPriority] = useState<string>('all')
   const [showFilters, setShowFilters] = useState(false)
   const [viewMode, setViewMode] = useState<'summary' | 'detailed' | 'raw'>('summary')
-  const [liveStatus, setLiveStatus] = useState<string | null>(null)
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [liveStatus, setLiveStatus] = useState<AnalysisLiveStatus | null>(null)
 
   useEffect(() => {
-    if (params.id) {
-      const analysisId = params.id as string
-      fetchAnalysis(analysisId)
+    if (!params.id) return
+    const analysisId = params.id as string
+    let active = true
+    let intervalId: ReturnType<typeof setInterval> | null = null
 
-      let active = true
-      const pollStatus = async () => {
-        if (!active) return
-        try {
-          const response = await apiClient(
-            `/api/analysis/analyze/${analysisId}/status`,
-            { cache: 'no-store' }
-          )
-          if (!response.ok) return
+    const applyStatus = (payload: Record<string, unknown>) => {
+      const status = String(payload.status ?? '').toLowerCase()
+      const timing =
+        payload.timing && typeof payload.timing === 'object'
+          ? (payload.timing as Record<string, unknown>)
+          : {}
+      const next: AnalysisLiveStatus = {
+        status,
+        message: typeof payload.message === 'string' ? payload.message : null,
+        progress:
+          typeof payload.progress === 'number' ? payload.progress : null,
+        started_at:
+          typeof payload.started_at === 'string' ? payload.started_at : null,
+        completed_at:
+          typeof payload.completed_at === 'string' ? payload.completed_at : null,
+        elapsed_seconds:
+          typeof timing.elapsed_seconds === 'number'
+            ? timing.elapsed_seconds
+            : null,
+        findings_count:
+          typeof payload.findings_count === 'number'
+            ? payload.findings_count
+            : null,
+        components_count:
+          typeof payload.components_count === 'number'
+            ? payload.components_count
+            : null,
+        failure_reason:
+          typeof payload.failure_reason === 'string'
+            ? payload.failure_reason
+            : null,
+      }
+      setLiveStatus(next)
+      return next
+    }
 
-          const payload = await response.json()
-          const status = String(payload.status ?? '').toLowerCase()
-          setLiveStatus(status || null)
-          setStatusMessage(typeof payload.message === 'string' ? payload.message : null)
-
-          if (status === 'completed') {
-            await fetchAnalysis(analysisId)
-          } else if (status === 'failed') {
-            setError(typeof payload.message === 'string' ? payload.message : 'Analysis failed')
+    let inFlight = false
+    const pollStatus = async () => {
+      if (!active || inFlight) return
+      inFlight = true
+      try {
+        const response = await apiClient(
+          `/api/analysis/analyze/${analysisId}/status`,
+          { cache: 'no-store' }
+        )
+        if (!response.ok) {
+          if (response.status === 404) {
+            setLoading(false)
+            setError('The security review could not be found or may have been deleted.')
+            if (intervalId) {
+              clearInterval(intervalId)
+              intervalId = null
+            }
           }
-        } catch (err) {
-          console.error('Error polling analysis status:', err)
+          return
         }
-      }
 
-      pollStatus()
-      const intervalId = setInterval(pollStatus, 4000)
-      return () => {
-        active = false
-        clearInterval(intervalId)
+        const payload = await response.json()
+        if (!active) return
+        const next = applyStatus(payload)
+        const status = next.status
+
+        if (status === 'completed') {
+          if (intervalId) {
+            clearInterval(intervalId)
+            intervalId = null
+          }
+          await fetchAnalysis(analysisId, { active: () => active })
+        } else if (status === 'failed') {
+          if (intervalId) {
+            clearInterval(intervalId)
+            intervalId = null
+          }
+          setAnalysis(null)
+          setLoading(false)
+          setError(
+            next.failure_reason ||
+              next.message ||
+              'Analysis failed'
+          )
+        } else if (isAnalysisRunning(status)) {
+          // Keep placeholder results out of the completed dashboard.
+          setAnalysis(null)
+          setLoading(false)
+        }
+      } catch (err) {
+        console.error('Error polling analysis status:', err)
+      } finally {
+        inFlight = false
       }
+    }
+
+    // Status first — avoids briefly rendering empty "complete" placeholder results.
+    void pollStatus()
+    intervalId = setInterval(() => {
+      void pollStatus()
+    }, 4000)
+    return () => {
+      active = false
+      if (intervalId) clearInterval(intervalId)
     }
   }, [params.id])
 
-  const fetchAnalysis = async (analysisId: string) => {
+  const fetchAnalysis = async (
+    analysisId: string,
+    opts?: { active?: () => boolean }
+  ) => {
+    const stillActive = opts?.active ?? (() => true)
     try {
       setLoading(true)
-      setError(null)
 
       const response = await apiClient(`/api/analysis/analyze/${analysisId}`)
       if (!response.ok) {
@@ -130,7 +205,40 @@ export default function SimplifiedReviewPage() {
       }
 
       const data = await response.json()
-      setLiveStatus(typeof data.status === 'string' ? data.status.toLowerCase() : null)
+      if (!stillActive()) return
+
+      const statusLower =
+        typeof data.status === 'string' ? data.status.toLowerCase() : ''
+      if (typeof data.status === 'string') {
+        setLiveStatus((prev) => ({
+          status: statusLower,
+          message: prev?.message ?? null,
+          progress: prev?.progress ?? null,
+          started_at: prev?.started_at ?? null,
+          completed_at: prev?.completed_at ?? null,
+          elapsed_seconds: prev?.elapsed_seconds ?? null,
+          findings_count: prev?.findings_count ?? null,
+          components_count: prev?.components_count ?? null,
+          failure_reason: prev?.failure_reason ?? null,
+        }))
+      }
+
+      if (isAnalysisRunning(statusLower)) {
+        setAnalysis(null)
+        setError(null)
+        return
+      }
+      if (statusLower === 'failed') {
+        setAnalysis(null)
+        setError(
+          (typeof data.failure_reason === 'string' && data.failure_reason) ||
+            (typeof data.error === 'string' && data.error) ||
+            'Analysis failed'
+        )
+        return
+      }
+
+      setError(null)
 
       const sanitizedData = {
         analysis_id: data.analysis_id || '',
@@ -169,12 +277,14 @@ export default function SimplifiedReviewPage() {
         raw_llm_output: data.raw_llm_output || '',
       }
 
+      if (!stillActive()) return
       setAnalysis(sanitizedData)
     } catch (err) {
+      if (!stillActive()) return
       setError(err instanceof Error ? err.message : 'Failed to fetch analysis')
       console.error('Error fetching analysis:', err)
     } finally {
-      setLoading(false)
+      if (stillActive()) setLoading(false)
     }
   }
 
@@ -216,24 +326,30 @@ export default function SimplifiedReviewPage() {
 
   const filteredFindings = getFilteredFindings()
   const riskLevel = getRiskLevel()
+  const running = liveStatus ? isAnalysisRunning(liveStatus.status) : false
 
-  if (loading) {
+  if (loading && !analysis) {
     return (
       <PageShell
         crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'Loading…' }]}
         title="Loading security review"
       >
-        <div className="panel p-12 flex items-center justify-center">
-          <div className="flex items-center gap-3 text-fg-muted text-sm">
-            <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
-            Preparing analysis details…
+        <div className="space-y-4">
+          {liveStatus ? <AnalysisStatusPanel live={liveStatus} /> : null}
+          <div className="panel p-12 flex items-center justify-center">
+            <div className="flex items-center gap-3 text-fg-muted text-sm">
+              <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
+              {running
+                ? 'Waiting for analysis results…'
+                : 'Preparing analysis details…'}
+            </div>
           </div>
         </div>
       </PageShell>
     )
   }
 
-  if (error || !analysis) {
+  if ((error || !analysis) && !running) {
     return (
       <PageShell
         crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'Error' }]}
@@ -241,20 +357,47 @@ export default function SimplifiedReviewPage() {
         showBack
         backHref="/reviews"
       >
-        <div className="panel p-5" style={{ borderColor: 'rgb(var(--bad) / 0.35)' }}>
-          <div className="flex items-start gap-3">
-            <ExclamationTriangleIcon
-              className="w-5 h-5 flex-shrink-0 mt-0.5"
-              style={{ color: 'rgb(var(--bad))' }}
-            />
-            <div>
-              <h3 className="text-sm font-semibold text-fg">Unable to load review</h3>
-              <p className="text-xs text-fg-muted mt-1">
-                {error ||
-                  'The security review could not be found or may have been deleted.'}
-              </p>
+        <div className="space-y-4">
+          {liveStatus ? <AnalysisStatusPanel live={liveStatus} /> : null}
+          <div className="panel p-5" style={{ borderColor: 'rgb(var(--bad) / 0.35)' }}>
+            <div className="flex items-start gap-3">
+              <ExclamationTriangleIcon
+                className="w-5 h-5 flex-shrink-0 mt-0.5"
+                style={{ color: 'rgb(var(--bad))' }}
+              />
+              <div>
+                <h3 className="text-sm font-semibold text-fg">Unable to load review</h3>
+                <p className="text-xs text-fg-muted mt-1">
+                  {error ||
+                    'The security review could not be found or may have been deleted.'}
+                </p>
+              </div>
             </div>
           </div>
+        </div>
+      </PageShell>
+    )
+  }
+
+  if (!analysis) {
+    return (
+      <PageShell
+        crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'In progress' }]}
+        title="Security review in progress"
+        showBack
+        backHref="/reviews"
+      >
+        <div className="space-y-4">
+          {liveStatus ? (
+            <AnalysisStatusPanel live={liveStatus} />
+          ) : (
+            <div className="panel p-12 flex items-center justify-center">
+              <div className="flex items-center gap-3 text-fg-muted text-sm">
+                <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
+                Checking analysis status…
+              </div>
+            </div>
+          )}
         </div>
       </PageShell>
     )
@@ -293,22 +436,9 @@ export default function SimplifiedReviewPage() {
       }
     >
       <div className="space-y-4">
-        {(liveStatus === 'pending' || liveStatus === 'processing') && (
-          <div
-            className="panel p-3 text-xs"
-            style={{
-              borderColor: 'rgb(var(--warn) / 0.4)',
-              background: 'rgb(var(--warn) / 0.05)',
-            }}
-          >
-            <p className="font-medium text-fg">
-              Security review is still running. This page auto-refreshes every few seconds.
-            </p>
-            {statusMessage ? (
-              <p className="text-fg-muted mt-0.5">{statusMessage}</p>
-            ) : null}
-          </div>
-        )}
+        {liveStatus && (running || liveStatus.status === 'failed') ? (
+          <AnalysisStatusPanel live={liveStatus} />
+        ) : null}
 
         <div className="panel">
           <div className="panel-header">

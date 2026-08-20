@@ -88,11 +88,11 @@ def capture_raw_output(
         'raw_response': raw_response,
         'response_length': len(raw_response),
         'usage': {
-            'prompt_tokens': usage.prompt_tokens if usage else None,
-            'completion_tokens': usage.completion_tokens if usage else None,
-            'total_tokens': usage.total_tokens if usage else None,
-            'input_tokens': usage.input_tokens if usage else None,
-            'output_tokens': usage.output_tokens if usage else None,
+            'prompt_tokens': getattr(usage, 'prompt_tokens', None) if usage else None,
+            'completion_tokens': getattr(usage, 'completion_tokens', None) if usage else None,
+            'total_tokens': getattr(usage, 'total_tokens', None) if usage else None,
+            'input_tokens': getattr(usage, 'input_tokens', None) if usage else None,
+            'output_tokens': getattr(usage, 'output_tokens', None) if usage else None,
         } if usage else None,
         'api_duration_ms': api_duration_ms,
         'finish_reason': finish_reason,
@@ -169,7 +169,7 @@ class LLMService:
             self._gemini_key_source = None
         
         self.default_provider = _s.default_llm_provider or os.getenv("DEFAULT_LLM_PROVIDER", "openai")
-        self.default_model = os.getenv("DEFAULT_LLM_MODEL", "gpt-5.1")
+        self.default_model = os.getenv("DEFAULT_LLM_MODEL", "gpt-5.6-luna")
         
         # Initialize every provider for which we have a key (so UI/DB provider choice works)
         self.openai_client = None
@@ -383,6 +383,8 @@ class LLMService:
                     'content': moderated_content
                 })
 
+            transaction_id = str(uuid.uuid4())
+            api_started = datetime.utcnow()
             response = await self.openai_client.chat.completions.create(
                 model="gpt-4o-mini",
                 messages=[
@@ -392,8 +394,11 @@ class LLMService:
                 response_format={"type": "json_object"},
                 max_completion_tokens=4000
             )
+            api_call_duration = int((datetime.utcnow() - api_started).total_seconds() * 1000)
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
+            usage = getattr(response, "usage", None)
+            trace_llm_full = os.getenv("TRACE_LLM_FULL", "false").lower() == "true"
             
             # Always capture raw output for debugging and transparency
             raw_output_capture = capture_raw_output(
@@ -512,7 +517,7 @@ class LLMService:
         """Analyze security requirements and generate findings with detailed analysis"""
         # Determine which provider to use
         provider = provider or self.default_provider
-        
+
         if provider == "openai" and not self.openai_client:
             raise ValueError("OpenAI client is not configured. Please add an OpenAI API key.")
         elif provider == "anthropic" and not self.anthropic_client:
@@ -521,16 +526,23 @@ class LLMService:
             raise ValueError("Gemini client is not configured. Please add a Google API key.")
         elif provider == "gpt-5-mini" and not self.openai_responses_client:
             raise ValueError("GPT-5-mini is not configured. Please add an OpenAI API key.")
-        
+
         # Route to appropriate provider method - always skip document summary
         if provider == "gemini":
-            return await self._analyze_security_with_gemini(components, content, user_id, context_chunks, include_document_summary=False)
-        elif provider == "anthropic":
-            return await self._analyze_security_with_anthropic(components, content, user_id, context_chunks, include_document_summary=False)
-        elif provider == "gpt-5-mini":
-            return await self._analyze_security_with_gpt5_mini(components, content, user_id, context_chunks, include_document_summary=False)
-        else:
-            return await self._analyze_security_with_openai(components, content, user_id, context_chunks, include_document_summary=False)
+            return await self._analyze_security_with_gemini(
+                components, content, user_id, context_chunks, include_document_summary=False
+            )
+        if provider == "anthropic":
+            return await self._analyze_security_with_anthropic(
+                components, content, user_id, context_chunks, include_document_summary=False
+            )
+        if provider == "gpt-5-mini":
+            return await self._analyze_security_with_gpt5_mini(
+                components, content, user_id, context_chunks, include_document_summary=False
+            )
+        return await self._analyze_security_with_openai(
+            components, content, user_id, context_chunks, include_document_summary=False
+        )
     
     async def _analyze_security_with_openai(self, components: List[Component], content: str, user_id: Optional[str] = None, context_chunks: Optional[List[Dict[str, Any]]] = None, include_document_summary: bool = True) -> Dict[str, Any]:
         """Analyze security using OpenAI"""
@@ -577,18 +589,70 @@ class LLMService:
                     'content': moderated_content[:1000]
                 })
 
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": moderated_content}
-                ],
-                response_format={"type": "json_object"},
-                max_completion_tokens=8000
+            model_name = self.default_model or "gpt-5.6-luna"
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": moderated_content},
+            ]
+            # Reasoning models (e.g. gpt-5.6-luna) spend completion tokens on
+            # reasoning first; a low cap can yield finish_reason=length with
+            # empty message.content. Budget generously, then fall back.
+            max_completion_tokens = int(
+                os.getenv("OPENAI_SECURITY_MAX_COMPLETION_TOKENS", "64000")
             )
-            
-            raw = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
-            logger.info(f"LLM security analysis response - Model: gpt-4o, Length: {len(raw)}, User: {user_id}, Preview: {raw[:200] + '...' if len(raw) > 200 else raw}")
+            response = await self.openai_client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                response_format={"type": "json_object"},
+                max_completion_tokens=max_completion_tokens,
+            )
+
+            choice = response.choices[0] if response.choices else None
+            raw = (choice.message.content if choice and choice.message else None) or ""
+            finish_reason = getattr(choice, "finish_reason", None) if choice else None
+            usage = getattr(response, "usage", None)
+            reasoning_tokens = None
+            if usage is not None:
+                details = getattr(usage, "completion_tokens_details", None)
+                reasoning_tokens = getattr(details, "reasoning_tokens", None) if details else None
+
+            if not raw.strip():
+                fallback_model = os.getenv("OPENAI_SECURITY_FALLBACK_MODEL", "gpt-4o")
+                logger.warning(
+                    "Security analysis returned empty content; retrying with fallback model",
+                    {
+                        "model": model_name,
+                        "finish_reason": finish_reason,
+                        "reasoning_tokens": reasoning_tokens,
+                        "completion_tokens": getattr(usage, "completion_tokens", None) if usage else None,
+                        "fallback_model": fallback_model,
+                    },
+                )
+                if fallback_model and fallback_model != model_name:
+                    response = await self.openai_client.chat.completions.create(
+                        model=fallback_model,
+                        messages=messages,
+                        response_format={"type": "json_object"},
+                        max_completion_tokens=max_completion_tokens,
+                    )
+                    choice = response.choices[0] if response.choices else None
+                    raw = (choice.message.content if choice and choice.message else None) or ""
+                    finish_reason = getattr(choice, "finish_reason", None) if choice else None
+                    model_name = fallback_model
+
+            if not raw.strip():
+                raise ValueError(
+                    f"Security analysis model returned empty content "
+                    f"(model={model_name}, finish_reason={finish_reason}, "
+                    f"reasoning_tokens={reasoning_tokens}). "
+                    f"Increase OPENAI_SECURITY_MAX_COMPLETION_TOKENS or switch model."
+                )
+
+            logger.info(
+                f"LLM security analysis response - Model: {model_name}, Length: {len(raw)}, "
+                f"User: {user_id}, finish_reason: {finish_reason}, "
+                f"Preview: {raw[:200] + '...' if len(raw) > 200 else raw}"
+            )
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw,
                 context="security_review_analysis_result",
@@ -699,7 +763,8 @@ class LLMService:
             
             logger.info(f"Security analysis completed", {
                 'finding_count': len(findings),
-                'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown',
+                'model': model_name,
+                'tokens_used': getattr(getattr(response, 'usage', None), 'total_tokens', 'unknown'),
                 'has_document_summary': bool(doc_summary)
             })
             

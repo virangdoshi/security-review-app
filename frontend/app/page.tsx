@@ -17,6 +17,7 @@ import Header from '@/components/Header'
 import SidebarNavigation from '@/components/SidebarNavigation'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import { apiClient } from '@/lib/apiClient'
+import { getRelativeTime } from '@/lib/dateUtils'
 import Link from 'next/link'
 
 // ---------- Types ----------
@@ -24,6 +25,7 @@ import Link from 'next/link'
 type Finding = { severity?: string }
 type Analysis = {
   id?: string
+  analysis_id?: string
   document_id?: string
   filename?: string
   document_title?: string
@@ -32,6 +34,11 @@ type Analysis = {
   findings?: Finding[]
   threats?: unknown[]
   overall_score?: number
+}
+
+function analysisHrefId(a: Analysis): string | null {
+  const id = (a.analysis_id || a.id || '').trim()
+  return id || null
 }
 
 type SevKey = 'critical' | 'high' | 'medium' | 'low'
@@ -321,11 +328,14 @@ export default function Home() {
                         const total = a.findings?.length ?? 0
                         const crit = a.findings?.filter((f) => f.severity === 'critical' || f.severity === 'high').length ?? 0
                         const score = typeof a.overall_score === 'number' ? a.overall_score : null
+                        const reviewId = analysisHrefId(a)
                         return (
                           <tr
-                            key={a.id || i}
-                            className="cursor-pointer"
-                            onClick={() => a.id && router.push(`/reviews/${a.id}`)}
+                            key={reviewId || i}
+                            className={reviewId ? 'cursor-pointer' : undefined}
+                            onClick={() =>
+                              reviewId && router.push(`/reviews/${reviewId}`)
+                            }
                           >
                             <td>
                               <div className="flex items-center gap-2">
@@ -358,7 +368,7 @@ export default function Home() {
                               )}
                             </td>
                             <td className="text-right text-fg-muted text-xs">
-                              {relativeTime(a.timestamp)}
+                              {a.timestamp ? getRelativeTime(String(a.timestamp)) : '—'}
                             </td>
                             <td className="text-right">
                               <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 text-fg-subtle" />
@@ -590,20 +600,4 @@ function scoreClass(score: number) {
   if (score >= 80) return 'text-[rgb(var(--ok))]'
   if (score >= 60) return 'text-[rgb(var(--warn))]'
   return 'text-[rgb(var(--bad))]'
-}
-
-function relativeTime(ts?: string | number | Date) {
-  if (!ts) return '—'
-  const date = new Date(ts)
-  const diff = Date.now() - date.getTime()
-  if (Number.isNaN(diff)) return '—'
-  const s = Math.round(diff / 1000)
-  if (s < 60)   return `${s}s ago`
-  const m = Math.round(s / 60)
-  if (m < 60)   return `${m}m ago`
-  const h = Math.round(m / 60)
-  if (h < 24)   return `${h}h ago`
-  const d = Math.round(h / 24)
-  if (d < 30)   return `${d}d ago`
-  return date.toLocaleDateString()
 }

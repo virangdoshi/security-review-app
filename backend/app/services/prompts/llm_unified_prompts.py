@@ -141,7 +141,7 @@ def prepare_security_analysis_user_prompt(content: str, components_text: str, co
 {context_text}
 
 ### TASK:
-Perform a comprehensive security review of this design document. Start with a detailed summary of the document, then identify ALL security risks with detailed explanations and recommendations. Provide a comprehensive set of findings (typically 10-25+ for a full document). List each finding separately; cover multiple OWASP categories.
+Perform a comprehensive security review of this design document. Start with a detailed summary of the document, then identify ALL security risks with detailed explanations and recommendations. Provide a comprehensive set of findings (typically 10-25+ for a full document). List each finding separately; cover multiple OWASP categories. Respond with valid JSON only.
 """
 
 
@@ -914,6 +914,7 @@ if not user_data:
 - Use clear, implementation-level details so that an engineer can apply the fix without needing to guess what you mean.
 
 ### OUTPUT SCHEMA:
+Respond with valid JSON only (a single JSON object) matching this schema:
 {
   "document_summary": {
     "purpose": "System purpose and business context",
