@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from typing import List, Literal
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -93,7 +93,7 @@ class Settings(BaseSettings):
 
     @field_validator("max_file_size", mode="before")
     @classmethod
-    def _parse_size(cls, v):  # noqa: ANN001
+    def _parse_size(cls, v):
         if isinstance(v, int):
             return v
         if v is None or v == "":
@@ -120,7 +120,7 @@ class Settings(BaseSettings):
         mode="before",
     )
     @classmethod
-    def _parse_bool(cls, v):  # noqa: ANN001
+    def _parse_bool(cls, v):
         if isinstance(v, bool):
             return v
         if v is None:
@@ -128,11 +128,11 @@ class Settings(BaseSettings):
         return str(v).lower() in ("1", "true", "yes", "on")
 
     @property
-    def cors_origins(self) -> List[str]:
+    def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
 
     @property
-    def host_list(self) -> List[str]:
+    def host_list(self) -> list[str]:
         hosts = [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
         if self.trusted_host_allow_all:
             return hosts + ["*"]
