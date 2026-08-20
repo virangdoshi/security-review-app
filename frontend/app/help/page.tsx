@@ -52,7 +52,7 @@ const helpCategories: HelpCategory[] = [
       { title: 'Security analysis',     description: 'Threat modeling + findings',      action: '/documents' },
       { title: 'AI assistant',          description: 'Embedded chat + full page',       action: '/managed-chat' },
       { title: 'Document search',       description: 'Search analyzed documents',       action: '/documents' },
-      { title: 'Integration setup',     description: 'Confluence, Notion, SharePoint', action: '/integrations' },
+      { title: 'Integration setup',     description: 'Confluence, Notion', action: '/integrations' },
       { title: 'Custom knowledge',      description: 'Add your own standards',          action: '/settings' },
     ],
   },
@@ -62,7 +62,7 @@ const helpCategories: HelpCategory[] = [
     description: 'Guides and references',
     icon: DocumentTextIcon,
     items: [
-      { title: 'User guide',               description: 'Complete product manual',         action: '/docs/USER_GUIDE.md' },
+      { title: 'Usage guide',               description: 'Complete product manual',         action: '/docs/USAGE_GUIDE.md' },
       { title: 'API reference',            description: 'REST API for developers',         action: '/docs/API_REFERENCE.md' },
       { title: 'Security analysis guide',  description: 'How the analysis works',          action: '/docs/SECURITY_ANALYSIS_GUIDE.md' },
       { title: 'Integration guides',       description: 'Setup guides for integrations',   action: '/docs/KNOWLEDGE_BASE_SETUP.md' },
@@ -84,7 +84,7 @@ const helpCategories: HelpCategory[] = [
 
 const quickActions = [
   { title: 'New security review', description: 'Analyze a document',            action: '/documents',       icon: ShieldCheckIcon },
-  { title: 'User guide',          description: 'Read the documentation',         action: '/docs/USER_GUIDE.md', icon: BookOpenIcon },
+  { title: 'Usage guide',          description: 'Read the documentation',         action: '/docs/USAGE_GUIDE.md', icon: BookOpenIcon },
   { title: 'AI assistant',        description: 'Open the chat assistant',        action: '/managed-chat',    icon: ChatBubbleLeftRightIcon },
   { title: 'Settings',            description: 'Manage preferences',             action: '/settings',        icon: Cog6ToothIcon },
 ]

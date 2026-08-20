@@ -129,14 +129,17 @@ def capture_raw_output(
 
 class LLMService:
     def __init__(self, user_openai_key: Optional[str] = None, user_anthropic_key: Optional[str] = None, user_gemini_key: Optional[str] = None, moderation_policy: Optional[ModerationPolicy] = None):
+        from app.config import get_settings
+
+        _s = get_settings()
         # Check database first for OpenAI key
         db_openai_key = self._get_openai_key_from_database()
-        env_openai_key = os.getenv("OPENAI_API_KEY")
+        env_openai_key = _s.openai_api_key or os.getenv("OPENAI_API_KEY")
         
         # Priority: user key > database > environment
         openai_key = user_openai_key or db_openai_key or env_openai_key
-        anthropic_key = user_anthropic_key or os.getenv("ANTHROPIC_API_KEY")
-        gemini_key = user_gemini_key or os.getenv("GEMINI_API_KEY")
+        anthropic_key = user_anthropic_key or _s.anthropic_api_key or os.getenv("ANTHROPIC_API_KEY")
+        gemini_key = user_gemini_key or _s.gemini_api_key or os.getenv("GEMINI_API_KEY")
         
         # Track credential source for logging
         if openai_key:
@@ -165,7 +168,7 @@ class LLMService:
         else:
             self._gemini_key_source = None
         
-        self.default_provider = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
+        self.default_provider = _s.default_llm_provider or os.getenv("DEFAULT_LLM_PROVIDER", "openai")
         self.default_model = os.getenv("DEFAULT_LLM_MODEL", "gpt-5.1")
         
         # Initialize every provider for which we have a key (so UI/DB provider choice works)

@@ -96,7 +96,7 @@ class IndexingService:
             for row in legacy:
                 name = row["integration_name"]
                 it = (row.get("integration_type") or "").lower()
-                if it == "openai" or it not in ("confluence", "notion", "sharepoint"):
+                if it == "openai" or it not in ("confluence", "notion"):
                     continue
                 if parse_scoped_integration_name(name):
                     continue
@@ -165,11 +165,6 @@ class IndexingService:
                         elif integration_type == 'notion':
                             from app.services.knowledge_integrations import NotionIntegration
                             integration_obj = NotionIntegration()
-                            await integration_obj.authenticate(credentials)
-                            await manager.add_integration(integration_name, integration_obj)
-                        elif integration_type == 'sharepoint':
-                            from app.services.knowledge_integrations import SharePointIntegration
-                            integration_obj = SharePointIntegration(credentials.get('site_url', ''))
                             await integration_obj.authenticate(credentials)
                             await manager.add_integration(integration_name, integration_obj)
                         else:

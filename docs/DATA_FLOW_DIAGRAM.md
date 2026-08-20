@@ -57,7 +57,6 @@ graph TB
         Pinecone[Pinecone Vector DB]
         Confluence[Confluence API]
         Notion[Notion API]
-        SharePoint[SharePoint API]
         Jira[Jira API]
     end
 
@@ -126,7 +125,6 @@ graph TB
     VectorService --> Pinecone
     IntegrationManager --> Confluence
     IntegrationManager --> Notion
-    IntegrationManager --> SharePoint
     IntegrationManager --> Jira
 
     %% Database Connections
@@ -155,7 +153,7 @@ graph TB
     class Gateway,Auth,RateLimit,Logging,Security api
     class AnalysisRouter,ChatRouter,DocsRouter,KnowledgeRouter,IntegrationsRouter,SettingsRouter,ExportRouter api
     class AnalysisService,LLMService,VectorService,KnowledgeService,DocumentService,IntegrationManager,PIIService,ModerationService,CustomKnowledgeService service
-    class OpenAI,Anthropic,Pinecone,Confluence,Notion,SharePoint,Jira external
+    class OpenAI,Anthropic,Pinecone,Confluence,Notion,Jira external
     class MainDB,ConnectionPool,SessionManager database
 ```
 

@@ -20,15 +20,7 @@
 
 ### Quick Setup Options
 
-#### Option 1: Mock Mode (Fastest - No APIs Required)
-```bash
-./start-mock.sh
-```
-- Perfect for exploring the UI and functionality
-- No API keys or backend services needed
-- Simulated data for demonstration
-
-#### Option 2: Full Docker Setup
+#### Option 1: Docker Compose
 ```bash
 ./start.sh
 ```
@@ -36,7 +28,7 @@
 - All services included (backend, frontend, database, vector DB)
 - Requires API keys configuration
 
-#### Option 3: Manual Development Setup
+#### Option 2: Manual Development Setup
 ```bash
 # Backend
 cd backend
@@ -189,77 +181,6 @@ Each finding includes:
 - Block content parsing
 - Relation and rollup support
 
-#### SharePoint Integration
-**Setup Requirements**:
-- Azure AD app registration
-- SharePoint API permissions
-- Tenant ID and credentials
-
-**Connection Steps**:
-1. Register app in Azure AD
-2. Configure SharePoint permissions
-3. In app: Select "SharePoint" → Enter credentials → Connect
-
-**Features**:
-- Site and document library access
-- File metadata extraction
-- Version control support
-- Permission-aware access
-
-### Document Classification
-
-The system automatically classifies documents into:
-
-**PRDs (Product Requirements Documents)**:
-- Keywords: requirements, specifications, user stories
-- Priority: High (10/10 security relevance)
-- Use Case: Business requirements analysis
-
-**Design Documents**:
-- Keywords: design, architecture, technical specification
-- Priority: High (9/10 security relevance)
-- Use Case: Technical design validation
-
-**Architecture Diagrams**:
-- Keywords: architecture, infrastructure, deployment
-- Priority: High (8/10 security relevance)
-- Use Case: Infrastructure security review
-
-**Technical Specifications**:
-- Keywords: API, interface, implementation
-- Priority: Medium-High (7/10 security relevance)
-- Use Case: Implementation security checks
-
-**Security Policies**:
-- Keywords: security, policy, control, guideline
-- Priority: Highest (10/10 security relevance)
-- Use Case: Policy compliance verification
-
-**Compliance Documents**:
-- Keywords: compliance, regulation, audit, standard
-- Priority: High (9/10 security relevance)
-- Use Case: Regulatory compliance
-
-### Advanced Search Features
-
-**Search Filters**:
-- **Document Type**: Filter by classification (PRD, Design, etc.)
-- **Security Relevance**: Only show security-relevant documents
-- **Source Platform**: Search specific integrations
-- **Date Range**: Filter by last modified date
-- **Tags**: Filter by extracted tags
-
-**Search Operators**:
-- Exact phrases: `"security policy"`
-- Wildcards: `auth*` (matches authentication, authorization)
-- Exclusions: `design -security` (design docs without security)
-
-**Search Results Display**:
-- Document type badges with color coding
-- Security relevance score (0-10 visual indicator)
-- Component and technology tags
-- Compliance standard indicators
-- Direct links to source documents
 
 ## 🤖 Security Analysis Features
 
@@ -530,7 +451,7 @@ The system automatically classifies documents into:
 - **Check**: Vector database connection, document content readability
 
 **Knowledge Base Connection**:
-- **Issue**: Cannot connect to Confluence/Notion/SharePoint
+- **Issue**: Cannot connect to Confluence/Notion
 - **Solution**: Verify credentials, check API permissions
 - **Check**: Network connectivity, service availability
 

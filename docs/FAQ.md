@@ -3,10 +3,10 @@
 ## 🚀 Getting Started
 
 ### Q: What's the fastest way to try the system?
-**A:** Use Mock Mode! Run `./start-mock.sh` and toggle "🎭 Mock Mode" in the UI. No API keys or setup required.
+**A:** Run `./start.sh` from the repository root after copying `.env.example` to `.env` and adding at least one LLM API key. See the [Quick Start Guide](QUICK_START.md).
 
 ### Q: Do I need all the API keys to start?
-**A:** For Mock Mode, no. For real analysis, you need at least one LLM provider (OpenAI OR Anthropic) and Pinecone for vector search.
+**A:** No. For real analysis you need at least one LLM provider (OpenAI, Anthropic, or Gemini). Pinecone and integrations are optional for many flows.
 
 ### Q: Can I run this without Docker?
 **A:** Yes! Use the manual setup option. See the [Quick Start Guide](QUICK_START.md) for detailed instructions.
@@ -50,7 +50,7 @@
 ## 🔍 Knowledge Base Integration
 
 ### Q: Which knowledge bases are supported?
-**A:** Confluence, Notion, and SharePoint. Each requires specific setup - see the [Knowledge Base Setup Guide](KNOWLEDGE_BASE_SETUP.md).
+**A:** Confluence and Notion. Each requires specific setup - see the [Knowledge Base Setup Guide](KNOWLEDGE_BASE_SETUP.md).
 
 ### Q: Do I need all three integrations?
 **A:** No. Use whatever your team uses. Even one integration significantly enhances analysis quality.
@@ -64,7 +64,7 @@
 - Secure token management
 
 ### Q: Can I connect multiple instances of the same platform?
-**A:** Yes! You can connect multiple Confluence spaces, Notion workspaces, or SharePoint sites.
+**A:** Yes! You can connect multiple Confluence spaces or Notion workspaces.
 
 ### Q: How often is knowledge base content updated?
 **A:** Content is fetched in real-time during searches. No caching of sensitive content.
@@ -89,7 +89,7 @@
 - **P3 (Low)**: Best practice improvements, low risk
 
 ### Q: Can I customize the analysis rules?
-**A:** Yes! You can create custom rules and policies. See the [Custom Rules Guide](CUSTOM_RULES.md).
+**A:** Yes! You can create custom rules and policies. See the [Usage Guide](USAGE_GUIDE.md) and [Custom Knowledge Guide](CUSTOM_KNOWLEDGE_GUIDE.md).
 
 ### Q: How are components identified?
 **A:** Using pattern matching and NLP to detect:
@@ -311,7 +311,7 @@
 ### Q: Where can I learn more about security analysis?
 **A**: Resources:
 - [Security Analysis Guide](SECURITY_ANALYSIS_GUIDE.md)
-- [Best Practices Guide](BEST_PRACTICES.md)
+- [Usage Guide](USAGE_GUIDE.md)
 - OWASP documentation
 - NIST Cybersecurity Framework
 - Industry-specific security guidelines

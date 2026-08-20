@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SECRET_KEY: "ci-test-secret-key-must-be-at-least-32-chars-long"
+      DATABASE_URL: "sqlite:///./ci_test.db"
+      ENVIRONMENT: test
+      SKIP_STARTUP_INDEXING: "true"
+      APPLY_LEGACY_SCHEMA_ALTERS: "true"
+      JWT_ISSUER: security-review-app
+      JWT_AUDIENCE: security-review-app
+      FERNET_KEY: "alJZ5w8iWUWWP5aCYUzyZOGuMjucD1-SNKkKcXweGIA="
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-test.txt
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r requirements-test.txt
+          pip install ruff
+      - name: Ruff check (selected paths)
+        run: ruff check app/config.py app/http_client.py app/upload_validation.py app/prometheus_metrics.py app/services/analysis_runner.py --ignore E501
+      - name: Unit tests (core hardening)
+        run: |
+          PYTHONPATH=. pytest \
+            tests/unit/test_auth_real.py \
+            tests/unit/test_analysis_tenancy.py \
+            tests/unit/test_security.py \
+            tests/unit/test_auth_fix_verification.py \
+            tests/unit/test_auth_rate_limit.py \
+            -q --tb=short
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Lint
+        run: npm run lint --if-present
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NODE_ENV: production
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pip-audit
+        working-directory: backend
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt || true

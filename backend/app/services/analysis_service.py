@@ -2351,6 +2351,8 @@ class AnalysisService:
                 existing.summary = analysis.summary or {}
                 existing.confidence_score = analysis.confidence_score
                 existing.analysis_metadata = meta
+                if getattr(self, "user_id", None):
+                    existing.user_id = self.user_id
                 if (analysis.status or "").lower() in {"completed", "failed"}:
                     existing.completed_at = datetime.utcnow()
                 
@@ -2372,6 +2374,7 @@ class AnalysisService:
                     summary=analysis.summary or {},
                     confidence_score=analysis.confidence_score,
                     analysis_metadata=meta,
+                    user_id=self.user_id,
                     completed_at=datetime.utcnow() if (analysis.status or "").lower() in {"completed", "failed"} else None
                 )
                 self.db.add(db_analysis)
@@ -2476,9 +2479,12 @@ class AnalysisService:
             raise
 
     async def get_analysis(self, analysis_id: str) -> Optional[AnalysisResponse]:
-        """Get analysis by ID"""
+        """Get analysis by ID (scoped to this service's user when set)."""
         # Get analysis from SQL (AnalysisTable is still the primary store for analyses)
-        db_analysis = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        q = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id)
+        if self.user_id and self.user_id != "default":
+            q = q.filter(AnalysisTable.user_id == self.user_id)
+        db_analysis = q.first()
         
         if not db_analysis:
             return None
@@ -2645,25 +2651,30 @@ class AnalysisService:
         }
 
     async def get_analyses_count(self) -> int:
-        """Get total count of all analyses"""
+        """Get total count of analyses owned by this service's user (or all if default/super)."""
         try:
             from app.database import AnalysisTable
-            
-            # Use efficient count query
-            count = self.db.query(AnalysisTable).count()
-            return count
-            
+
+            q = self.db.query(AnalysisTable)
+            if self.user_id and self.user_id != "default":
+                q = q.filter(AnalysisTable.user_id == self.user_id)
+            return q.count()
+
         except Exception as e:
             self._logger.error(f"Failed to get analyses count: {e}")
             return 0
 
     async def list_analyses(self, skip: int = 0, limit: int = 50) -> List[AnalysisResponse]:
-        """List all analyses. Titles from analysis_metadata; resolve missing in parallel and cache."""
-        db_analyses = (self.db.query(AnalysisTable)
-                      .order_by(AnalysisTable.timestamp.desc())  # Uses idx_analyses_timestamp_desc
-                      .offset(skip)
-                      .limit(limit)
-                      .all())
+        """List analyses for this user. Titles from analysis_metadata; resolve missing in parallel and cache."""
+        q = self.db.query(AnalysisTable)
+        if self.user_id and self.user_id != "default":
+            q = q.filter(AnalysisTable.user_id == self.user_id)
+        db_analyses = (
+            q.order_by(AnalysisTable.timestamp.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
 
         # Resolve document_title for each row (from cache or generic)
         title_by_idx: Dict[int, str] = {}
@@ -2787,9 +2798,10 @@ class AnalysisService:
 
     async def delete_analysis(self, analysis_id: str) -> bool:
         """Delete an analysis from SQL and from Pinecone analyses index."""
-        db_analysis = self.db.query(AnalysisTable).filter(
-            AnalysisTable.id == analysis_id
-        ).first()
+        q = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id)
+        if self.user_id and self.user_id != "default":
+            q = q.filter(AnalysisTable.user_id == self.user_id)
+        db_analysis = q.first()
         
         if not db_analysis:
             return False
