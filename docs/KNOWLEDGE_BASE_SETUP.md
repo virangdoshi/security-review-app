@@ -2,7 +2,7 @@
 
 ## 📋 Overview
 
-The Security Design Review Assistant integrates with your company's internal integrations to provide context-aware security analysis. This guide covers setup for Confluence, Notion, and SharePoint integrations.
+The Security Design Review Assistant integrates with your company's internal integrations to provide context-aware security analysis. This guide covers setup for Confluence and Notion integrations.
 
 ## 🔗 Supported Platforms
 
@@ -10,7 +10,6 @@ The Security Design Review Assistant integrates with your company's internal int
 |----------|----------|------------------|----------|
 | **Confluence** | Technical documentation, policies, meeting notes | Medium | Page content, comments, attachments, version history |
 | **Notion** | Product specs, design docs, team wikis | Easy | Databases, pages, properties, relations |
-| **SharePoint** | Enterprise documents, compliance files | Hard | File libraries, metadata, permissions, version control |
 
 ## 🛠️ Confluence Integration
 
@@ -131,80 +130,6 @@ The Security Design Review Assistant integrates with your company's internal int
 - Tag and category matching
 - Date-based queries
 
-## 🏢 SharePoint Integration
-
-### Prerequisites
-- Azure AD admin access
-- SharePoint site access
-- App registration permissions
-
-### Step 1: Register Azure AD Application
-
-1. **Go to Azure Portal**: https://portal.azure.com
-2. **Navigate to Azure Active Directory**
-3. **App Registrations** → "New registration"
-4. **Configure Application**:
-   - Name: "Security Review Assistant"
-   - Supported account types: "Accounts in this organizational directory only"
-   - Redirect URI: Web (optional for this integration)
-
-### Step 2: Configure API Permissions
-
-1. **API Permissions** → "Add a permission"
-2. **Select Microsoft Graph**
-3. **Application Permissions**:
-   - `Sites.Read.All` - Read site collections
-   - `Sites.Selected` - Access specific sites (recommended)
-   - `User.Read.All` - Read user information (optional)
-
-4. **Grant Admin Consent**:
-   - Click "Grant admin consent for [Your Organization]"
-   - Wait for consent to be granted
-
-### Step 3: Create Client Secret
-
-1. **Certificates & secrets** → "New client secret"
-2. **Description**: "Security Review Assistant secret"
-3. **Duration**: Choose appropriate expiration
-4. **Copy Secret Value**: Store securely (won't be shown again)
-
-### Step 4: Configure Integration
-
-1. **Find Required Information**:
-   - Tenant ID: Azure AD → Overview → Tenant ID
-   - Client ID: App registration → Overview → Application ID
-   - Client Secret: From step 3
-   - Site URL: SharePoint site URL (e.g., https://company.sharepoint.com/sites/security)
-
-2. **In Application**: Integrations → "Add Integration" → "SharePoint"
-3. **Enter Configuration**:
-   ```
-   Site URL: https://your-company.sharepoint.com
-   Client ID: your-app-client-id
-   Client Secret: your-client-secret
-   Tenant ID: your-azure-tenant-id
-   ```
-4. **Click "Connect"**
-
-### Advanced SharePoint Features
-
-**Site Collection Access**:
-- Multiple site support
-- Subsite traversal
-- Permission-aware access
-- Site template recognition
-
-**Document Library Integration**:
-- File metadata extraction
-- Version history access
-- Content indexing
-- Check-in/check-out status
-
-**Search Capabilities**:
-- Microsoft Graph Search API
-- SharePoint Search REST API
-- Managed property filtering
-- Refinement and faceting
 
 ## 🔍 Document Classification System
 
@@ -333,13 +258,6 @@ Check: Token expiration, user permissions
 Error: "Integration not found"
 Solution: Verify integration token
 Check: Page sharing permissions, integration status
-```
-
-**SharePoint**:
-```
-Error: "Access denied"
-Solution: Verify app permissions and consent
-Check: Tenant ID, client secret, site permissions
 ```
 
 ### Search Issues

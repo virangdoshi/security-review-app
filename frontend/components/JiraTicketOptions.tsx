@@ -7,6 +7,7 @@ import {
   ExclamationTriangleIcon,
 } from '@heroicons/react/24/outline'
 import { Analysis } from '@/types'
+import { apiClient } from '@/lib/apiClient'
 
 interface JiraTicketOptionsProps {
   analysis: Analysis
@@ -57,9 +58,7 @@ export default function JiraTicketOptions({
 
   const loadProjects = async () => {
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/jira/jira-projects`
-      )
+      const response = await apiClient('/api/jira/jira-projects')
       if (response.ok) {
         const data = await response.json()
         setProjects(data.projects || [])
@@ -95,14 +94,10 @@ export default function JiraTicketOptions({
             .filter((l) => l) || undefined,
       }
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/jira/create-jira-tickets`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(ticketRequest),
-        }
-      )
+      const response = await apiClient('/api/jira/create-jira-tickets', {
+        method: 'POST',
+        body: JSON.stringify(ticketRequest),
+      })
 
       if (!response.ok) {
         throw new Error(`Ticket creation failed: ${response.statusText}`)

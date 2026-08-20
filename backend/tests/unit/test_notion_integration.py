@@ -1,0 +1,244 @@
+"""Unit tests for Notion integration helpers and URL parsing."""
+
+from __future__ import annotations
+
+import re
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+
+def _parse_notion_page_id(path: str) -> str | None:
+    m = re.search(
+        r"([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+        path,
+    )
+    if not m:
+        return None
+    raw = m.group(1).replace("-", "")
+    return f"{raw[0:8]}-{raw[8:12]}-{raw[12:16]}-{raw[16:20]}-{raw[20:32]}"
+
+
+class TestNotionUrlParse:
+    def test_parses_dashed_id(self):
+        path = "/Workspace/Page-Title-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        assert _parse_notion_page_id(path) == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    def test_parses_undashed_id(self):
+        path = "/Workspace/Page-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        pid = _parse_notion_page_id(path)
+        assert pid is not None
+        assert pid.replace("-", "") == "a" * 32
+
+    def test_rejects_missing_id(self):
+        assert _parse_notion_page_id("/Workspace/NoIdHere") is None
+
+
+class TestNotionBlockToText:
+    def test_paragraph_and_heading(self):
+        from app.services.knowledge_integrations import NotionIntegration
+
+        n = NotionIntegration()
+        para = {
+            "type": "paragraph",
+            "paragraph": {
+                "rich_text": [{"plain_text": "Hello "}, {"plain_text": "world"}]
+            },
+        }
+        assert n._block_to_text(para) == "Hello world"
+        h1 = {
+            "type": "heading_1",
+            "heading_1": {"rich_text": [{"plain_text": "Title"}]},
+        }
+        assert n._block_to_text(h1) == "Title"
+
+    def test_todo_checked(self):
+        from app.services.knowledge_integrations import NotionIntegration
+
+        n = NotionIntegration()
+        block = {
+            "type": "to_do",
+            "to_do": {
+                "checked": True,
+                "rich_text": [{"plain_text": "Done"}],
+            },
+        }
+        assert n._block_to_text(block) == "[x] Done"
+
+
+@pytest.mark.asyncio
+async def test_fetch_blocks_recursive_paginates():
+    from app.services.knowledge_integrations import NotionIntegration
+
+    n = NotionIntegration()
+    n.session = MagicMock()
+
+    page1 = {
+        "results": [
+            {
+                "id": "b1",
+                "type": "paragraph",
+                "has_children": False,
+                "paragraph": {"rich_text": [{"plain_text": "Line1"}]},
+            }
+        ],
+        "has_more": False,
+        "next_cursor": None,
+    }
+
+    class _Resp:
+        status = 200
+
+        async def json(self):
+            return page1
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    n.session.get = MagicMock(return_value=_Resp())
+    text = await n._fetch_blocks_recursive("page-id")
+    assert "Line1" in text
+
+
+@pytest.mark.asyncio
+async def test_authenticate_requires_api_key():
+    from app.services.knowledge_integrations import NotionIntegration
+
+    n = NotionIntegration()
+    ok = await n.authenticate({})
+    assert ok is False
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_posts_search_for_databases():
+    from app.services.knowledge_integrations import NotionIntegration
+
+    n = NotionIntegration()
+    n.session = MagicMock()
+
+    payload = {
+        "results": [
+            {
+                "object": "database",
+                "id": "db-1",
+                "title": [{"plain_text": "Security Docs"}],
+            }
+        ],
+        "has_more": False,
+    }
+
+    class _Resp:
+        status = 200
+
+        async def json(self):
+            return payload
+
+        async def text(self):
+            return ""
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    n.session.post = MagicMock(return_value=_Resp())
+    spaces = await n.list_spaces()
+    assert len(spaces) == 1
+    assert spaces[0]["id"] == "db-1"
+    assert spaces[0]["name"] == "Security Docs"
+    assert spaces[0]["key"] == "db-1"
+    # Must use POST /v1/search (not GET)
+    assert n.session.post.called
+    args, kwargs = n.session.post.call_args
+    assert "https://api.notion.com/v1/search" in args[0]
+    assert kwargs["json"]["filter"]["value"] == "database"
+
+
+@pytest.mark.asyncio
+async def test_search_respects_selected_databases_filter():
+    from app.services.knowledge_integrations import NotionIntegration
+
+    n = NotionIntegration()
+    n.session = MagicMock()
+    n.selected_databases = ["allowed-db"]
+
+    search_payload = {
+        "results": [
+            {
+                "object": "page",
+                "id": "page-skip",
+                "url": "https://notion.so/skip",
+                "last_edited_time": "2024-01-01T00:00:00.000Z",
+                "created_time": "2024-01-01T00:00:00.000Z",
+                "parent": {"database_id": "other-db"},
+                "properties": {
+                    "title": {"title": [{"plain_text": "Skip Me"}]}
+                },
+            },
+            {
+                "object": "page",
+                "id": "page-keep",
+                "url": "https://notion.so/keep",
+                "last_edited_time": "2024-01-01T00:00:00.000Z",
+                "created_time": "2024-01-01T00:00:00.000Z",
+                "parent": {"database_id": "allowed-db"},
+                "properties": {
+                    "title": {"title": [{"plain_text": "Keep Me"}]}
+                },
+            },
+        ],
+        "has_more": False,
+    }
+
+    class _SearchResp:
+        status = 200
+
+        async def json(self):
+            return search_payload
+
+        async def text(self):
+            return ""
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _BlocksResp:
+        status = 200
+
+        async def json(self):
+            return {
+                "results": [
+                    {
+                        "id": "b1",
+                        "type": "paragraph",
+                        "has_children": False,
+                        "paragraph": {
+                            "rich_text": [{"plain_text": "Real body text"}]
+                        },
+                    }
+                ],
+                "has_more": False,
+            }
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    n.session.post = MagicMock(return_value=_SearchResp())
+    n.session.get = MagicMock(return_value=_BlocksResp())
+
+    docs = await n.search_documents("", limit=10)
+    assert len(docs) == 1
+    assert docs[0].id == "page-keep"
+    assert "Real body text" in docs[0].content

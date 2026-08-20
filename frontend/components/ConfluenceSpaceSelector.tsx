@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { getAuthHeadersAsync } from '../lib/authHeaders'
-import { apiUrl } from '../lib/apiBase'
+import { apiClient } from '../lib/apiClient'
 
 interface Space {
   key: string
@@ -36,16 +35,21 @@ const ConfluenceSpaceSelector: React.FC<ConfluenceSpaceSelectorProps> = ({
     setLoading(true)
     setError('')
     try {
-      const response = await fetch(
-        apiUrl(`/api/integrations/${integrationName}/spaces`),
-        { headers: await getAuthHeadersAsync() }
+      const response = await apiClient(
+        `/api/integrations/${integrationName}/spaces`
       )
       const data = await response.json()
 
       if (response.ok) {
-        setSpaces(data.spaces || [])
+        setSpaces(
+          (data.spaces || []).map((s: Space & { id?: string }) => ({
+            ...s,
+            key: s.key || s.id || '',
+            status: s.status || 'current',
+          }))
+        )
       } else {
-        setError(data.error || 'Failed to fetch spaces')
+        setError(data.detail || data.error || 'Failed to fetch spaces')
       }
     } catch (err) {
       setError('Network error while fetching spaces')
@@ -69,7 +73,7 @@ const ConfluenceSpaceSelector: React.FC<ConfluenceSpaceSelectorProps> = ({
   return (
     <div className="panel">
       <div className="panel-header">
-        <span>Select Confluence space</span>
+        <span>Select space or database</span>
       </div>
       <div className="p-4 space-y-3">
         {loading && (

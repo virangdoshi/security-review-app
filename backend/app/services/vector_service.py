@@ -251,41 +251,14 @@ class VectorService:
         return False
     
     def _init_image_processor(self):
-        """Initialize image processor if dependencies are available"""
-        try:
-            # Try to import ConfluenceImageProcessor
-            pass
-
-            # We'll initialize it lazily when needed, as it requires confluence_client and pinecone_index
-            self.image_processor_available = True
-            logger.info("Image processor available for security review")
-            
-        except ImportError as e:
-            self.image_processor_available = False
-            logger.warning(f"Image processor not available: {e}")
-        except Exception as e:
-            self.image_processor_available = False
-            logger.error(f"Failed to initialize image processor: {e}")
+        """Image processor module was removed; keep availability honest."""
+        self.image_processor_available = False
+        self.image_processor = None
+        logger.info("Image processor disabled (ConfluenceImageProcessor not shipped)")
 
     def _get_image_processor(self, confluence_client=None, pinecone_index=None):
-        """Get or create image processor instance"""
-        if not self.image_processor_available:
-            return None
-            
-        if self.image_processor is None and confluence_client and pinecone_index:
-            try:
-                from app.services.confluence_image_processor import ConfluenceImageProcessor
-                self.image_processor = ConfluenceImageProcessor(confluence_client, pinecone_index)
-                logger.info("Image processor initialized for security review")
-            except ImportError:
-                logger.warning("ConfluenceImageProcessor not available - image processing disabled")
-                self.image_processor_available = False
-                return None
-            except Exception as e:
-                logger.error(f"Failed to create image processor: {e}")
-                return None
-                
-        return self.image_processor
+        """Image processing is not available in this build."""
+        return None
 
     async def process_images_from_content(self, content: str, document_id: str, confluence_client=None, pinecone_index=None) -> Dict[str, Any]:
         """Process images from document content for security analysis"""

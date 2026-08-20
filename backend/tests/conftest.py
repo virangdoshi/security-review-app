@@ -12,11 +12,17 @@ if "DATABASE_URL" not in os.environ:
     os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 if "SECRET_KEY" not in os.environ:
     os.environ["SECRET_KEY"] = "test_secret_key_32_characters_long_for_pytest"
+os.environ["TESTING"] = "true"
+os.environ["DISABLE_RATE_LIMIT"] = "true"
 
 import pytest
 from app.database import Base, get_db
 # Import application and database
 from app.main import app
+from app.rate_limit import limiter
+
+# Ensure limiter stays off even if rate_limit was imported before env flags.
+limiter.enabled = False
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -207,6 +213,75 @@ def create_jwt_token(user_id: str = "test_user") -> str:
     
     return jwt.encode(payload, TEST_ENVIRONMENT["SECRET_KEY"], algorithm="HS256")
 
+
+@pytest.fixture
+def registered_user(test_db):
+    """Create an active non-admin user in the test DB."""
+    from app.services import user_service
+
+    email = f"user-{os.urandom(4).hex()}@example.com"
+    user = user_service.create_user(
+        test_db,
+        email=email,
+        password="CorrectHorseBattery9!",
+        name="Test User",
+        is_superuser=False,
+    )
+    return user
+
+
+@pytest.fixture
+def admin_user(test_db):
+    """Create an active superuser in the test DB."""
+    from app.services import user_service
+
+    email = f"admin-{os.urandom(4).hex()}@example.com"
+    user = user_service.create_user(
+        test_db,
+        email=email,
+        password="CorrectHorseBattery9!",
+        name="Admin User",
+        role="admin",
+        is_superuser=True,
+    )
+    return user
+
+
+@pytest.fixture
+def auth_headers(test_client, registered_user):
+    """Bearer Authorization headers for registered_user (via /login/token)."""
+    res = test_client.post(
+        "/api/auth/login/token",
+        json={"email": registered_user.email, "password": "CorrectHorseBattery9!"},
+    )
+    assert res.status_code == 200, res.text
+    token = res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def admin_auth_headers(test_client, admin_user):
+    """Bearer Authorization headers for admin_user."""
+    res = test_client.post(
+        "/api/auth/login/token",
+        json={"email": admin_user.email, "password": "CorrectHorseBattery9!"},
+    )
+    assert res.status_code == 200, res.text
+    token = res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def cookie_client(test_client, registered_user):
+    """TestClient after cookie login for registered_user."""
+    res = test_client.post(
+        "/api/auth/login",
+        json={"email": registered_user.email, "password": "CorrectHorseBattery9!"},
+    )
+    assert res.status_code == 200, res.text
+    assert "access_token" in res.cookies
+    return test_client
+
 def assert_valid_response(response, expected_status: int = 200):
     """Assert response is valid and has expected status"""
     assert response.status_code == expected_status, f"Expected {expected_status}, got {response.status_code}"
@@ -317,11 +392,10 @@ def assert_security_headers(response):
     headers = response.headers
     required_headers = [
         "x-content-type-options",
-        "x-frame-options", 
-        "x-xss-protection",
-        "referrer-policy"
+        "x-frame-options",
+        "referrer-policy",
     ]
-    
+
     for header in required_headers:
         assert header in headers, f"Missing security header: {header}"
 

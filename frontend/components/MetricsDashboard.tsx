@@ -8,6 +8,7 @@ import {
   ExclamationTriangleIcon,
   CalendarIcon,
 } from '@heroicons/react/24/outline'
+import { apiClient } from '@/lib/apiClient'
 
 interface MetricData {
   total_analyses: number
@@ -64,12 +65,8 @@ export default function MetricsDashboard() {
     setLoading(true)
     setError(null)
     try {
-      if (!process.env.NEXT_PUBLIC_API_URL) {
-        throw new Error('NEXT_PUBLIC_API_URL is not set')
-      }
-
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/metrics/metrics?time_range=${timeRange}`
+      const response = await apiClient(
+        `/api/metrics/metrics?time_range=${timeRange}`
       )
 
       if (response.ok) {

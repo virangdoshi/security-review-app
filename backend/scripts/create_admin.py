@@ -121,11 +121,12 @@ def main() -> int:
             return 2
 
         existing.password_hash = user_service.hash_password(password)
+        existing.token_version = int(getattr(existing, "token_version", 0) or 0) + 1
         existing.role = args.role
         existing.is_superuser = is_superuser
         existing.is_active = True
         db.commit()
-        print(f"Updated admin user id={existing.id} email={existing.email}")
+        print(f"Updated admin user id={existing.id} email={existing.email} (tokens revoked)")
         return 0
 
 

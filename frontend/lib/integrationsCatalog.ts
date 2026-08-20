@@ -7,13 +7,12 @@
  * separate user Jira connect flow in the API yet.
  */
 
-export const KNOWLEDGE_INTEGRATION_SLUGS = ['confluence', 'notion', 'sharepoint'] as const;
+export const KNOWLEDGE_INTEGRATION_SLUGS = ['confluence', 'notion'] as const;
 export type KnowledgeIntegrationSlug = (typeof KNOWLEDGE_INTEGRATION_SLUGS)[number];
 
 export const KNOWLEDGE_INTEGRATIONS: { id: KnowledgeIntegrationSlug; label: string }[] = [
   { id: 'confluence', label: 'Confluence' },
   { id: 'notion', label: 'Notion' },
-  { id: 'sharepoint', label: 'SharePoint' },
 ];
 
 export const LLM_API_KEY_PROVIDER_IDS = ['openai', 'anthropic', 'gemini'] as const;

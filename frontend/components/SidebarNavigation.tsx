@@ -89,13 +89,15 @@ export default function SidebarNavigation({ className = '' }: SidebarNavigationP
   }
 
   const Row = ({ item }: { item: NavItem }) => {
-    const isActive = activeItem === item.id
+    // Wait until navReady (via empty activeItem pre-mount) to avoid SSR/client mismatch.
+    const isActive = mounted && activeItem === item.id
     const Icon = item.icon
     return (
       <button
         onClick={() => handleNavigation(item.href)}
         className={`nav-item ${isActive ? 'is-active' : ''} ${isCollapsed ? 'justify-center !px-0' : ''}`}
         title={isCollapsed ? item.label : undefined}
+        suppressHydrationWarning
       >
         <Icon className="w-[18px] h-[18px] flex-shrink-0" />
         {!isCollapsed && (

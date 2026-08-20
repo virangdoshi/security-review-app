@@ -177,7 +177,8 @@ export TRACE_SECURITY_REVIEW=true
 ### Enable for Development
 ```bash
 # Run the helper script
-python enable_verbose_llm_logging.py
+# From the repository root
+python backend/scripts/enable_verbose_llm_logging.py
 
 # Or set manually
 export TRACE_LLM=true
