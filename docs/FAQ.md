@@ -204,7 +204,7 @@
 ## 🏢 Enterprise Features
 
 ### Q: Can I integrate with corporate SSO?
-**A:** Yes! The system supports SAML, OAuth, and OpenID Connect for enterprise authentication.
+**A:** Local auth is email/password JWT (HttpOnly cookie in the browser, Bearer for API clients). Enterprise SSO/OIDC is not in the current prod-ready v1 scope.
 
 ### Q: Can I deploy this in a VPC?
 **A:** Absolutely. The system is VPC-ready with no external dependencies except LLM providers.

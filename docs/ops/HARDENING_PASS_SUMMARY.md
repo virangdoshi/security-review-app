@@ -31,7 +31,7 @@
 Local status (2026-08-20):
 
 1. ~~Env keys~~ — `ENVIRONMENT`, `ALLOWED_ORIGINS`, `ALLOWED_HOSTS`, `JWT_*`, `ALLOW_SELF_REGISTRATION=false`, `FERNET_KEY` added to `.env` / `backend/.env`; root `SECRET_KEY` length fixed. Template updated in `.env.example`.
-2. ~~Alembic~~ — Postgres via `docker compose up -d db`; `alembic upgrade head` applied (`20260422_baseline`). Schema has `analyses.user_id` and `users.token_version`.
+2. ~~Alembic~~ — Postgres via `docker compose up -d db`; `alembic upgrade head` applied through `20260422_audit_logs` (includes `analyses.user_id`, `users.token_version`, `audit_logs`).
 3. ~~Admin~~ — Dev bootstrap admin ready (`email=admin`, superuser). Change password before any shared use.
 4. Keep `ALLOW_SELF_REGISTRATION=false` in prod-like env.
 5. Browsers: use Next.js on `:3000` (rewrite `/api/*` → backend already in `frontend/next.config.js`).
