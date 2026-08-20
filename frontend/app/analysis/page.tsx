@@ -34,7 +34,12 @@ export default function AnalysisPage() {
 
   const handleAnalysisCompleted = (analysis: Analysis) => {
     setCurrentAnalysis(analysis)
-    router.push('/managed-chat')
+    const id = analysis.analysis_id?.trim()
+    if (id) {
+      router.push(`/reviews/${id}`)
+      return
+    }
+    router.push('/reviews')
   }
 
   if (!mounted) return null

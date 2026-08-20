@@ -15,6 +15,7 @@ import JiraTicketOptions from './JiraTicketOptions'
 import ReportView from './ReportView'
 import EnhancedRawOutputViewer from './EnhancedRawOutputViewer'
 import { apiClient } from '@/lib/apiClient'
+import AnalysisStatusPanel, { AnalysisLiveStatus } from './AnalysisStatusPanel'
 
 interface AnalysisResultsProps {
   document: Document
@@ -35,6 +36,7 @@ export default function AnalysisResults({
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
+  const [liveStatus, setLiveStatus] = useState<AnalysisLiveStatus | null>(null)
   const [showExportOptions, setShowExportOptions] = useState(false)
   const [showConfluenceOptions, setShowConfluenceOptions] = useState(false)
   const [showJiraOptions, setShowJiraOptions] = useState(false)
@@ -44,6 +46,9 @@ export default function AnalysisResults({
   const isAnalyzingRef = useRef(false)
   const pollCleanupRef = useRef<(() => void) | null>(null)
   const onAnalysisCompletedRef = useRef(onAnalysisCompleted)
+  // Align with backend analysis timeout (5 min) + small buffer
+  const CLIENT_POLL_TIMEOUT_MS = 330_000
+  const MAX_TRANSIENT_POLL_FAILURES = 5
 
   useEffect(() => {
     onAnalysisCompletedRef.current = onAnalysisCompleted
@@ -61,53 +66,121 @@ export default function AnalysisResults({
   const scheduleStatusPolling = (analysisId: string) => {
     stopPolling()
     let pollCount = 0
-    const pollInterval = setInterval(async () => {
+    let transientFailures = 0
+    let inFlight = false
+    let stopped = false
+
+    const failRun = (message: string) => {
+      if (stopped) return
+      stopped = true
+      stopPolling()
+      setAnalysis(null)
+      setError(message)
+      setAnalyzing(false)
+    }
+
+    const pollOnce = async () => {
+      if (stopped || inFlight) return
+      inFlight = true
       try {
         pollCount += 1
         setProgress((prev) => Math.max(prev, Math.min(90, pollCount * 8)))
 
         const statusResponse = await apiClient(`/api/analysis/analyze/${analysisId}/status`)
-        if (!statusResponse.ok) throw new Error('Status check failed')
+        if (!statusResponse.ok) {
+          if (statusResponse.status === 401 || statusResponse.status === 403) {
+            failRun('Session expired. Please sign in again.')
+            return
+          }
+          transientFailures += 1
+          if (transientFailures >= MAX_TRANSIENT_POLL_FAILURES) {
+            failRun('Status check failed repeatedly. Please try again.')
+          }
+          return
+        }
+        transientFailures = 0
 
         const status = await statusResponse.json()
         const st = String(status.status ?? '').toLowerCase()
+        const timing =
+          status.timing && typeof status.timing === 'object' ? status.timing : {}
+        setLiveStatus({
+          status: st,
+          message: typeof status.message === 'string' ? status.message : null,
+          progress: typeof status.progress === 'number' ? status.progress : null,
+          started_at: typeof status.started_at === 'string' ? status.started_at : null,
+          completed_at:
+            typeof status.completed_at === 'string' ? status.completed_at : null,
+          elapsed_seconds:
+            typeof timing.elapsed_seconds === 'number'
+              ? timing.elapsed_seconds
+              : null,
+          findings_count:
+            typeof status.findings_count === 'number'
+              ? status.findings_count
+              : null,
+          components_count:
+            typeof status.components_count === 'number'
+              ? status.components_count
+              : null,
+          failure_reason:
+            typeof status.failure_reason === 'string'
+              ? status.failure_reason
+              : null,
+        })
         if (typeof status.progress === 'number' && !Number.isNaN(status.progress)) {
           setProgress(Math.min(99, status.progress))
         }
 
         if (st === 'failed') {
-          stopPolling()
-          setError(typeof status.message === 'string' ? status.message : 'Analysis failed')
-          setAnalyzing(false)
+          failRun(
+            typeof status.failure_reason === 'string'
+              ? status.failure_reason
+              : typeof status.message === 'string'
+                ? status.message
+                : 'Analysis failed'
+          )
           return
         }
 
         if (st === 'completed') {
+          stopped = true
           stopPolling()
           const finalResponse = await apiClient(`/api/analysis/analyze/${analysisId}`)
-          if (!finalResponse.ok) throw new Error('Failed to get analysis results')
+          if (!finalResponse.ok) {
+            failRun('Failed to get analysis results')
+            return
+          }
           const finalAnalysis: Analysis = await finalResponse.json()
           setAnalysis(finalAnalysis)
           setAnalyzing(false)
+          setError(null)
           onAnalysisCompletedRef.current(finalAnalysis)
         }
       } catch (err) {
         console.error('Analysis poll error:', err)
-        stopPolling()
-        setError(err instanceof Error ? err.message : 'Analysis failed')
-        setAnalyzing(false)
+        transientFailures += 1
+        if (transientFailures >= MAX_TRANSIENT_POLL_FAILURES) {
+          failRun(err instanceof Error ? err.message : 'Analysis failed')
+        }
+      } finally {
+        inFlight = false
       }
+    }
+
+    void pollOnce()
+    const pollInterval = setInterval(() => {
+      void pollOnce()
     }, 2000)
 
     const timeoutId = setTimeout(() => {
-      clearInterval(pollInterval)
-      if (isAnalyzingRef.current) {
-        setError('Analysis timed out')
-        setAnalyzing(false)
+      if (isAnalyzingRef.current && !stopped) {
+        failRun('Analysis timed out. The run may still finish in the background — check Reviews.')
       }
-    }, 120000)
+    }, CLIENT_POLL_TIMEOUT_MS)
 
     const cleanup = () => {
+      stopped = true
       clearInterval(pollInterval)
       clearTimeout(timeoutId)
     }
@@ -119,6 +192,7 @@ export default function AnalysisResults({
     const aid = existingAnalysisId?.trim()
     if (!aid) return
     setAnalyzing(true)
+    setAnalysis(null)
     setError(null)
     setProgress(0)
     const cleanup = scheduleStatusPolling(aid)
@@ -132,8 +206,10 @@ export default function AnalysisResults({
   const startAnalysis = async () => {
     stopPolling()
     setAnalyzing(true)
+    setAnalysis(null)
     setError(null)
     setProgress(0)
+    setLiveStatus(null)
 
     try {
       const response = await apiClient('/api/analysis/analyze', {
@@ -148,8 +224,12 @@ export default function AnalysisResults({
         throw new Error(`Analysis failed to start: ${response.status} ${response.statusText}`)
       }
       const initialAnalysis: Analysis = await response.json()
-      setAnalysis(initialAnalysis)
-      scheduleStatusPolling(initialAnalysis.analysis_id)
+      const analysisId = initialAnalysis.analysis_id
+      if (!analysisId) {
+        throw new Error('Analysis failed to start: missing analysis id')
+      }
+      // Keep placeholder out of the "complete" UI — only poll until terminal status.
+      scheduleStatusPolling(analysisId)
     } catch (err) {
       console.error('Analysis start error:', err)
       setError(err instanceof Error ? err.message : 'Analysis failed')
@@ -157,8 +237,11 @@ export default function AnalysisResults({
     }
   }
 
+  // Only set once status is completed — never treat start placeholders as done.
+  const analysisComplete = !!analysis && !analyzing
+
   // ---------- Detailed (ReportView) ----------
-  if (analysis && !analyzing && showDetailedView) {
+  if (analysisComplete && showDetailedView) {
     return (
       <div className="space-y-3">
         <button onClick={() => setShowDetailedView(false)} className="btn btn-secondary">
@@ -171,7 +254,7 @@ export default function AnalysisResults({
   }
 
   // ---------- Summary ----------
-  if (analysis && !analyzing) {
+  if (analysisComplete) {
     return (
       <div className="space-y-3">
         <div className="panel relative">
@@ -315,46 +398,39 @@ export default function AnalysisResults({
           </ul>
         </div>
       ) : (
-        <div className="panel p-5">
-          {existingAnalysisId?.trim() && (
-            <div
-              className="panel mb-3 px-3 py-2 text-xs"
-              style={{ borderColor: 'rgb(var(--accent) / 0.35)' }}
-            >
-              <span className="text-fg">
-                A security review was started automatically for this document. Tracking progress
-                here — no second run will be started.
-              </span>
-            </div>
-          )}
-
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
-            <div>
-              <div className="text-sm font-medium text-fg">Security review in progress…</div>
-              <div className="text-2xs text-fg-muted">
-                This may take up to a few minutes depending on document complexity.
+        <div className="space-y-3">
+          {liveStatus ? (
+            <AnalysisStatusPanel live={liveStatus} />
+          ) : (
+            <div className="panel p-5">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
+                <div>
+                  <div className="text-sm font-medium text-fg">
+                    Security review in progress…
+                  </div>
+                  <div className="text-2xs text-fg-muted">
+                    Waiting for the first status update…
+                  </div>
+                </div>
+              </div>
+              <div className="h-1.5 rounded-full bg-panel-2 border border-border overflow-hidden">
+                <div
+                  className="h-full transition-all duration-500"
+                  style={{
+                    width: `${progress}%`,
+                    background: 'rgb(var(--accent))',
+                  }}
+                />
               </div>
             </div>
-          </div>
-
-          <div className="h-1.5 rounded-full bg-panel-2 border border-border overflow-hidden">
-            <div
-              className="h-full transition-all duration-500"
-              style={{
-                width: `${progress}%`,
-                background: 'rgb(var(--accent))',
-              }}
-            />
-          </div>
-
-          <div className="mt-2 text-2xs text-fg-subtle font-mono tabular">
-            {progress < 20 && 'Extracting document content…'}
-            {progress >= 20 && progress < 40 && 'Identifying system components…'}
-            {progress >= 40 && progress < 60 && 'Performing threat modeling…'}
-            {progress >= 60 && progress < 80 && 'Analyzing security requirements…'}
-            {progress >= 80 && 'Generating findings and recommendations…'}
-          </div>
+          )}
+          {existingAnalysisId?.trim() ? (
+            <p className="text-2xs text-fg-subtle px-1">
+              A security review was started automatically for this document. Tracking
+              that run — no second analysis will be started.
+            </p>
+          ) : null}
         </div>
       )}
 
