@@ -11,7 +11,7 @@ faker==33.1.0  # For generating test data
 
 # Database Testing
 sqlalchemy[testing]==2.0.23
-alembic==1.13.1
+alembic==1.14.0
 
 # Security Testing
 bandit==1.8.3  # Security vulnerability scanner
