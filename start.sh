@@ -1,43 +1,52 @@
 #!/bin/bash
+# Security Design Review Assistant — Docker Compose startup
 
-# Security Design Review Assistant - Startup Script
+set -euo pipefail
 
-echo "🚀 Starting Security Design Review Assistant..."
+cd "$(dirname "$0")"
 
-# Check if .env file exists
+echo "Starting Security Design Review Assistant (Docker Compose)"
+echo ""
+
 if [ ! -f .env ]; then
-    echo "📝 Creating .env file from template..."
-    cp .env.example .env
-    echo "⚠️  Please edit .env file with your API keys before running!"
-    echo ""
-    echo "Required environment variables:"
-    echo "- OPENAI_API_KEY"
-    echo "- ANTHROPIC_API_KEY"
-    echo "- PINECONE_API_KEY"
-    echo "- PINECONE_ENVIRONMENT"
-    echo ""
-    echo "Edit .env file and run this script again."
-    exit 1
+  echo "Creating .env from .env.example..."
+  cp .env.example .env
+  echo ""
+  echo "Edit .env before continuing. Minimum for a useful stack:"
+  echo "  SECRET_KEY          (≥32 chars)"
+  echo "  FERNET_KEY          (Fernet key — see .env.example)"
+  echo "  OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY (at least one)"
+  echo "  ALLOW_SELF_REGISTRATION=false"
+  echo ""
+  echo "Then re-run: ./start.sh"
+  exit 1
 fi
 
-# Start services with Docker Compose
-echo "🐳 Starting services with Docker Compose..."
-docker-compose up -d
+# Soft checks — warn, do not fail (operators may use Settings UI for LLM keys)
+if ! grep -qE '^SECRET_KEY=.+' .env 2>/dev/null; then
+  echo "Warning: SECRET_KEY looks empty in .env"
+fi
+if ! grep -qE '^FERNET_KEY=.+' .env 2>/dev/null; then
+  echo "Warning: FERNET_KEY looks empty in .env (credential encryption needs it)"
+fi
 
-# Wait for services to be ready
-echo "⏳ Waiting for services to start..."
-sleep 10
+echo "Starting services with Docker Compose..."
+docker compose up -d
 
-# Check if services are running
-echo "🔍 Checking service status..."
-docker-compose ps
+echo "Waiting for services..."
+sleep 8
+
+echo "Service status:"
+docker compose ps
 
 echo ""
-echo "✅ Services should be starting up!"
+echo "Frontend (use this origin for cookies): http://localhost:3000/login"
+echo "Backend API:                            http://localhost:8000"
+echo "Liveness:                               http://localhost:8000/health/live"
+echo "Readiness:                              http://localhost:8000/health/ready"
+echo "API docs (DEBUG=true):                  http://localhost:8000/docs"
+echo "Prometheus metrics:                     http://localhost:8000/metrics"
 echo ""
-echo "🌐 Frontend: http://localhost:3000"
-echo "🔧 Backend API: http://localhost:8000"
-echo "📖 API Documentation: http://localhost:8000/docs"
-echo ""
-echo "To view logs: docker-compose logs -f"
-echo "To stop: docker-compose down"
+echo "Alembic runs on backend container start (docker-entrypoint.sh)."
+echo "Logs:  docker compose logs -f"
+echo "Stop:  ./stop.sh   (or: docker compose down)"
