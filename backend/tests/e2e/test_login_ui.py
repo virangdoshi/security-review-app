@@ -12,14 +12,13 @@ Skipped automatically when the frontend is not reachable at E2E_BASE_URL
 from __future__ import annotations
 
 import os
-import urllib.error
 import urllib.request
 
 import pytest
 
 pytest.importorskip("playwright", reason="install playwright for browser e2e tests")
 
-from playwright.async_api import async_playwright
+from playwright.sync_api import sync_playwright
 
 pytestmark = pytest.mark.e2e
 
@@ -42,55 +41,72 @@ requires_frontend = pytest.mark.skipif(
 )
 
 
+def _submit_login(page, email: str, password: str) -> None:
+    """Fill and submit after hydration; Enter is more reliable than button click."""
+    page.goto(f"{BASE_URL}/login", wait_until="networkidle")
+    page.locator("[data-testid='email-input']").fill(email)
+    page.locator("[data-testid='password-input']").fill(password)
+    with page.expect_response(
+        lambda r: "/api/auth/login" in r.url and r.request.method == "POST",
+        timeout=20000,
+    ):
+        page.locator("[data-testid='password-input']").press("Enter")
+
+
 @requires_frontend
 class TestLoginUiE2E:
-    @pytest.fixture(scope="class")
-    async def browser(self):
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            yield browser
-            await browser.close()
-
     @pytest.fixture
-    async def page(self, browser):
-        context = await browser.new_context()
-        page = await context.new_page()
-        yield page
-        await context.close()
+    def page(self):
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context()
+            page = context.new_page()
+            page.set_default_timeout(20000)
+            try:
+                yield page
+            finally:
+                context.close()
+                browser.close()
 
-    async def test_unauthenticated_redirects_to_login(self, page):
-        await page.goto(f"{BASE_URL}/settings")
-        await page.wait_for_url("**/login**", timeout=15000)
+    def test_unauthenticated_redirects_to_login(self, page):
+        page.goto(f"{BASE_URL}/settings", wait_until="domcontentloaded")
+        page.wait_for_function(
+            "() => window.location.pathname.startsWith('/login')"
+        )
         assert "/login" in page.url
 
-    async def test_login_failure_shows_error(self, page):
-        await page.goto(f"{BASE_URL}/login")
-        await page.fill("[data-testid='email-input']", "nobody@example.com")
-        await page.fill("[data-testid='password-input']", "WrongPassword123!")
-        await page.click("[data-testid='login-button']")
+    def test_login_failure_shows_error(self, page):
+        _submit_login(page, "nobody@example.com", "WrongPassword123!")
         error = page.locator("[data-testid='login-error']")
-        await error.wait_for(timeout=10000)
-        text = await error.text_content()
+        error.wait_for()
+        text = error.text_content()
         assert text and len(text) > 0
 
-    async def test_login_success_sets_httponly_cookie(self, page):
-        await page.goto(f"{BASE_URL}/login")
-        await page.fill("[data-testid='email-input']", LOGIN_EMAIL)
-        await page.fill("[data-testid='password-input']", LOGIN_PASSWORD)
-        await page.click("[data-testid='login-button']")
-        # After success, leave /login
-        await page.wait_for_function(
+    def test_login_success_sets_httponly_cookie(self, page):
+        _submit_login(page, LOGIN_EMAIL, LOGIN_PASSWORD)
+        page.wait_for_function(
             "() => !window.location.pathname.startsWith('/login')",
             timeout=20000,
         )
 
-        cookies = await page.context.cookies()
+        cookies = page.context.cookies()
         access = next((c for c in cookies if c.get("name") == "access_token"), None)
         assert access is not None, "expected HttpOnly access_token cookie"
         assert access.get("httpOnly") is True
 
-        # localStorage must not hold the JWT
-        token = await page.evaluate(
+        token = page.evaluate(
             "() => localStorage.getItem('auth_token') || localStorage.getItem('access_token')"
         )
         assert token is None
+
+    def test_analysis_nav_highlights_after_login(self, page):
+        _submit_login(page, LOGIN_EMAIL, LOGIN_PASSWORD)
+        page.wait_for_function(
+            "() => !window.location.pathname.startsWith('/login')",
+            timeout=20000,
+        )
+        page.goto(f"{BASE_URL}/analysis", wait_until="networkidle")
+        header = page.locator("header")
+        header.wait_for()
+        text = header.inner_text()
+        assert "Analysis" in text or "Reviews" in text

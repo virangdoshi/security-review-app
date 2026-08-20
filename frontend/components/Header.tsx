@@ -38,12 +38,17 @@ export default function Header() {
   return (
     <header className="flex items-center h-12 border-b border-border bg-panel/80 backdrop-blur-sm px-4 gap-4">
       {/* Context label */}
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">
+      <div className="flex items-center gap-2 min-w-0" suppressHydrationWarning>
+        <span
+          className="text-xs font-semibold uppercase tracking-wider text-fg-subtle"
+          suppressHydrationWarning
+        >
           {pageTitle.section}
         </span>
         <span className="text-fg-subtle">/</span>
-        <span className="text-sm font-medium text-fg truncate">{pageTitle.page}</span>
+        <span className="text-sm font-medium text-fg truncate" suppressHydrationWarning>
+          {pageTitle.page}
+        </span>
       </div>
 
       {/* Global search */}
@@ -122,6 +127,7 @@ function titleFor(activeItem: string | undefined): { section: string; page: stri
     case 'dashboard':
       return { section: 'Overview', page: 'Dashboard' }
     case 'analysis':
+      return { section: 'Reviews', page: 'Analysis' }
     case 'documents-list':
       return { section: 'Reviews', page: 'Documents' }
     case 'upload':
@@ -130,6 +136,8 @@ function titleFor(activeItem: string | undefined): { section: string; page: stri
       return { section: 'Knowledge', page: 'Search' }
     case 'integrations':
       return { section: 'Knowledge', page: 'Integrations' }
+    case 'managed-chat':
+      return { section: 'Reviews', page: 'AI assistant' }
     case 'reviews':
       return { section: 'Reviews', page: 'History' }
     case 'metrics':

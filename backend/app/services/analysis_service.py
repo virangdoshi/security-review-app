@@ -3028,7 +3028,7 @@ class AnalysisService:
     def _parse_llm_error(self, error: Exception) -> str:
         """Parse structured LLM errors and return user-friendly message"""
         error_str = str(error)
-        
+
         # Check for structured error format
         if "GEMINI_QUOTA_EXCEEDED:" in error_str:
             try:
@@ -3037,36 +3037,68 @@ class AnalysisService:
                 error_details_str = error_str.split("GEMINI_QUOTA_EXCEEDED:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI quota exceeded. Please check your billing settings.")
-            except:
+            except Exception:
                 return "Gemini AI quota exceeded. Please check your billing settings or upgrade your plan."
-        
+
         elif "GEMINI_API_ERROR:" in error_str:
             try:
                 error_details_str = error_str.split("GEMINI_API_ERROR:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI service is temporarily unavailable. Please try again later.")
-            except:
+            except Exception:
                 return "Gemini AI service is temporarily unavailable. Please try again later."
-        
+
         elif "GEMINI_API_METHOD_ERROR:" in error_str:
             try:
                 error_details_str = error_str.split("GEMINI_API_METHOD_ERROR:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI embeddings service is not available. Please try again later.")
-            except:
+            except Exception:
                 return "Gemini AI embeddings service is not available. Please try again later."
-        
+
         elif "GEMINI_EMBEDDINGS_ERROR:" in error_str:
             try:
                 error_details_str = error_str.split("GEMINI_EMBEDDINGS_ERROR:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI embeddings service is temporarily unavailable. Please try again later.")
-            except:
+            except Exception:
                 return "Gemini AI embeddings service is temporarily unavailable. Please try again later."
-        
-        # Default error message
-        return f"AI service error: {error_str}"
 
+        lowered = error_str.lower()
+        if (
+            "429" in error_str
+            or "resource_exhausted" in lowered
+            or "quota exceeded" in lowered
+            or "rate-limit" in lowered
+            or "rate limit" in lowered
+        ):
+            if "gemini" in lowered or "generativelanguage" in lowered:
+                return (
+                    "Gemini API quota exceeded. The security review could not run. "
+                    "Check billing and rate limits at https://ai.dev/rate-limit, "
+                    "then retry the analysis."
+                )
+            if "openai" in lowered:
+                return (
+                    "OpenAI API quota or rate limit exceeded. The security review could not run. "
+                    "Check your OpenAI billing/usage, then retry the analysis."
+                )
+            return (
+                "AI provider quota or rate limit exceeded. The security review could not run. "
+                "Check your LLM provider billing/usage, then retry the analysis."
+            )
+
+        if "api key" in lowered or "authentication" in lowered or "unauthorized" in lowered:
+            return (
+                "AI provider authentication failed. Check that the configured API key is valid, "
+                "then retry the analysis."
+            )
+
+        # Default: keep the message readable but bounded
+        cleaned = error_str.strip()
+        if len(cleaned) > 400:
+            cleaned = cleaned[:400] + "…"
+        return f"AI service error: {cleaned}"
     def _get_error_recommendation(self, user_friendly_error: str) -> str:
         """Get user-friendly recommendation based on error type"""
         if "quota" in user_friendly_error.lower() or "billing" in user_friendly_error.lower():
