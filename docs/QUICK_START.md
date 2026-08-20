@@ -20,6 +20,8 @@ Compose runs Postgres + Redis + API + frontend. The backend entrypoint applies *
 
 **Access:** http://localhost:3000/login
 
+**Stop Compose:** `./stop.sh`
+
 ---
 
 ### Option 2: Manual development setup

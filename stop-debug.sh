@@ -1,101 +1,75 @@
 #!/bin/bash
+# Security Design Review Assistant — stop local debug processes
 
-# Security Design Review Assistant - Debug Mode Stop Script
+set -euo pipefail
 
-echo "🛑 Stopping Security Design Review Assistant (Debug Mode)"
+cd "$(dirname "$0")"
+
+echo "Stopping Security Design Review Assistant (debug mode)"
 echo ""
 
-# Check if we're in the project root
-if [ ! -f "stop-debug.sh" ]; then
-    echo "📁 Changing to project root directory..."
-    cd "$(dirname "$0")"
-fi
-
-# Function to stop service by port
 stop_service() {
-    local port=$1
-    local service_name=$2
-    
-    if lsof -i :$port > /dev/null 2>&1; then
-        echo "🛑 Stopping $service_name (port $port)..."
-        lsof -ti :$port | xargs kill -TERM
-        sleep 2
-        
-        # Force kill if still running
-        if lsof -i :$port > /dev/null 2>&1; then
-            echo "⚠️ Force stopping $service_name..."
-            lsof -ti :$port | xargs kill -KILL
-        fi
-        
-        echo "✅ $service_name stopped"
-    else
-        echo "ℹ️ $service_name is not running on port $port"
+  local port=$1
+  local service_name=$2
+
+  if lsof -i :"$port" >/dev/null 2>&1; then
+    echo "Stopping $service_name (port $port)..."
+    lsof -ti :"$port" | xargs kill -TERM 2>/dev/null || true
+    sleep 2
+    if lsof -i :"$port" >/dev/null 2>&1; then
+      echo "Force stopping $service_name..."
+      lsof -ti :"$port" | xargs kill -KILL 2>/dev/null || true
     fi
+    echo "$service_name stopped"
+  else
+    echo "$service_name not running on port $port"
+  fi
 }
 
-# Function to stop backend by PID
 stop_backend() {
-    local pid_file=""
-    if [ -f "backend.pid" ]; then
-        pid_file="backend.pid"
-    elif [ -f "backend/backend.pid" ]; then
-        pid_file="backend/backend.pid"
-    fi
-    if [ -n "$pid_file" ]; then
-        BACKEND_PID=$(cat "$pid_file")
-        if kill -0 $BACKEND_PID 2>/dev/null; then
-            echo "🛑 Stopping backend (PID: $BACKEND_PID)..."
-            kill -TERM $BACKEND_PID
-            sleep 2
-            
-            # Force kill if still running
-            if kill -0 $BACKEND_PID 2>/dev/null; then
-                echo "⚠️ Force stopping backend..."
-                kill -KILL $BACKEND_PID
-            fi
-            
-            echo "✅ Backend stopped"
-        else
-            echo "ℹ️ Backend PID $BACKEND_PID is not running"
-        fi
-        rm -f "$pid_file"
+  local pid_file=""
+  if [ -f "backend.pid" ]; then
+    pid_file="backend.pid"
+  elif [ -f "backend/backend.pid" ]; then
+    pid_file="backend/backend.pid"
+  fi
+  if [ -n "$pid_file" ]; then
+    BACKEND_PID=$(cat "$pid_file")
+    if kill -0 "$BACKEND_PID" 2>/dev/null; then
+      echo "Stopping backend (PID: $BACKEND_PID)..."
+      kill -TERM "$BACKEND_PID" 2>/dev/null || true
+      sleep 2
+      if kill -0 "$BACKEND_PID" 2>/dev/null; then
+        kill -KILL "$BACKEND_PID" 2>/dev/null || true
+      fi
+      echo "Backend stopped"
     else
-        echo "ℹ️ Backend PID file not found"
+      echo "Backend PID $BACKEND_PID is not running"
     fi
+    rm -f "$pid_file"
+  else
+    echo "Backend PID file not found"
+  fi
 }
 
-# Stop services
-echo "🔍 Checking running services..."
-
-# Stop backend by PID first (more reliable)
+echo "Checking running services..."
 stop_backend
-
-# Stop any remaining services by port
 stop_service 8000 "Backend"
 stop_service 3000 "Frontend"
 
-# Clean up any remaining processes
 echo ""
-echo "🧹 Cleaning up remaining processes..."
+echo "Cleaning leftover processes..."
+pkill -f "uvicorn.*app.main:app" 2>/dev/null && echo "Cleaned uvicorn" || true
+pkill -f "next dev" 2>/dev/null && echo "Cleaned Next.js" || true
 
-# Kill any remaining uvicorn processes started for our real app.
-pkill -f "uvicorn.*app.main:app" 2>/dev/null && echo "✅ Cleaned up uvicorn processes"
-
-# Kill any remaining next processes
-pkill -f "next dev" 2>/dev/null && echo "✅ Cleaned up Next.js processes"
-
-# Clean up log files if they exist
 if [ -f "backend.log" ]; then
-    echo "📝 Backend log file: backend.log"
-    echo "   To view logs: tail -f backend.log"
-    echo "   To clean logs: rm backend.log"
+  echo "Backend log kept at backend.log (tail -f backend.log / rm backend.log)"
 fi
 
 echo ""
-echo "✅ All services stopped successfully!"
+echo "Debug services stopped."
+echo "Port 3000: $(lsof -i :3000 >/dev/null 2>&1 && echo busy || echo free)"
+echo "Port 8000: $(lsof -i :8000 >/dev/null 2>&1 && echo busy || echo free)"
 echo ""
-echo "🔍 Service Status:"
-lsof -i :3000 2>/dev/null || echo "❌ Port 3000: Free (Frontend)"
-lsof -i :8000 2>/dev/null || echo "❌ Port 8000: Free (Backend)"
-echo ""
-echo "🚀 To restart services, run: ./start-debug.sh"
+echo "Restart debug:  ./start-debug.sh"
+echo "Stop Compose:   ./stop.sh"
