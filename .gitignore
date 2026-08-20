@@ -144,6 +144,8 @@ test_report*.json
 
 # Debug and temporary scripts
 debug_*.py
-test_*.py
+# Scratch one-off scripts at repo root only (not backend/tests)
+/test_*.py
+/test_*.sh
 *_debug.py
 *_temp.py

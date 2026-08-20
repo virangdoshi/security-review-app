@@ -3,7 +3,8 @@ from datetime import datetime
 from typing import List, Optional
 
 from app.database import get_db, UserSettingsTable
-from app.models import ChatMessage
+from app.models import ChatMessage, User
+from app.routers.auth import get_current_user
 from app.rate_limit import limiter
 from app.services.llm_service import LLMService
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -43,7 +44,9 @@ class ChatResponse(BaseModel):
 async def chat_with_assistant(
     request: Request,
     chat_request: ChatRequest,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Chat with the security assistant
@@ -125,7 +128,9 @@ async def get_chat_messages(
     session_id: str,
     limit: int = 50,
     offset: int = 0,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Get chat messages for a session with pagination

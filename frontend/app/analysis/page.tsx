@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { ShieldCheckIcon } from '@heroicons/react/24/outline'
 import PageShell from '@/components/PageShell'
 import AnalysisResults from '@/components/AnalysisResults'
+import { apiClient } from '@/lib/apiClient'
 import { Analysis, Document } from '@/types'
 
 export default function AnalysisPage() {
@@ -24,9 +25,7 @@ export default function AnalysisPage() {
 
   const fetchDocument = async (documentId: string) => {
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/documents/${documentId}`
-      )
+      const response = await apiClient(`/api/documents/${documentId}`)
       if (response.ok) setCurrentDocument(await response.json())
     } catch (error) {
       console.error('Error fetching document:', error)

@@ -482,24 +482,6 @@ class IntegrationCredentialsService:
                                 'status': 'failed',
                                 'error': 'Invalid or missing OpenAI API key'
                             })
-                    elif integration_type.lower() == 'sharepoint':
-                        required_fields = ['site_url', 'client_id', 'client_secret', 'tenant_id']
-                        missing_fields = [field for field in required_fields if not creds.get(field)]
-                        if missing_fields:
-                            results['failed'] += 1
-                            results['details'].append({
-                                'integration_name': integration_name,
-                                'integration_type': integration_type,
-                                'status': 'failed',
-                                'error': f'Missing required fields: {missing_fields}'
-                            })
-                        else:
-                            results['connected'] += 1
-                            results['details'].append({
-                                'integration_name': integration_name,
-                                'integration_type': integration_type,
-                                'status': 'connected'
-                            })
                     else:
                         # For other integration types, just check if credentials exist
                         results['unknown'] += 1
@@ -611,7 +593,7 @@ def _user_integration_cache_key(user_id: str, integration_slug: str) -> str:
 
 
 class UserIntegrationCredentialsService:
-    """Per-user knowledge integration credentials (Confluence, Notion, SharePoint)."""
+    """Per-user knowledge integration credentials (Confluence, Notion)."""
 
     @staticmethod
     def store_credentials(
@@ -625,9 +607,11 @@ class UserIntegrationCredentialsService:
             if integration_slug not in ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS:
                 logger.error(f"Unsupported integration slug: {integration_slug}")
                 return False
+            credentials = dict(credentials)
             if integration_type.lower() == "confluence" and "selected_spaces" not in credentials:
-                credentials = dict(credentials)
                 credentials["selected_spaces"] = []
+            if integration_type.lower() == "notion" and "selected_databases" not in credentials:
+                credentials["selected_databases"] = []
 
             encrypted_creds = credential_manager.encrypt_credentials(credentials)
             existing = (
@@ -768,7 +752,11 @@ class UserIntegrationCredentialsService:
             if not row:
                 return False
             credentials = credential_manager.decrypt_credentials(row.encrypted_credentials)
-            credentials["selected_spaces"] = selected_spaces or []
+            slug = integration_slug.lower()
+            if slug == "notion":
+                credentials["selected_databases"] = selected_spaces or []
+            else:
+                credentials["selected_spaces"] = selected_spaces or []
             row.encrypted_credentials = credential_manager.encrypt_credentials(credentials)
             row.updated_at = datetime.utcnow()
             db.commit()

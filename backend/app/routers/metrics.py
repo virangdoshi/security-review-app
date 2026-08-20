@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
+from app.models import User
+from app.routers.auth import get_current_user
 from app.database import AnalysisTable, get_db
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -30,7 +32,9 @@ def _is_high_finding(finding: Dict[str, Any]) -> bool:
 @router.get("/metrics")
 async def get_security_metrics(
     time_range: str = Query("90d", description="Time range: 30d, 90d, 1y"),
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """Get security metrics and trends"""
     try:
@@ -190,7 +194,9 @@ async def get_security_metrics(
 async def get_security_trends(
     metric_type: str = Query("analyses", description="Type of trend: analyses, findings, confidence"),
     time_range: str = Query("90d", description="Time range: 30d, 90d, 1y"),
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """Get specific security trends"""
     try:

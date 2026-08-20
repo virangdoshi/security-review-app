@@ -32,13 +32,14 @@ class ConfluenceSaveResponse(BaseModel):
 async def save_analysis_to_confluence(
     request: ConfluenceSaveRequest,
     background_tasks: BackgroundTasks,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Save security analysis to a Confluence page"""
     try:
         # Get analysis data using enhanced service (now includes one-shot optimization)
         from app.services.analysis_service import AnalysisService
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=str(current_user.id))
         analysis = await analysis_service.get_analysis(request.analysis_id)
         
         if not analysis:
