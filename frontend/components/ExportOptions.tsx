@@ -8,6 +8,7 @@ import {
   CogIcon,
 } from '@heroicons/react/24/outline'
 import { Analysis } from '@/types'
+import { apiClient } from '@/lib/apiClient'
 
 interface ExportOptionsProps {
   analysis: Analysis
@@ -55,14 +56,10 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
           .map((section) => section),
       }
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/export/export`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(exportRequest),
-        }
-      )
+      const response = await apiClient('/api/export/export', {
+        method: 'POST',
+        body: JSON.stringify(exportRequest),
+      })
 
       if (!response.ok) {
         throw new Error(`Export failed: ${response.statusText}`)
@@ -74,22 +71,25 @@ export default function ExportOptions({ analysis, onExportComplete }: ExportOpti
       setExportMessage(result.message)
 
       if (result.download_url) {
-        const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL
-        const downloadUrl =
-          typeof result.download_url === 'string' && result.download_url.startsWith('/')
-            ? `${apiBaseUrl}${result.download_url}`
-            : result.download_url
+        const downloadPath = String(result.download_url)
+        const downloadResponse = await apiClient(downloadPath)
+        if (!downloadResponse.ok) {
+          throw new Error(`Download failed: ${downloadResponse.statusText}`)
+        }
+        const blob = await downloadResponse.blob()
+        const objectUrl = URL.createObjectURL(blob)
 
         if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           const link = document.createElement('a')
-          link.href = downloadUrl
+          link.href = objectUrl
           link.download = `security_analysis_${analysis.analysis_id}.${selectedFormat}`
           document.body.appendChild(link)
           link.click()
           document.body.removeChild(link)
+          URL.revokeObjectURL(objectUrl)
 
           if (onExportComplete) {
-            onExportComplete(downloadUrl)
+            onExportComplete(downloadPath)
           }
         }
       }

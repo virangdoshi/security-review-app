@@ -138,7 +138,7 @@ The help center is a comprehensive documentation hub with multiple sections:
 
 ### 5. Comprehensive User Guide
 
-**Location**: `/docs/USER_GUIDE.md`
+**Location**: `/docs/USAGE_GUIDE.md`
 
 **Content**: Complete documentation covering all aspects of the application
 
@@ -220,7 +220,7 @@ frontend/
 ├── contexts/
 │   └── NavigationContext.tsx        # Updated to include help
 └── docs/
-    ├── USER_GUIDE.md                # Comprehensive user guide
+    ├── USAGE_GUIDE.md                # Comprehensive usage guide
     └── HELP_FEATURES.md             # This documentation
 ```
 

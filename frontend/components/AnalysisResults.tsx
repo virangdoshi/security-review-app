@@ -14,6 +14,7 @@ import ConfluenceSaveOptions from './ConfluenceSaveOptions'
 import JiraTicketOptions from './JiraTicketOptions'
 import ReportView from './ReportView'
 import EnhancedRawOutputViewer from './EnhancedRawOutputViewer'
+import { apiClient } from '@/lib/apiClient'
 
 interface AnalysisResultsProps {
   document: Document
@@ -23,8 +24,6 @@ interface AnalysisResultsProps {
   /** Legacy prop kept for callsite compatibility. Styling is now token-driven. */
   darkMode?: boolean
 }
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 export default function AnalysisResults({
   document,
@@ -67,7 +66,7 @@ export default function AnalysisResults({
         pollCount += 1
         setProgress((prev) => Math.max(prev, Math.min(90, pollCount * 8)))
 
-        const statusResponse = await fetch(`${API_BASE}/api/analysis/analyze/${analysisId}/status`)
+        const statusResponse = await apiClient(`/api/analysis/analyze/${analysisId}/status`)
         if (!statusResponse.ok) throw new Error('Status check failed')
 
         const status = await statusResponse.json()
@@ -85,7 +84,7 @@ export default function AnalysisResults({
 
         if (st === 'completed') {
           stopPolling()
-          const finalResponse = await fetch(`${API_BASE}/api/analysis/analyze/${analysisId}`)
+          const finalResponse = await apiClient(`/api/analysis/analyze/${analysisId}`)
           if (!finalResponse.ok) throw new Error('Failed to get analysis results')
           const finalAnalysis: Analysis = await finalResponse.json()
           setAnalysis(finalAnalysis)
@@ -137,9 +136,8 @@ export default function AnalysisResults({
     setProgress(0)
 
     try {
-      const response = await fetch(`${API_BASE}/api/analysis/analyze`, {
+      const response = await apiClient('/api/analysis/analyze', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           document_id: document.id,
           analysis_type: 'security_review',

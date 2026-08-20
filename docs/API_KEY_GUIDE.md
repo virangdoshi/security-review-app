@@ -278,5 +278,5 @@ LOG_LEVEL=debug
 - [OpenAI API Documentation](https://platform.openai.com/docs/api-reference)
 - [Anthropic API Documentation](https://docs.anthropic.com/claude/reference/)
 - [Moderation Guide](MODERATION_GUIDE.md) - Content safety policies
-- [Configuration Guide](CONFIGURATION.md) - Environment setup
+- [Quick Start Guide](../README.md#run-the-application) - Environment setup
 - [Troubleshooting Guide](TROUBLESHOOTING.md) - Common issues

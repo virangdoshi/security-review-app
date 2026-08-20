@@ -1,6 +1,7 @@
 'use client'
 
 import React, { Component, ErrorInfo, ReactNode } from 'react'
+import { apiClient } from '@/lib/apiClient'
 
 interface Props {
   children: ReactNode
@@ -67,12 +68,10 @@ class ErrorBoundary extends Component<Props, State> {
       }
 
       // Example: Send to your error tracking API
-      fetch('/api/errors', {
+      apiClient('/api/errors', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(errorData)
+        skipAuthRedirect: true,
+        body: JSON.stringify(errorData),
       }).catch(err => {
         console.error('Failed to log error to service:', err)
       })

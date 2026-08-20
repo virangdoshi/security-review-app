@@ -16,7 +16,7 @@ were tracked in git and must be considered leaked:
 
 | Artefact | Location | What it is | Blast radius |
 |---|---|---|---|
-| `backend/encryption.key` | `backend/encryption.key` | Fernet symmetric key used to encrypt every stored credential in `integration_credentials` and `user_integration_credentials`. | Anyone holding this key + a dump of those tables can decrypt every stored OpenAI / Confluence / Notion / SharePoint credential. |
+| `backend/encryption.key` | `backend/encryption.key` | Fernet symmetric key used to encrypt every stored credential in `integration_credentials` and `user_integration_credentials`. | Anyone holding this key + a dump of those tables can decrypt every stored OpenAI / Confluence / Notion credential. |
 | `backend/app.db`, `backend/security_analysis.db`, `backend/test_db_leaks.db`, `backend/test_verification.db` | `backend/*.db` | Local SQLite snapshots from development. | May contain encrypted credentials, user data, analysis output. Assume compromised. |
 | `backend/.env` (historical) | `backend/.env` | Runtime config including real API tokens. | OpenAI key, Gemini key, Pinecone key, Confluence API token, any other live secrets previously written here. |
 | `.env` (historical) | repo root | Same category as `backend/.env`. | Same. |
@@ -41,7 +41,6 @@ history scrub is destructive and forces everyone to re-clone.
 | **Pinecone** | Console → API Keys → rotate → update `PINECONE_API_KEY` and, if changed, `PINECONE_ENVIRONMENT`. |
 | **Confluence / Atlassian** | `id.atlassian.com/manage-profile/security/api-tokens` → revoke the exposed token → issue a new one → update `CONFLUENCE_API_TOKEN` (and per-user stored credentials re-tested from Settings). |
 | **Notion** | Internal integrations → rotate secret → update any stored values. |
-| **SharePoint / Entra ID** | Azure portal → App registrations → Certificates & secrets → delete the exposed client secret → create a new one → update `SHAREPOINT_CLIENT_SECRET`. |
 | **Jira** | Same as Confluence (shared Atlassian API tokens). |
 | **`SECRET_KEY` (JWT signing)** | Generate a new value (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), update deployment secrets. **Rotating this invalidates all outstanding JWTs** — users will be forced to log in again. This is the desired behaviour. |
 | **Fernet `encryption.key`** | See section 3. This one needs a migration, not just a swap. |

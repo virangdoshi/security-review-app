@@ -246,7 +246,7 @@ class Document(BaseModel):
     uploaded_at: datetime
     size_bytes: int
     status: str = "uploaded"
-    source_url: Optional[str] = None  # KB link (Confluence, SharePoint, etc.)
+    source_url: Optional[str] = None  # KB link (Confluence, Notion, etc.)
     metadata: Optional[Dict[str, Any]] = None  # Additional metadata for frontend compatibility
 
 class KnowledgeSource(BaseModel):
@@ -281,6 +281,7 @@ class User(BaseModel):
     role: str
     created_at: datetime
     last_login: Optional[datetime] = None
+    is_superuser: bool = False
 
 class Token(BaseModel):
     access_token: str

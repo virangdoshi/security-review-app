@@ -14,6 +14,7 @@ import {
   CogIcon,
 } from '@heroicons/react/24/outline'
 import { formatToLocalDate } from '@/lib/dateUtils'
+import { apiClient } from '@/lib/apiClient'
 import ReportView from '@/components/ReportView'
 import EnhancedRawOutputViewer from '@/components/EnhancedRawOutputViewer'
 import FindingCardAccordion from '@/components/FindingCardAccordion'
@@ -79,8 +80,6 @@ export default function SimplifiedReviewPage() {
   const [liveStatus, setLiveStatus] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
-  const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL
-
   useEffect(() => {
     if (params.id) {
       const analysisId = params.id as string
@@ -88,10 +87,10 @@ export default function SimplifiedReviewPage() {
 
       let active = true
       const pollStatus = async () => {
-        if (!active || !apiBaseUrl) return
+        if (!active) return
         try {
-          const response = await fetch(
-            `${apiBaseUrl}/api/analysis/analyze/${analysisId}/status`,
+          const response = await apiClient(
+            `/api/analysis/analyze/${analysisId}/status`,
             { cache: 'no-store' }
           )
           if (!response.ok) return
@@ -125,11 +124,7 @@ export default function SimplifiedReviewPage() {
       setLoading(true)
       setError(null)
 
-      if (!apiBaseUrl) {
-        throw new Error('NEXT_PUBLIC_API_URL is not set')
-      }
-
-      const response = await fetch(`${apiBaseUrl}/api/analysis/analyze/${analysisId}`)
+      const response = await apiClient(`/api/analysis/analyze/${analysisId}`)
       if (!response.ok) {
         throw new Error(`Failed to fetch analysis: ${response.statusText}`)
       }

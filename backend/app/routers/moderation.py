@@ -70,7 +70,10 @@ async def get_moderation_policy():
         raise HTTPException(status_code=500, detail="Failed to get moderation policy")
 
 @router.post("/policy")
-async def update_moderation_policy(policy_update: ModerationPolicyUpdate):
+async def update_moderation_policy(
+    policy_update: ModerationPolicyUpdate,
+    current_user: User = Depends(get_current_user),
+):
     """Update moderation policy"""
     service = get_moderation_service()
     if not service:
@@ -219,7 +222,9 @@ async def get_moderation_stats(
         raise HTTPException(status_code=500, detail="Failed to get moderation stats")
 
 @router.post("/test")
-async def test_moderation_service():
+async def test_moderation_service(
+    current_user: User = Depends(get_current_user),
+):
     """Test if moderation service is working correctly"""
     service = get_moderation_service()
     if not service:

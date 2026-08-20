@@ -13,11 +13,13 @@ from typing import Dict, Optional, Set
 from starlette.exceptions import HTTPException
 
 from app.logging_config import get_request_aware_logger
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 from sqlalchemy import (JSON, Boolean, Column, DateTime, Float, Integer,
                         String, Text, UniqueConstraint, create_engine, event, inspect, text)
 from sqlalchemy.orm import declarative_base, sessionmaker, Session as SQLAlchemySession
 from sqlalchemy.pool import Pool
+
+from app.config import get_settings
 
 logger = get_request_aware_logger(__name__)
 
@@ -251,7 +253,8 @@ def log_connection_invalidate(dbapi_connection, connection_record, exception):
         "exception_type": type(exception).__name__ if exception else None
     })
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+_settings = get_settings()
+DATABASE_URL = _settings.database_url or os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL environment variable must be set")
 
@@ -285,7 +288,7 @@ class DocumentTable(Base):
     uploaded_at = Column(DateTime, default=datetime.utcnow)
     size_bytes = Column(Integer)
     status = Column(String(64), default="uploaded")
-    source_url = Column(String(2048))  # KB link (Confluence, SharePoint, etc.)
+    source_url = Column(String(2048))  # KB link (Confluence, Notion, etc.)
 
 class AnalysisTable(Base):
     __tablename__ = "analyses"
@@ -310,6 +313,8 @@ class AnalysisTable(Base):
     duration_seconds = Column(Float)  # Total duration in seconds
     processing_duration_seconds = Column(Float)  # Core processing duration (excluding setup)
     setup_duration_seconds = Column(Float)  # Initial setup duration
+    # Owner of the analysis (JWT sub / users.id). Nullable for legacy rows.
+    user_id = Column(String(36), nullable=True, index=True)
 
 class KnowledgeSourceTable(Base):
     __tablename__ = "knowledge_sources"
@@ -363,15 +368,33 @@ class UserTable(Base):
     password_hash = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     is_superuser = Column(Boolean, default=False, nullable=False)
+    # Bumped on password change to revoke outstanding JWTs (claim ``tv``).
+    token_version = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     last_login = Column(DateTime)
+
+
+class AuditLogTable(Base):
+    """Append-only audit trail for auth, admin, and sensitive mutations."""
+
+    __tablename__ = "audit_logs"
+
+    id = Column(String(36), primary_key=True)
+    action = Column(String(128), nullable=False, index=True)
+    actor_user_id = Column(String(36), index=True)
+    resource_type = Column(String(64))
+    resource_id = Column(String(128), index=True)
+    detail = Column(JSON)
+    ip_address = Column(String(64))
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
 
 class IntegrationCredentialsTable(Base):
     __tablename__ = "integration_credentials"
     
     id = Column(String(36), primary_key=True)
     integration_name = Column(String(255), nullable=False)
-    integration_type = Column(String(64), nullable=False)  # confluence, notion, sharepoint
+    integration_type = Column(String(64), nullable=False)  # confluence, notion
     encrypted_credentials = Column(Text, nullable=False)  # Encrypted JSON credentials
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -381,7 +404,7 @@ class IntegrationCredentialsTable(Base):
     test_results = Column(JSON)  # Store last test results
 
 class UserIntegrationCredentialsTable(Base):
-    """Per-user encrypted credentials for knowledge integrations (Confluence, Notion, SharePoint)."""
+    """Per-user encrypted credentials for knowledge integrations (Confluence, Notion)."""
 
     __tablename__ = "user_integration_credentials"
     __table_args__ = (
@@ -490,21 +513,43 @@ class SystemSettingsTable(Base):
 # Encryption utilities
 class CredentialManager:
     def __init__(self):
-        # Generate or load encryption key
-        self.key = self._get_or_create_key()
-        self.cipher = Fernet(self.key)
-    
-    def _get_or_create_key(self) -> bytes:
-        """Get existing encryption key or create a new one.
+        keys = self._load_keys()
+        if len(keys) == 1:
+            self.cipher: Fernet | MultiFernet = Fernet(keys[0])
+        else:
+            self.cipher = MultiFernet([Fernet(k) for k in keys])
+        self.key = keys[0]
 
-        Preference order:
-        1. Google Secret Manager (if configured via env vars)
-        2. Local encryption.key file (current behavior)
-        3. Generate a new key and persist to encryption.key
+    def _load_keys(self) -> list[bytes]:
+        """Load Fernet key(s): settings → GCP → file → generate.
+
+        FERNET_KEY_PREVIOUS enables MultiFernet rotation without re-encrypting
+        all rows immediately (decrypt accepts previous; encrypt uses current).
         """
-        # 1) Try Google Secret Manager if configured
-        secret_project = os.getenv("GCP_ENCRYPTION_KEY_PROJECT")
-        secret_name = os.getenv("GCP_ENCRYPTION_KEY_SECRET")
+        settings = get_settings()
+        keys: list[bytes] = []
+
+        if settings.fernet_key:
+            keys.append(settings.fernet_key.encode() if isinstance(settings.fernet_key, str) else settings.fernet_key)
+        if settings.fernet_key_previous:
+            prev = (
+                settings.fernet_key_previous.encode()
+                if isinstance(settings.fernet_key_previous, str)
+                else settings.fernet_key_previous
+            )
+            if prev not in keys:
+                keys.append(prev)
+
+        if keys:
+            return keys
+
+        # GCP Secret Manager
+        secret_project = settings.gcp_encryption_key_project or os.getenv(
+            "GCP_ENCRYPTION_KEY_PROJECT"
+        )
+        secret_name = settings.gcp_encryption_key_secret or os.getenv(
+            "GCP_ENCRYPTION_KEY_SECRET"
+        )
         if secret_project and secret_name:
             try:
                 from google.cloud import secretmanager
@@ -514,9 +559,7 @@ class CredentialManager:
                     f"projects/{secret_project}/secrets/{secret_name}/versions/latest"
                 )
                 response = client.access_secret_version(name=secret_path)
-                key_bytes = response.payload.data
-                # Expect the secret to store the raw Fernet key bytes or its base64 form
-                return key_bytes
+                return [response.payload.data]
             except Exception as e:
                 logger.error(
                     "Failed to load encryption key from Google Secret Manager, "
@@ -524,24 +567,29 @@ class CredentialManager:
                     {"error": str(e), "project": secret_project, "secret": secret_name},
                 )
 
-        # 2) Fall back to local file
         key_file = "encryption.key"
         if os.path.exists(key_file):
             with open(key_file, "rb") as f:
-                return f.read()
+                return [f.read()]
 
-        # 3) Generate and persist a new key locally
+        if settings.is_production_like:
+            raise RuntimeError(
+                "FERNET_KEY must be set in production-like environments "
+                "(file-generated keys are not allowed)."
+            )
+
         key = Fernet.generate_key()
         with open(key_file, "wb") as f:
             f.write(key)
-        return key
-    
+        logger.warning("Generated new local encryption.key — set FERNET_KEY for shared deploys")
+        return [key]
+
     def encrypt_credentials(self, credentials: dict) -> str:
         """Encrypt credentials dictionary"""
         credentials_json = json.dumps(credentials)
         encrypted = self.cipher.encrypt(credentials_json.encode())
         return base64.b64encode(encrypted).decode()
-    
+
     def decrypt_credentials(self, encrypted_credentials: str) -> dict:
         """Decrypt credentials string"""
         encrypted = base64.b64decode(encrypted_credentials.encode())
@@ -552,41 +600,54 @@ class CredentialManager:
 credential_manager = CredentialManager()
 
 def _dialect_type(column: str, dialect_name: str) -> str:
-    """Return the correct DDL type per dialect for ad-hoc ALTERs.
-
-    TODO (Phase 2): delete this whole init_db ALTER block once Alembic runs
-    proper, portable migrations.
-    """
+    """Return the correct DDL type per dialect for ad-hoc ALTERs (dev bridge only)."""
     is_postgres = dialect_name == "postgresql"
     if column.endswith("_at"):
         return "TIMESTAMP" if is_postgres else "DATETIME"
     if column == "password_hash":
         return "VARCHAR(255)"
+    if column == "user_id":
+        return "VARCHAR(36)"
+    if column == "token_version":
+        return "INTEGER" if is_postgres else "INTEGER"
     if column in ("is_active", "is_superuser"):
         return "BOOLEAN" if is_postgres else "TINYINT(1)"
-    # performance duration columns
     return "DOUBLE PRECISION" if is_postgres else "DOUBLE"
 
 
 async def init_db():
-    # Create all tables from ORM metadata (safe for greenfield deploys)
+    """Create tables. Legacy ALTER bridge runs only outside production-like env.
+
+    Production/staging must use ``alembic upgrade head`` (docker-entrypoint).
+    Set APPLY_LEGACY_SCHEMA_ALTERS=false to disable ALTERs in development too.
+    """
     Base.metadata.create_all(bind=engine)
+
+    settings = get_settings()
+    if not settings.should_apply_legacy_alters:
+        logger.info(
+            "Skipping legacy init_db ALTER TABLE bridge "
+            "(use Alembic migrations; ENVIRONMENT=%s)",
+            settings.environment,
+        )
+        return
 
     inspector = inspect(engine)
     dialect_name = engine.dialect.name
 
     def _ensure_columns(table: str, columns: list[str]) -> None:
+        if table not in inspector.get_table_names():
+            return
         existing = {col["name"] for col in inspector.get_columns(table)}
         for column in columns:
             if column in existing:
                 continue
             col_type = _dialect_type(column, dialect_name)
-            # Postgres uses standard identifier quoting; MySQL uses backticks.
             quoted = f'"{column}"' if dialect_name == "postgresql" else f"`{column}`"
             with engine.connect() as conn:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {quoted} {col_type}"))
                 conn.commit()
-                logger.info("Added %s column to %s table", column, table)
+                logger.info("Added %s column to %s table (legacy bridge)", column, table)
 
     _ensure_columns(
         "analyses",
@@ -597,25 +658,23 @@ async def init_db():
             "duration_seconds",
             "processing_duration_seconds",
             "setup_duration_seconds",
+            "user_id",
         ],
     )
-    # Normalise NULL raw_llm_output to empty string for downstream code that
-    # expects a string.
     with engine.connect() as conn:
         conn.execute(
             text("UPDATE analyses SET raw_llm_output = '' WHERE raw_llm_output IS NULL")
         )
         conn.commit()
 
-    # Ensure the auth-required columns exist on legacy user tables.
-    _ensure_columns("users", ["password_hash", "is_active", "is_superuser"])
+    _ensure_columns("users", ["password_hash", "is_active", "is_superuser", "token_version"])
     with engine.connect() as conn:
-        # Backfill is_active=true for rows that predate the column (NULL means
-        # pre-migration insert; treat as active so we don't accidentally lock
-        # out existing service accounts).
         conn.execute(text("UPDATE users SET is_active = TRUE WHERE is_active IS NULL"))
         conn.execute(
             text("UPDATE users SET is_superuser = FALSE WHERE is_superuser IS NULL")
+        )
+        conn.execute(
+            text("UPDATE users SET token_version = 0 WHERE token_version IS NULL")
         )
         conn.commit()
 
