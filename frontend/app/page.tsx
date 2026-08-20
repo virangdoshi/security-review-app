@@ -17,6 +17,7 @@ import Header from '@/components/Header'
 import SidebarNavigation from '@/components/SidebarNavigation'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import { apiClient } from '@/lib/apiClient'
+import Link from 'next/link'
 
 // ---------- Types ----------
 
@@ -281,12 +282,12 @@ export default function Home() {
             <div className="panel">
               <div className="panel-header">
                 <span>Recent reviews</span>
-                <a
+                <Link
                   href="/reviews"
                   className="text-fg-subtle hover:text-fg transition-colors normal-case tracking-normal font-normal inline-flex items-center gap-1"
                 >
                   View all <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-                </a>
+                </Link>
               </div>
 
               {loading ? (
