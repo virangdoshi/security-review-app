@@ -5,7 +5,7 @@ import { Suspense } from 'react'
 import { DarkModeProvider } from '@/contexts/DarkModeContext'
 import NavigationProvider from '@/contexts/NavigationContext'
 import ErrorBoundary from '@/components/ErrorBoundary'
-import StackAiEmbed from '@/components/StackAiEmbed'
+import StackAiEmbedGate from '@/components/StackAiEmbedGate'
 import CommandPaletteMount from '@/components/CommandPaletteMount'
 
 const inter = Inter({ subsets: ['latin'] })
@@ -39,7 +39,7 @@ export default function RootLayout({
                 {children}
               </Suspense>
               <CommandPaletteMount />
-              <StackAiEmbed />
+              <StackAiEmbedGate />
             </ErrorBoundary>
           </NavigationProvider>
         </DarkModeProvider>

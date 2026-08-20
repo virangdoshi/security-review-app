@@ -15,6 +15,7 @@ import {
   CalendarIcon,
 } from '@heroicons/react/24/outline'
 import { formatToLocalDateTime } from '../lib/dateUtils'
+import { apiClient } from '../lib/apiClient'
 
 interface PreviousReviewsProps {
   /** @deprecated Theme now comes from CSS tokens. */
@@ -159,8 +160,6 @@ export default function PreviousReviews({ onAnalysisSelected }: PreviousReviewsP
   const [pageSize] = useState(15)
   const [totalCount, setTotalCount] = useState(0)
 
-  const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-
   const stats = React.useMemo(
     () => ({
       total: analyses.length,
@@ -185,8 +184,8 @@ export default function PreviousReviews({ onAnalysisSelected }: PreviousReviewsP
         const fetchLimit = 15
         const skip = (page - 1) * fetchLimit
 
-        const response = await fetch(
-          `${apiBaseUrl}/api/analysis/analyses?skip=${skip}&limit=${fetchLimit}`
+        const response = await apiClient(
+          `/api/analysis/analyses?skip=${skip}&limit=${fetchLimit}`
         )
         if (!response.ok) throw new Error(`Failed to fetch: ${response.status}`)
 
@@ -204,7 +203,7 @@ export default function PreviousReviews({ onAnalysisSelected }: PreviousReviewsP
         setLoading(false)
       }
     },
-    [apiBaseUrl]
+    []
   )
 
   const handleRefresh = useCallback(() => {
@@ -263,7 +262,7 @@ export default function PreviousReviews({ onAnalysisSelected }: PreviousReviewsP
 
     try {
       setDeletingId(analysisId)
-      const response = await fetch(`${apiBaseUrl}/api/analysis/analyses/${analysisId}`, {
+      const response = await apiClient(`/api/analysis/analyses/${analysisId}`, {
         method: 'DELETE',
       })
       if (!response.ok) throw new Error('Delete failed')

@@ -7,7 +7,7 @@ import {
   ExclamationTriangleIcon,
   CheckCircleIcon,
 } from '@heroicons/react/24/outline'
-import { getAuthHeadersAsync } from '@/lib/authHeaders'
+import { apiClient } from '@/lib/apiClient'
 import { LLM_API_KEY_PROVIDERS, type LlmApiKeyProviderId } from '@/lib/integrationsCatalog'
 
 type ProviderId = LlmApiKeyProviderId
@@ -67,7 +67,7 @@ export default function ApiKeysSettings({
     setLoading(true)
     setAuthError(false)
     try {
-      const res = await fetch('/api/users/api-keys', { headers: await getAuthHeadersAsync() })
+      const res = await apiClient('/api/users/api-keys')
       if (res.status === 401) {
         setAuthError(true)
         setKeys([])
@@ -106,9 +106,8 @@ export default function ApiKeysSettings({
     setFormSuccess(null)
     setSavingProvider(provider)
     try {
-      const res = await fetch('/api/users/api-keys', {
+      const res = await apiClient('/api/users/api-keys', {
         method: 'POST',
-        headers: await getAuthHeadersAsync(),
         body: JSON.stringify({
           provider,
           key_name: name,
@@ -149,9 +148,8 @@ export default function ApiKeysSettings({
     setDeletingId(id)
     setFormError(null)
     try {
-      const res = await fetch(`/api/users/api-keys/${id}`, {
+      const res = await apiClient(`/api/users/api-keys/${id}`, {
         method: 'DELETE',
-        headers: await getAuthHeadersAsync(),
       })
       if (res.status === 401) {
         setAuthError(true)

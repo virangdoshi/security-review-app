@@ -293,4 +293,4 @@ LOG_LEVEL=debug
 - [API Reference](API_REFERENCE.md) - Complete API documentation
 - [Moderation Guide](MODERATION_GUIDE.md) - Content safety policies
 - [Threat Modeling Guide](THREAT_MODELING_GUIDE.md) - Multi-framework analysis
-- [Integration Examples](INTEGRATION_EXAMPLES.md) - Real-world examples
+- [Knowledge Base Setup](KNOWLEDGE_BASE_SETUP.md) - Real-world integration examples

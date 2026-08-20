@@ -1,11 +1,11 @@
-"""Helpers for per-user knowledge integration identity (Confluence, Notion, SharePoint)."""
+"""Helpers for per-user knowledge integration identity (Confluence, Notion)."""
 
 from __future__ import annotations
 
 from typing import Optional, Tuple
 
 # Slugs used in API paths and UI (one integration per type per user)
-ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS = frozenset({"confluence", "notion", "sharepoint"})
+ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS = frozenset({"confluence", "notion"})
 
 
 def scoped_integration_name(user_id: str, integration_slug: str) -> str:

@@ -551,14 +551,15 @@ Are there any alternatives to that approach?
 ## 📚 Additional Resources
 
 ### Documentation
-- [API Documentation](../backend/docs/api.md)
+- [API Reference](API_REFERENCE.md)
 - [Integrations Setup](KNOWLEDGE_BASE_SETUP.md)
 - [Security Analysis Guide](SECURITY_ANALYSIS_GUIDE.md)
+- [Usage Guide](USAGE_GUIDE.md)
 
-### Training Materials
-- [Security Review Best Practices](TRAINING.md)
-- [Chat Interface Tutorial](TUTORIAL.md)
-- [Integrations Management](KB_MANAGEMENT.md)
+### Related guides
+- [Chat Interface Guide](CHAT_INTERFACE_GUIDE.md) (this document)
+- [Knowledge Base Setup](KNOWLEDGE_BASE_SETUP.md)
+- [Custom Knowledge Guide](CUSTOM_KNOWLEDGE_GUIDE.md)
 
 ### Support Resources
 - [Troubleshooting Guide](TROUBLESHOOTING.md)

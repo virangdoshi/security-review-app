@@ -7,8 +7,10 @@ from typing import List
 
 from app.database import SessionLocal, get_db
 from app.logging_config import get_request_aware_logger
-from app.models import AnalysisRequest, AnalysisResponse, Finding, Priority, SourceType
+from app.models import AnalysisRequest, AnalysisResponse, User
+from app.routers.auth import get_current_user, require_superuser
 from app.rate_limit import limiter
+from app.services.analysis_runner import run_analysis_background
 from app.services.analysis_service import AnalysisService
 from app.services.document_service import DocumentService
 from app.services.vector_service import VectorService
@@ -19,188 +21,17 @@ router = APIRouter()
 logger = get_request_aware_logger(__name__)
 
 
-async def _run_analysis_background(
-    analysis_id: str,
-    document_id: str,
-    analysis_type: str,
-    options: dict,
-    user_id: str = "default",
-):
-    """Background task with proper resource management and detailed logging"""
-    import sys
-    bg_logger = get_request_aware_logger(__name__ + ".background")
-    
-    bg_logger.info("=== STARTING BACKGROUND ANALYSIS TASK ===", {
-        "analysis_id": analysis_id,
-        "document_id": document_id,
-        "analysis_type": analysis_type,
-        "user_id": user_id,
-        "options_keys": list(options.keys()) if options else [],
-        "python_version": sys.version,
-        "task_started": datetime.utcnow().isoformat()
-    })
-    
-    # Create new database session for background task
-    db = SessionLocal()
-    try:
-        # Test database connection
-        bg_logger.debug("Testing database connection", {
-            "analysis_id": analysis_id
-        })
-        db.execute(text("SELECT 1"))
-        bg_logger.info("Database connection successful", {
-            "analysis_id": analysis_id
-        })
-        
-        # Always use enhanced analysis service (now includes one-shot optimization)
-        use_optimized = True
-        
-        bg_logger.info("Creating enhanced analysis service (one-shot optimization)", {
-            "analysis_id": analysis_id,
-            "use_optimized": use_optimized
-        })
-        
-        service = AnalysisService(db, user_id=user_id)
-        bg_logger.info("Using AnalysisService (one-shot optimization enabled)", {
-            "analysis_id": analysis_id,
-            "service_class": service.__class__.__name__
-        })
-        
-        # Update analysis status to 'processing'
-        bg_logger.info("Updating analysis status to processing", {
-            "analysis_id": analysis_id
-        })
-        
-        try:
-            from app.database import AnalysisTable
-            analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
-            if analysis_record:
-                analysis_record.status = "processing"
-                analysis_record.started_at = datetime.utcnow()
-                db.commit()
-                bg_logger.info("Analysis status updated to processing", {
-                    "analysis_id": analysis_id,
-                    "record_found": True
-                })
-            else:
-                bg_logger.warning("Analysis record not found for status update", {
-                    "analysis_id": analysis_id
-                })
-        except Exception as status_err:
-            bg_logger.error("Failed to update analysis status", {
-                "analysis_id": analysis_id,
-                "error": str(status_err),
-                "error_type": type(status_err).__name__
-            })
-        
-        # Perform the actual analysis
-        bg_logger.info("Starting analysis performance", {
-            "analysis_id": analysis_id,
-            "analysis_started": datetime.utcnow().isoformat()
-        })
-        
-        result = await service.perform_analysis(analysis_id, document_id, analysis_type, options)
-        
-        bg_logger.info("=== BACKGROUND ANALYSIS COMPLETED SUCCESSFULLY ===", {
-            "analysis_id": analysis_id,
-            "document_id": document_id,
-            "findings_count": len(result.findings) if result else 0,
-            "components_count": len(result.components) if result else 0,
-            "confidence_score": result.confidence_score if result else 0.0,
-            "completed_at": datetime.utcnow().isoformat()
-        })
-        
-    except Exception as e:
-        bg_logger.error("=== BACKGROUND ANALYSIS FAILED ===", {
-            "analysis_id": analysis_id,
-            "document_id": document_id,
-            "error": str(e)[:200] + "..." if len(str(e)) > 200 else str(e),
-            "error_type": type(e).__name__,
-            "stack_trace": traceback.format_exc(),
-            "failed_at": datetime.utcnow().isoformat()
-        })
-        
-        # Update analysis status to failed
-        try:
-            from app.database import AnalysisTable
-            from app.models import Finding, Priority, SourceType
-            analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
-            if analysis_record:
-                old_status = analysis_record.status
-                analysis_record.status = "failed"
-                analysis_record.completed_at = datetime.utcnow()
-                analysis_record.confidence_score = 0.0
-                analysis_record.summary = {
-                    "executive_summary": f"Analysis failed due to: {str(e)[:500]}",
-                    "key_findings": [],
-                    "risk_overview": {
-                        "critical_count": 0,
-                        "high_count": 0,
-                        "medium_count": 0,
-                        "low_count": 0,
-                        "overall_risk_level": "unknown",
-                    },
-                    "compliance_status": {
-                        "compliant_areas": [],
-                        "non_compliant_areas": [],
-                        "overall_status": "unknown",
-                    },
-                }
-                meta = analysis_record.analysis_metadata if isinstance(analysis_record.analysis_metadata, dict) else {}
-                meta["error_details"] = str(e)[:500] + ("..." if len(str(e)) > 500 else "")
-                meta["error_type"] = type(e).__name__
-                meta["failed_at"] = datetime.utcnow().isoformat()
-                analysis_record.analysis_metadata = meta
-                
-                # Create a proper Finding object for the error
-                error_finding = Finding(
-                    id=str(uuid.uuid4()),
-                    title="Analysis Failed",
-                    description=str(e)[:500] + "..." if len(str(e)) > 500 else str(e),
-                    severity="medium",
-                    priority="P2",
-                    source_type="internal_mandatory",
-                    recommendation="Please check the logs for more details and try again."
-                )
-                
-                # IMPORTANT: AnalysisTable.findings is a JSON column; store plain dicts.
-                analysis_record.findings = [error_finding.model_dump()]
-                db.commit()
-                
-                bg_logger.info("Analysis status updated to failed", {
-                    "analysis_id": analysis_id,
-                    "old_status": old_status,
-                    "new_status": "failed",
-                    "error_recorded": str(e)[:200] + "..." if len(str(e)) > 200 else str(e)
-                })
-            else:
-                bg_logger.warning("Analysis record not found for status update", {
-                    "analysis_id": analysis_id
-                })
-                
-        except Exception as commit_error:
-            bg_logger.error("Failed to update analysis status", {
-                "analysis_id": analysis_id,
-                "commit_error": str(commit_error),
-                "commit_error_type": type(commit_error).__name__,
-                "original_error": str(e),
-                "stack_trace": traceback.format_exc()
-            })
-            db.rollback()
-            
-    finally:
-        # Always close the database session
-        try:
-            db.close()
-            bg_logger.debug("Database session closed", {
-                "analysis_id": analysis_id
-            })
-        except Exception as close_err:
-            bg_logger.error("Failed to close database session", {
-                "analysis_id": analysis_id,
-                "close_error": str(close_err)
-            })
+def _user_id(current_user: User) -> str:
+    return str(current_user.id)
 
+
+def _assert_analysis_access(record, current_user: User) -> None:
+    """Raise 404 if missing or not owned (superusers may access any)."""
+    if record is None:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    owner = getattr(record, "user_id", None)
+    if owner and owner != str(current_user.id) and not getattr(current_user, "is_superuser", False):
+        raise HTTPException(status_code=404, detail="Analysis not found")
 
 async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
     """Monitor analysis and mark as failed if it times out"""
@@ -351,7 +182,9 @@ async def analyze_document(
     request: Request,
     analysis_request: AnalysisRequest,
     background_tasks: BackgroundTasks,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Analyze a document for security design issues with comprehensive logging
@@ -435,12 +268,12 @@ async def analyze_document(
             "document_type": type(document).__name__
         })
         
-        # Start analysis with enhanced service (now includes one-shot optimization)
+        uid = _user_id(current_user)
         logger.debug("Creating AnalysisService (with one-shot optimization)", {
-            "user_id": "default"  # TODO: Get from auth
+            "user_id": uid
         })
         
-        analysis_service = AnalysisService(db, user_id="default")  # TODO: Get from auth
+        analysis_service = AnalysisService(db, user_id=uid)
         analysis_id = str(uuid.uuid4())
         
         logger.info("AnalysisService created (one-shot optimization enabled)", {
@@ -539,17 +372,17 @@ async def analyze_document(
             "document_id": analysis_request.document_id,
             "analysis_type": normalized_analysis_type,
             "background_tasks_count": len(background_tasks.tasks) if hasattr(background_tasks, 'tasks') else 'unknown',
-            "task_function": "_run_analysis_background"
+            "task_function": "run_analysis_background"
         })
         
         try:
             background_tasks.add_task(
-                _run_analysis_background,
+                run_analysis_background,
                 analysis_id,
                 analysis_request.document_id,
                 normalized_analysis_type,
                 analysis_request.options or {},
-                "default"
+                uid,
             )
             
             logger.info("✅ Background analysis task scheduled successfully", {
@@ -606,20 +439,18 @@ async def analyze_document(
             "error_type": type(e).__name__,
             "stack_trace": traceback.format_exc()
         })
-        # Return placeholder with error info instead of raising exception
-        placeholder.findings = [Finding(
-            id=str(uuid.uuid4()),
-            title="Analysis Error",
-            description=f"Analysis failed: {str(e)}",
-            severity="high",
-            priority=Priority.P0,
-            source_type=SourceType.INTERNAL_MANDATORY
-        )]
-        return placeholder
+        # Do not return HTTP 200 with a pending placeholder — clients would poll a
+        # run that was never successfully scheduled and show a false "complete".
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to start analysis: {str(e)}",
+        )
 
 
 @router.post("/cleanup-stuck-analyses")
-async def cleanup_stuck_analyses():
+async def cleanup_stuck_analyses(
+    current_user: User = Depends(require_superuser),
+):
     """Manual endpoint to clean up stuck analyses"""
     try:
         await _mark_stuck_analyses_as_failed()
@@ -635,7 +466,9 @@ async def cleanup_stuck_analyses():
 @router.get("/analyze/{analysis_id}", response_model=AnalysisResponse)
 async def get_analysis_result(
     analysis_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Get the result of a document analysis
@@ -646,7 +479,7 @@ async def get_analysis_result(
     })
     
     try:
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=_user_id(current_user))
         result = await analysis_service.get_analysis(analysis_id)
         
         if not result:
@@ -680,7 +513,9 @@ async def get_analysis_result(
 @router.get("/analyze/{analysis_id}/status")
 async def get_analysis_status(
     analysis_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Get the status of an ongoing analysis
@@ -709,12 +544,19 @@ async def get_analysis_status(
                 AnalysisTable.components,
                 AnalysisTable.summary,
                 AnalysisTable.analysis_metadata,
+                AnalysisTable.user_id,
             )
             .filter(AnalysisTable.id == analysis_id)
             .first()
         )
         if not record:
             logger.warning("Analysis not found for status check", {"analysis_id": analysis_id})
+            raise HTTPException(status_code=404, detail="Analysis not found")
+        if (
+            record.user_id
+            and record.user_id != _user_id(current_user)
+            and not getattr(current_user, "is_superuser", False)
+        ):
             raise HTTPException(status_code=404, detail="Analysis not found")
 
         db_status = (record.status or "unknown").lower()
@@ -796,10 +638,27 @@ async def get_analysis_status(
         message = f"Analysis {final_status}"
         if final_status == "failed" and failure_reason:
             message = failure_reason
+        elif final_status == "processing":
+            if db_status == "pending":
+                message = "Queued — waiting to start"
+            else:
+                message = "Running security review pipeline"
+
+        # Soft progress for the UI (no fine-grained stage telemetry yet).
+        if final_status in ("completed", "failed"):
+            progress = 100
+        elif db_status == "pending":
+            progress = 5
+        elif elapsed_seconds is not None:
+            # Climb toward 90% over ~3 minutes while still running.
+            progress = min(90, int(10 + (elapsed_seconds / 180.0) * 80))
+        else:
+            progress = 15
 
         return {
             "analysis_id": analysis_id,
             "status": final_status,
+            "progress": progress,
             "findings_count": findings_count,
             "components_count": components_count,
             "confidence_score": confidence_score,
@@ -833,6 +692,8 @@ async def search_analyses(
     q: str = Query(..., description="Semantic search query over analysis summaries and findings"),
     top_k: int = Query(20, ge=1, le=50),
     db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """Search analyses by semantic similarity (Pinecone index). Returns full analyses from SQL."""
     try:
@@ -842,7 +703,7 @@ async def search_analyses(
         hits = await vector_service.search_analyses(query=q, top_k=top_k)
         if not hits:
             return {"analyses": [], "total": 0}
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=_user_id(current_user))
         analyses = []
         for h in hits:
             aid = h.get("analysis_id")
@@ -863,13 +724,15 @@ async def search_analyses(
 async def list_analyses(
     skip: int = 0,
     limit: int = 50,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     List all analyses with pagination metadata
     """
     try:
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=_user_id(current_user))
         analyses = await analysis_service.list_analyses(skip, limit)
         total_count = await analysis_service.get_analyses_count()
         
@@ -891,7 +754,10 @@ async def list_analyses(
 
 
 @router.get("/analyses/{analysis_id}/from-pinecone")
-async def get_analysis_from_pinecone(analysis_id: str):
+async def get_analysis_from_pinecone(
+    analysis_id: str,
+    current_user: User = Depends(get_current_user),
+):
     """
     Return full analysis from Pinecone if stored (analysis_payload_gz).
     For analyses saved after this feature, includes summary, components, threats, findings, gap_analysis, etc.
@@ -916,6 +782,7 @@ async def get_analysis_from_pinecone(analysis_id: str):
 async def get_analysis_findings_from_pinecone(
     analysis_id: str,
     limit: int = Query(500, le=1000),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Return all findings for an analysis from Pinecone (for external processes).
@@ -937,13 +804,15 @@ async def get_analysis_findings_from_pinecone(
 @router.delete("/analyses/{analysis_id}")
 async def delete_analysis(
     analysis_id: str,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """
     Delete an analysis
     """
     try:
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=_user_id(current_user))
         success = await analysis_service.delete_analysis(analysis_id)
         
         if not success:

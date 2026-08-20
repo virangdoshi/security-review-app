@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from app.models import AnalysisRequest, AnalysisResponse
-from app.routers.analysis import _run_analysis_background
+from app.services.analysis_runner import run_analysis_background as _run_analysis_background
 
 
 class TestAnalysisRouter:
@@ -72,7 +72,7 @@ class TestAnalysisRouter:
         
         # Mock analysis service
         mock_service = AsyncMock()
-        with patch('app.routers.analysis.AnalysisService', return_value=mock_service):
+        with patch('app.services.analysis_service.AnalysisService', return_value=mock_service):
             await _run_analysis_background(analysis_id, document_id, analysis_type, options, user_id)
             
             # Verify service was called
@@ -97,7 +97,7 @@ class TestAnalysisRouter:
         mock_analysis = MagicMock()
         mock_db_session.query.return_value.filter.return_value.first.return_value = mock_analysis
         
-        with patch('app.routers.analysis.AnalysisService', return_value=mock_service):
+        with patch('app.services.analysis_service.AnalysisService', return_value=mock_service):
             await _run_analysis_background(analysis_id, document_id, analysis_type, options, user_id)
             
             # Verify analysis status was updated to failed
@@ -121,7 +121,7 @@ class TestAnalysisRouter:
         # Mock database to raise exception during failure handling
         mock_db_session.query.side_effect = Exception("Database error")
         
-        with patch('app.routers.analysis.AnalysisService', return_value=mock_service):
+        with patch('app.services.analysis_service.AnalysisService', return_value=mock_service):
             # Should not raise exception, but should log error
             await _run_analysis_background(analysis_id, document_id, analysis_type, options, user_id)
             

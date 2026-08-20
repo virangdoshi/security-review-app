@@ -11,6 +11,7 @@ import {
   MagnifyingGlassIcon,
 } from '@heroicons/react/24/outline'
 import PageShell from '@/components/PageShell'
+import { apiClient } from '@/lib/apiClient'
 import type { IndexedDocumentRow, IndexedDocumentsListResponse } from '@/types'
 
 interface AnalyzeAcceptedResponse {
@@ -50,10 +51,6 @@ function humanizeDocumentType(raw: string | undefined | null): string {
     .join(' ')
 }
 
-function apiBase() {
-  return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-}
-
 export default function IndexedDocumentsPage() {
   const [mounted, setMounted] = useState(false)
   const [skip, setSkip] = useState(0)
@@ -75,7 +72,7 @@ export default function IndexedDocumentsPage() {
     try {
       const params = new URLSearchParams({ skip: String(skip), limit: String(PAGE_SIZE) })
       if (searchQuery.trim()) params.set('q', searchQuery.trim())
-      const res = await fetch(`${apiBase()}/api/documents/indexed?${params.toString()}`, {
+      const res = await apiClient(`/api/documents/indexed?${params.toString()}`, {
         cache: 'no-store',
       })
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`)
@@ -104,9 +101,8 @@ export default function IndexedDocumentsPage() {
     setReviewBanner(null)
     setStartingByDocId((s) => ({ ...s, [row.id]: true }))
     try {
-      const res = await fetch(`${apiBase()}/api/analysis/analyze`, {
+      const res = await apiClient('/api/analysis/analyze', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           document_id: row.id,
           analysis_type: 'security_review',

@@ -1,6 +1,7 @@
 'use client'
 
 import { ReactNode } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   ArrowLeftIcon,
@@ -106,18 +107,18 @@ export default function PageShell({
 function Breadcrumbs({ items }: { items: Crumb[] }) {
   return (
     <nav className="flex items-center gap-1.5 text-xs text-fg-subtle">
-      <a href="/" className="hover:text-fg transition-colors" aria-label="Home">
+      <Link href="/" className="hover:text-fg transition-colors" aria-label="Home">
         <HomeIcon className="w-3.5 h-3.5" />
-      </a>
+      </Link>
       {items.map((item, i) => {
         const isLast = i === items.length - 1
         return (
           <span key={i} className="flex items-center gap-1.5">
             <ChevronRightIcon className="w-3 h-3" />
             {item.href && !isLast ? (
-              <a href={item.href} className="hover:text-fg transition-colors">
+              <Link href={item.href} className="hover:text-fg transition-colors">
                 {item.label}
-              </a>
+              </Link>
             ) : (
               <span className={isLast ? 'text-fg font-medium' : ''}>{item.label}</span>
             )}

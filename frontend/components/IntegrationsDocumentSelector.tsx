@@ -9,8 +9,7 @@ import {
   CheckIcon,
 } from '@heroicons/react/24/outline'
 import { formatToLocalDate } from '../lib/dateUtils'
-import { apiUrl } from '../lib/apiBase'
-import { getAuthHeadersAsync } from '../lib/authHeaders'
+import { apiClient } from '../lib/apiClient'
 import { Document } from '@/types'
 
 interface KnowledgeDocument {
@@ -82,9 +81,8 @@ export default function IntegrationsDocumentSelector({
     }
 
     try {
-      const response = await fetch(
-        apiUrl(`/api/integrations/document-suggestions?query=${encodeURIComponent(query)}&limit=8`),
-        { headers: await getAuthHeadersAsync() }
+      const response = await apiClient(
+        `/api/integrations/document-suggestions?query=${encodeURIComponent(query)}&limit=8`
       )
 
       if (response.ok) {
@@ -103,9 +101,8 @@ export default function IntegrationsDocumentSelector({
     setError(null)
 
     try {
-      const response = await fetch(apiUrl('/api/fetch-document-by-url'), {
+      const response = await apiClient('/api/fetch-document-by-url', {
         method: 'POST',
-        headers: await getAuthHeadersAsync(),
         body: JSON.stringify({ url }),
       })
 
@@ -145,13 +142,10 @@ export default function IntegrationsDocumentSelector({
     setError(null)
 
     try {
-      const response = await fetch(
-        apiUrl(
-          `/api/integrations/engineering-documents${
-            query ? `?query=${encodeURIComponent(query)}` : ''
-          }`
-        ),
-        { headers: await getAuthHeadersAsync() }
+      const response = await apiClient(
+        `/api/integrations/engineering-documents${
+          query ? `?query=${encodeURIComponent(query)}` : ''
+        }`
       )
 
       if (!response.ok) {

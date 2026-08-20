@@ -1,64 +1,43 @@
 # Quick Start Guide
 
-## 🚀 Get Started in 5 Minutes
+## Get started in minutes
 
-### Option 1: Try the Mock UI (Fastest - No Setup Required)
-
-```bash
-# Clone the repository
-git clone https://github.com/your-org/security-design-review-assistant.git
-cd security-design-review-assistant
-
-# Start the mock interface
-./start-mock.sh
-```
-
-**What you get:**
-- ✅ Complete UI demonstration
-- ✅ Simulated document upload and analysis
-- ✅ Interactive chat with pre-programmed responses
-- ✅ No API keys or backend services needed
-- ✅ Full feature exploration
-
-**Access:** http://localhost:3000 (toggle "🎭 Mock Mode")
-
----
-
-### Option 2: Full Docker Setup (Production Ready)
+### Option 1: Docker Compose (recommended)
 
 ```bash
-# Clone the repository
-git clone https://github.com/your-org/security-design-review-assistant.git
-cd security-design-review-assistant
+git clone https://github.com/virangdoshi/security-review-app.git
+cd security-review-app
 
-# Configure environment
 cp .env.example .env
-# Edit .env with your API keys
+# Required: SECRET_KEY (≥32 chars), FERNET_KEY, at least one LLM key
+# Recommended: ALLOW_SELF_REGISTRATION=false, JWT_ISSUER / JWT_AUDIENCE
 
-# Start all services
 ./start.sh
+# or: docker compose up -d
 ```
 
-**What you get:**
-- ✅ Complete production system
-- ✅ Real AI-powered analysis
-- ✅ Knowledge base integration
-- ✅ Database and vector storage
-- ✅ All features enabled
+Compose runs Postgres + Redis + API + frontend. The backend entrypoint applies **`alembic upgrade head`**.
 
-**Access:** http://localhost:3000
+**Access:** http://localhost:3000/login
+
+**Stop Compose:** `./stop.sh`
 
 ---
 
-### Option 3: Manual Development Setup
+### Option 2: Manual development setup
 
 ```bash
+# Postgres (example)
+docker compose up -d db
+
 # Backend (Terminal 1)
 cd backend
 python3 -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+source venv/bin/activate
 pip install -r requirements.txt
-uvicorn main:app --reload
+cp ../.env.example .env   # set DATABASE_URL, SECRET_KEY, FERNET_KEY, LLM keys
+alembic upgrade head
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 # Frontend (Terminal 2)
 cd frontend
@@ -66,186 +45,83 @@ npm install
 npm run dev
 ```
 
-**Access:** 
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- API Docs: http://localhost:8000/docs
+**Access:**
+- App (use this origin for cookies): http://localhost:3000
+- Login: http://localhost:3000/login
+- Backend: http://localhost:8000
+- API docs (`DEBUG=true`): http://localhost:8000/docs
 
-## 🎯 First Steps
+### First admin
 
-### 1. Upload Your First Document
-
-1. **Navigate to Upload Tab**
-2. **Drag & Drop** a PDF or Markdown file
-3. **Wait for processing** (automated)
-4. **Start Security Analysis**
-
-**Try these sample documents:**
-- Product Requirements Document (PRD)
-- Technical Design Document
-- Architecture Diagram
-- API Specification
-
-### 2. Explore Analysis Results
-
-After analysis completes, you'll see:
-
-**📊 Components Identified**
-- Databases, APIs, Infrastructure
-- Technologies and frameworks
-- Security controls
-
-**🎭 Threats Detected**
-- STRIDE framework analysis
-- Risk levels and impacts
-- Attack surface mapping
-
-**🔍 Findings Generated**
-- Prioritized security issues (P0-P3)
-- Policy compliance gaps
-- Actionable recommendations
-
-### 3. Chat with Your Analysis
-
-1. **Go to Chat Tab**
-2. **Ask questions** like:
-   - "What are the high priority findings?"
-   - "Tell me about authentication issues"
-   - "What should I fix first?"
-
-### 4. Connect Knowledge Base (Optional)
-
-1. **Go to Knowledge Base Tab**
-2. **Click "Add Integration"**
-3. **Choose your platform:**
-   - Confluence (company documentation)
-   - Notion (team wikis)
-   - SharePoint (enterprise docs)
-
-## 🔧 Essential Configuration
-
-### Environment Variables (.env)
-
-```env
-# LLM Providers (choose one or both)
-OPENAI_API_KEY=sk-your-openai-key
-ANTHROPIC_API_KEY=sk-ant-your-anthropic-key
-
-# Vector Database
-PINECONE_API_KEY=your-pinecone-key
-PINECONE_ENVIRONMENT=your-pinecone-env
-
-# Database (Cloud SQL proxy: run ./start-cloud-sql-proxy.sh, then use 127.0.0.1:3306)
-DATABASE_URL=mysql+pymysql://user:pass@127.0.0.1:3306/security_review
-
-# Frontend URL
-NEXT_PUBLIC_API_URL=http://localhost:8000
+```bash
+cd backend
+python scripts/create_admin.py   # password from stdin
 ```
 
-### Minimum Required Setup
+Local/dev may auto-bootstrap `admin`/`admin` outside production — change that password before shared use. See [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md).
 
-For quick testing, you only need:
-- One LLM API key (OpenAI OR Anthropic)
-- Pinecone API key (for vector search)
-- MySQL database (Cloud SQL or local on port 3306)
+## First steps
 
-## 📚 Documentation
+### 1. Sign in
 
-### Essential Reading
-- **[Complete Usage Guide](USAGE_GUIDE.md)** - Comprehensive feature documentation
-- **[Knowledge Base Setup](KNOWLEDGE_BASE_SETUP.md)** - Connect your documentation
-- **[Security Analysis Guide](SECURITY_ANALYSIS_GUIDE.md)** - Understand analysis features
-- **[Chat Interface Guide](CHAT_INTERFACE_GUIDE.md)** - Master the chat interface
+Open `/login`, then use the dashboard. Browser API calls use an HttpOnly cookie (not `localStorage`).
 
-### Quick Reference
-- **[Troubleshooting](TROUBLESHOOTING.md)** - Common issues and solutions
-- **[FAQ](FAQ.md)** - Frequently asked questions
-- **[API Documentation](../backend/docs/api.md)** - REST API reference
+### 2. Upload a document
 
-## 🎯 Common Use Cases
+1. Open Documents / Upload
+2. Drag & drop a PDF or Markdown file
+3. Start security analysis
 
-### Security Review of PRD
-1. Upload Product Requirements Document
-2. Review automated findings
-3. Chat about specific requirements
-4. Export findings for team review
+Sample docs: [sample-prds-and-design/](sample-prds-and-design/).
 
-### Architecture Security Assessment
-1. Upload architecture diagrams
-2. Analyze infrastructure security
-3. Query knowledge base for standards
-4. Generate compliance report
+### 3. Explore analysis results
 
-### API Security Review
-1. Upload API specifications
-2. Review authentication findings
-3. Check against security policies
-4. Get implementation guidance
+After analysis completes you will see components, STRIDE-oriented threats, prioritized findings, and summaries. Results are **tenant-scoped** to your user.
 
-### Compliance Validation
-1. Connect compliance documentation
-2. Upload design documents
-3. Run compliance analysis
-4. Generate compliance report
+### 4. Chat with your analysis
 
-## 🆘 Need Help?
+Use Chat to ask about findings, priorities, and remediation.
 
-### Quick Fixes
+### 5. Connect knowledge (optional)
 
-**Upload Issues:**
-- Check file size (<50MB)
-- Ensure PDF/Markdown format
-- Try a different file
+Settings → Integrations: Confluence / Notion. Pinecone remains a server env secret.
 
-**Analysis Problems:**
-- Verify API keys in .env
-- Check internet connection
-- Restart services
+## Essential configuration
 
-**Knowledge Base Issues:**
-- Verify integration credentials
-- Check permissions
-- Review setup guide
+```env
+DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/security_review
+SECRET_KEY=generate-a-long-random-string-at-least-32-chars
+FERNET_KEY=   # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+JWT_ISSUER=security-review-app
+JWT_AUDIENCE=security-review-app
+ALLOW_SELF_REGISTRATION=false
+OPENAI_API_KEY=...   # or GEMINI_API_KEY / ANTHROPIC_API_KEY
+SKIP_STARTUP_INDEXING=true   # local without Pinecone
+```
 
-### Get Support
+Minimum for a smoke test: `SECRET_KEY`, `FERNET_KEY`, Postgres, one LLM key. Full analysis ingest wants Pinecone.
 
-- **Documentation**: Check the guides above
-- **Issues**: Report on GitHub
-- **Community**: Join our Discord
-- **Email**: support@example.com
+## Common use cases
 
-## 🎉 Success Indicators
+- **PRD review** — upload PRD → review findings → chat → export
+- **Architecture assessment** — upload design docs → analyze → ground with KB
+- **API review** — upload specs → auth/findings focus → recommendations
 
-You're successfully using the system when:
+## Documentation
 
-✅ **Document Upload**: Files upload and process successfully  
-✅ **Analysis Results**: Components, threats, and findings appear  
-✅ **Chat Interface**: You can ask questions and get answers  
-✅ **Knowledge Base**: Connected to your documentation (optional)  
-✅ **Export Features**: You can save and share results  
+- [USAGE_GUIDE.md](USAGE_GUIDE.md) — features
+- [KNOWLEDGE_BASE_SETUP.md](KNOWLEDGE_BASE_SETUP.md) — integrations
+- [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) — prod checklist
+- [ops/HARDENING_PASS_SUMMARY.md](ops/HARDENING_PASS_SUMMARY.md) — breaking auth/API changes
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [FAQ.md](FAQ.md) · [README.md](README.md)
 
-## 🔄 Next Steps
+## Need help?
 
-### Explore Advanced Features
-- Connect multiple knowledge bases
-- Set up automated workflows
-- Integrate with CI/CD pipelines
-- Customize analysis rules
+| Symptom | Fix |
+|---------|-----|
+| Login / 401 | Use http://localhost:3000 (not :8000) so `/api` cookies are same-origin |
+| Schema errors | `cd backend && alembic upgrade head` |
+| Upload rejected | Check size/extension; `MAX_FILE_SIZE` in env |
+| Analysis needs vectors | Configure Pinecone; SQL get/list still works without it |
 
-### Team Integration
-- Share analysis results
-- Set up team workflows
-- Train team members
-- Establish best practices
-
-### Production Deployment
-- Configure production environment
-- Set up monitoring and logging
-- Implement backup strategies
-- Plan for scalability
-
----
-
-**🎉 Congratulations!** You're ready to start using the Security Design Review Assistant. 
-
-For detailed guidance, check out our comprehensive documentation in the `/docs` folder.
+Production: [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md), [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md), [ops/SLO.md](ops/SLO.md).
