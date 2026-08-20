@@ -233,27 +233,23 @@ sequenceDiagram
 ## Security Architecture
 
 ### 1. Authentication & Authorization
-```python
-# JWT-based authentication with secure cookies
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    # Security headers implementation
-    # CSP configuration
-    # XSS protection
-    # CSRF protection
-```
+
+- **Browser**: `POST /api/auth/login` sets an **HttpOnly** JWT cookie; the Next.js app calls same-origin `/api/*` via `frontend/lib/apiClient.ts` (`credentials: 'include'`). Middleware redirects unauthenticated users to `/login`.
+- **API clients**: `POST /api/auth/login/token` returns a Bearer token. Claims include `iss`, `aud`, and `tv` (token version; bumped on password change).
+- **Optional refresh**: `ENABLE_REFRESH_TOKENS=true` stores opaque refresh tokens in Redis; `POST /api/auth/refresh`.
+- **RBAC**: Superuser gates for admin user management; `require_role(...)` helper for role checks. Analyses are **tenant-scoped** by `analyses.user_id`.
+- **Transport / headers**: CORS from settings, TrustedHost, optional HSTS, Next.js CSP; rate limits on login and sensitive routes.
 
 ### 2. Data Protection
-- **Encryption at Rest**: Fernet encryption for sensitive data
-- **Encryption in Transit**: HTTPS/TLS for all communications
-- **PII Redaction**: Automatic detection and redaction
+- **Encryption at Rest**: Fernet / MultiFernet (`FERNET_KEY`, optional `FERNET_KEY_PREVIOUS`) for integration credentials and stored API keys
+- **Encryption in Transit**: HTTPS/TLS in production deployments
+- **PII Redaction**: Automatic detection and redaction hooks
 - **Data Minimization**: Only collect necessary data
 
 ### 3. Compliance Features
-- **Audit Logging**: Complete audit trail with request IDs
-- **Data Retention**: Configurable retention policies
-- **Access Controls**: Role-based permissions
-- **Privacy by Design**: Privacy considerations in all features
+- **Audit Logging**: Append-only `audit_logs` (login, admin user changes, etc.) + request IDs
+- **Access Controls**: Superuser admin UI (activate/deactivate users) and role helper
+- **Schema migrations**: Alembic (`alembic upgrade head`); legacy ALTER bridge off in production-like envs
 
 ## Integration Architecture
 
@@ -289,7 +285,13 @@ graph TB
 
 ## Monitoring & Observability
 
-### 1. Request Tracking
+### Health and metrics
+- **`GET /health/live`** — liveness (no DB)
+- **`GET /health/ready`** — readiness (DB required; Redis/vector reported)
+- **`GET /metrics`** — Prometheus text exposition
+- Optional **OpenTelemetry** when `ENABLE_OTEL=true` and OTEL packages are installed
+
+### Request Tracking
 ```python
 # Unique request ID generation and tracking
 request_id = f"req_{int(time.time() * 1000)}_{str(uuid.uuid4())[:8]}"
