@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   CheckCircleIcon,
   ExclamationTriangleIcon,
@@ -8,8 +9,11 @@ import {
 import PageShell from '@/components/PageShell'
 import ApiKeysSettings from '@/components/settings/ApiKeysSettings'
 import type { LlmProviderRow } from '@/components/settings/ApiKeysSettings'
+import AdminUsersSettings from '@/components/settings/AdminUsersSettings'
 import KnowledgeIntegrations from '@/components/KnowledgeIntegrations'
 import type { LlmApiKeyProviderId } from '@/lib/integrationsCatalog'
+import { apiClient, apiJson } from '@/lib/apiClient'
+import { fetchCurrentUser, logoutSession, type SessionUser } from '@/lib/sessionAuth'
 import { formatToLocalDateTime } from '../../lib/dateUtils'
 
 interface ProvidersResponse {
@@ -24,48 +28,48 @@ interface SettingResponse {
   timestamp: string
 }
 
-const FALLBACK_PROVIDERS: ProvidersResponse = {
-  providers: [
-    { provider: 'openai',    name: 'OpenAI',           available: true,  status: 'Connected',     model: 'gpt-5.0-mini', error: undefined },
-    { provider: 'anthropic', name: 'Anthropic Claude', available: false, status: 'Not configured', model: undefined,      error: 'API key not found' },
-    { provider: 'gemini',    name: 'Google Gemini',    available: false, status: 'Not configured', model: undefined,      error: 'API key not found' },
-  ],
-  current_provider: 'openai',
-  timestamp: new Date().toISOString(),
-}
-
 export default function SettingsPage() {
+  const router = useRouter()
   const [providers, setProviders] = useState<ProvidersResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [updating, setUpdating] = useState(false)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [mounted, setMounted] = useState(false)
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null)
 
   useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    void fetchCurrentUser().then(setSessionUser)
+  }, [])
 
   const fetchProviders = useCallback(async () => {
     try {
       setLoading(true)
       setError(null)
-      const response = await fetch('/api/settings/providers')
+      const response = await apiClient('/api/settings/providers', { skipAuthRedirect: false })
+      if (!response.ok) {
+        setProviders(null)
+        setError(`Failed to fetch providers (${response.status})`)
+        return
+      }
       let data: ProvidersResponse | null = null
-      if (response.ok) {
-        try {
-          data = await response.json()
-        } catch {
-          data = null
-        }
+      try {
+        data = await response.json()
+      } catch {
+        data = null
       }
       if (!data || !data.providers || data.providers.length === 0) {
-        setProviders({ ...FALLBACK_PROVIDERS, timestamp: new Date().toISOString() })
+        setProviders(null)
+        setError('No LLM providers returned from the server')
       } else {
         setProviders(data)
       }
     } catch (err) {
       setError('Failed to fetch provider status')
       console.error('Error fetching providers:', err)
-      setProviders({ ...FALLBACK_PROVIDERS, timestamp: new Date().toISOString() })
+      setProviders(null)
     } finally {
       setLoading(false)
     }
@@ -80,20 +84,10 @@ export default function SettingsPage() {
     try {
       setUpdating(true)
       setSuccessMessage(null)
-      const response = await fetch('/api/settings/provider', {
+      const result = await apiJson<SettingResponse>('/api/settings/provider', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider }),
       })
-      if (!response.ok) {
-        let detail = 'Failed to update provider'
-        try {
-          const errorData = await response.json()
-          detail = errorData.detail || detail
-        } catch {}
-        throw new Error(detail)
-      }
-      const result: SettingResponse = await response.json()
       setSuccessMessage(`Default provider set to ${result.provider}`)
       await fetchProviders()
       setTimeout(() => setSuccessMessage(null), 3000)
@@ -105,6 +99,11 @@ export default function SettingsPage() {
     }
   }
 
+  const handleLogout = async () => {
+    await logoutSession()
+    router.replace('/login')
+  }
+
   if (!mounted) return null
 
   return (
@@ -114,6 +113,16 @@ export default function SettingsPage() {
       description="Language models, API keys, and knowledge integrations."
       showBack
       maxWidth={1100}
+      actions={
+        <div className="flex items-center gap-3 text-sm">
+          {sessionUser && (
+            <span className="text-fg-muted truncate max-w-[200px]">{sessionUser.email}</span>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={() => void handleLogout()}>
+            Sign out
+          </button>
+        </div>
+      }
     >
       {loading ? (
         <div className="panel p-6">
@@ -153,6 +162,15 @@ export default function SettingsPage() {
             </h2>
             <KnowledgeIntegrations layout="settings" />
           </section>
+
+          {sessionUser?.is_superuser && (
+            <section aria-labelledby="settings-users-heading">
+              <h2 id="settings-users-heading" className="sr-only">
+                User management
+              </h2>
+              <AdminUsersSettings />
+            </section>
+          )}
 
           {providers?.timestamp && (
             <p className="text-center text-2xs text-fg-subtle pt-2">

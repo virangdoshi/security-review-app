@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 from app.credentials_service import IntegrationCredentialsService
+from app.models import User
+from app.routers.auth import get_current_user
 from app.database import get_db
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
@@ -56,13 +58,15 @@ class JiraTicketResponse(BaseModel):
 async def create_jira_tickets(
     request: JiraTicketRequest,
     background_tasks: BackgroundTasks,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """Create Jira tickets for security findings"""
     try:
         # Get analysis data using enhanced service (now includes one-shot optimization)
         from app.services.analysis_service import AnalysisService
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=str(current_user.id))
         analysis = await analysis_service.get_analysis(request.analysis_id)
         
         if not analysis:
@@ -119,7 +123,10 @@ async def create_jira_tickets(
         raise HTTPException(status_code=500, detail=f"Failed to create Jira tickets: {str(e)}")
 
 @router.get("/jira-projects")
-async def get_available_jira_projects(db=Depends(get_db)):
+async def get_available_jira_projects(
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get available Jira projects for ticket creation"""
     try:
         # Get Jira credentials (fallback to Confluence credentials)
@@ -265,7 +272,9 @@ async def fetch_jira_projects(credentials: Dict[str, str]) -> List[Dict[str, Any
                 raise Exception(f"Failed to fetch projects: {response.status} - {error_text}")
 
 @router.get("/jira-priority-mapping")
-async def get_priority_mapping():
+async def get_priority_mapping(
+    current_user: User = Depends(get_current_user),
+):
     """Get default priority mapping for findings"""
     return {
         "mapping": {

@@ -267,3 +267,14 @@ def authenticate_user(
     user.last_login = datetime.utcnow()
     db.commit()
     return user
+
+
+def set_user_password(db: Session, user: UserTable, new_password: str) -> UserTable:
+    """Set a new password and bump token_version to revoke outstanding JWTs."""
+    validate_password_policy(new_password)
+    user.password_hash = hash_password(new_password)
+    user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+    db.commit()
+    db.refresh(user)
+    logger.info("Password updated for user id=%s (token_version=%s)", user.id, user.token_version)
+    return user

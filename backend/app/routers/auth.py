@@ -1,24 +1,22 @@
 """Authentication router.
 
-This module exposes the real, DB-backed authentication primitives used by the
-rest of the API. Password hashing lives in ``services.user_service``; this
-file concerns itself only with request/response shapes, JWT issuance, and
-FastAPI dependencies.
+JWT is issued on login and stored in an HttpOnly cookie for browser clients.
+Bearer Authorization remains supported for tests and programmatic clients.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
+from app.config import get_settings, is_production_like
 from app.database import UserTable, get_db
 from app.models import Token, User
 from app.rate_limit import limiter
@@ -28,12 +26,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# ---------------------------------------------------------------------------
-# JWT config — loaded at import time so misconfiguration fails loudly rather
-# than silently issuing unsigned tokens.
-# ---------------------------------------------------------------------------
-
-SECRET_KEY = os.getenv("SECRET_KEY")
+_settings = get_settings()
+SECRET_KEY = _settings.secret_key
 if not SECRET_KEY:
     raise ValueError("SECRET_KEY environment variable must be set")
 if len(SECRET_KEY) < 32:
@@ -42,26 +36,17 @@ if len(SECRET_KEY) < 32:
         "`python -c \"import secrets; print(secrets.token_urlsafe(48))\"`"
     )
 
-ALGORITHM = os.getenv("ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
-
-# Self-registration is off by default. Operators opt in for pilots / demos by
-# setting ALLOW_SELF_REGISTRATION=true; in any other environment, accounts are
-# provisioned via the admin bootstrap script or a future admin UI.
-ALLOW_SELF_REGISTRATION = os.getenv("ALLOW_SELF_REGISTRATION", "false").lower() in (
-    "1",
-    "true",
-    "yes",
-)
-
-
-# ---------------------------------------------------------------------------
-# Request / response schemas
-# ---------------------------------------------------------------------------
+ALGORITHM = _settings.algorithm
+ACCESS_TOKEN_EXPIRE_MINUTES = _settings.access_token_expire_minutes
+ACCESS_COOKIE_NAME = _settings.access_cookie_name
+REFRESH_COOKIE_NAME = _settings.refresh_cookie_name
+REFRESH_TOKEN_EXPIRE_DAYS = _settings.refresh_token_expire_days
+JWT_ISSUER = _settings.jwt_issuer
+JWT_AUDIENCE = _settings.jwt_audience
+ALLOW_SELF_REGISTRATION = _settings.allow_self_registration
 
 
 class LoginRequest(BaseModel):
-    # Plain str so local-dev bootstrap can use identifier ``admin`` (not an email).
     email: str = Field(..., min_length=1, max_length=320)
     password: str = Field(..., min_length=1, max_length=512)
 
@@ -72,23 +57,45 @@ class RegisterRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=255)
 
 
-# ---------------------------------------------------------------------------
-# Token helpers
-# ---------------------------------------------------------------------------
+class LoginResponse(BaseModel):
+    """Browser login response — token lives in HttpOnly cookie; body is user profile."""
+
+    user: User
+    token_type: str = "cookie"
+    expires_in: int
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    data: dict,
+    expires_delta: Optional[timedelta] = None,
+    *,
+    token_version: int = 0,
+) -> str:
     to_encode = data.copy()
     expire = datetime.utcnow() + (
         expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
+    to_encode.update(
+        {
+            "exp": expire,
+            "iat": datetime.utcnow(),
+            "iss": JWT_ISSUER,
+            "aud": JWT_AUDIENCE,
+            "tv": int(token_version),
+        }
+    )
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
 def _decode_token(token: str) -> Optional[dict]:
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM],
+            audience=JWT_AUDIENCE,
+            issuer=JWT_ISSUER,
+        )
     except JWTError:
         return None
 
@@ -101,14 +108,94 @@ def _to_pydantic_user(row: UserTable) -> User:
         role=row.role,
         created_at=row.created_at or datetime.utcnow(),
         last_login=row.last_login,
+        is_superuser=bool(getattr(row, "is_superuser", False)),
     )
 
 
-# ---------------------------------------------------------------------------
-# FastAPI dependencies
-# ---------------------------------------------------------------------------
+def _cookie_secure(request: Request) -> bool:
+    if is_production_like():
+        return True
+    return request.url.scheme == "https"
 
-_security = HTTPBearer(auto_error=True)
+
+def _set_access_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=_cookie_secure(request),
+        samesite="lax",
+        path="/",
+        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+def _clear_access_cookie(response: Response, request: Request) -> None:
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value="",
+        httponly=True,
+        secure=_cookie_secure(request),
+        samesite="lax",
+        path="/",
+        max_age=0,
+    )
+
+
+def _set_refresh_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=_cookie_secure(request),
+        samesite="lax",
+        path="/",
+        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+    )
+
+
+def _clear_refresh_cookie(response: Response, request: Request) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value="",
+        httponly=True,
+        secure=_cookie_secure(request),
+        samesite="lax",
+        path="/",
+        max_age=0,
+    )
+
+
+def _client_ip(request: Request) -> Optional[str]:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    if request.client:
+        return request.client.host
+    return None
+
+
+def _maybe_issue_refresh(response: Response, request: Request, user_id: str) -> None:
+    from app.services.refresh_tokens import mint_refresh_token
+
+    token = mint_refresh_token(user_id)
+    if token:
+        _set_refresh_cookie(response, request, token)
+
+
+def _extract_token(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials],
+) -> Optional[str]:
+    """Prefer Authorization Bearer (tests/API clients), then HttpOnly cookie."""
+    if credentials and credentials.credentials:
+        return credentials.credentials
+    cookie = request.cookies.get(ACCESS_COOKIE_NAME)
+    if cookie:
+        return cookie
+    return None
+
+
 _security_optional = HTTPBearer(auto_error=False)
 
 
@@ -121,15 +208,16 @@ def _credentials_exception() -> HTTPException:
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_security),
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_security_optional),
     db: Session = Depends(get_db),
 ) -> User:
-    """Return the authenticated user or raise 401.
+    """Return the authenticated user or raise 401."""
+    token = _extract_token(request, credentials)
+    if not token:
+        raise _credentials_exception()
 
-    Unlike the previous implementation, this fetches the user row from the
-    database — a valid JWT with an unknown ``sub`` is no longer sufficient.
-    """
-    payload = _decode_token(credentials.credentials)
+    payload = _decode_token(token)
     if payload is None:
         raise _credentials_exception()
 
@@ -139,66 +227,100 @@ async def get_current_user(
 
     user_row = user_service.get_user_by_id(db, user_id)
     if user_row is None or not user_row.is_active:
+        raise _credentials_exception()
+
+    token_tv = int(payload.get("tv", 0) or 0)
+    row_tv = int(getattr(user_row, "token_version", 0) or 0)
+    if token_tv != row_tv:
         raise _credentials_exception()
 
     return _to_pydantic_user(user_row)
 
 
 async def get_current_user_optional(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_security_optional),
     db: Session = Depends(get_db),
 ) -> Optional[User]:
     """Return the authenticated user if a valid token is present, else None."""
-    if credentials is None:
+    try:
+        return await get_current_user(request, credentials, db)
+    except HTTPException:
         return None
-    payload = _decode_token(credentials.credentials)
-    if payload is None:
-        return None
-    user_id = payload.get("sub")
-    if not user_id:
-        return None
-    user_row = user_service.get_user_by_id(db, user_id)
-    if user_row is None or not user_row.is_active:
-        return None
-    return _to_pydantic_user(user_row)
 
 
-async def require_superuser(current_user: User = Depends(get_current_user)) -> User:
+async def require_superuser(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
     """Dependency for routes that require superuser privileges."""
-    # The pydantic User model does not currently expose is_superuser; look it
-    # up again so we always authorise against a fresh row rather than a role
-    # string baked into the token.
-    # (A small extra query — acceptable for admin-only routes.)
-    from app.database import SessionLocal
-
-    with SessionLocal() as db:
-        row = user_service.get_user_by_id(db, current_user.id)
-        if row is None or not row.is_active or not row.is_superuser:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Superuser privileges required.",
-            )
+    row = user_service.get_user_by_id(db, current_user.id)
+    if row is None or not row.is_active or not row.is_superuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superuser privileges required.",
+        )
     return current_user
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
+def require_role(*roles: str):
+    """Dependency factory: superuser or any of the given roles."""
+
+    async def _dep(
+        current_user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> User:
+        row = user_service.get_user_by_id(db, current_user.id)
+        if row is None or not row.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient privileges.",
+            )
+        if row.is_superuser or (row.role or "") in roles:
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient privileges.",
+        )
+
+    return _dep
 
 
-@router.post("/login", response_model=Token)
+def _issue_token_for_user(user: UserTable) -> str:
+    return create_access_token(
+        data={"sub": user.id, "email": user.email, "role": user.role},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        token_version=int(getattr(user, "token_version", 0) or 0),
+    )
+
+
+@router.post("/login", response_model=LoginResponse)
 @limiter.limit("10/minute")
 async def login(
     request: Request,
+    response: Response,
     payload: LoginRequest,
     db: Session = Depends(get_db),
-) -> Token:
-    """Authenticate via email + password and return a bearer token."""
+) -> LoginResponse:
+    """Authenticate and set HttpOnly JWT cookie."""
+    from app.services.audit_service import record_audit
+
     user = user_service.authenticate_user(
         db, email=payload.email, password=payload.password
     )
     if user is None:
-        # Generic error message — do not disclose whether the email exists.
+        try:
+            from app.prometheus_metrics import record_login
+
+            record_login(False)
+        except Exception:
+            pass
+        record_audit(
+            db,
+            action="auth.login_failed",
+            detail={"email": payload.email[:80]},
+            ip=_client_ip(request),
+        )
         logger.info("Failed login attempt for email=%s", payload.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -206,10 +328,63 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
-        data={"sub": user.id, "email": user.email, "role": user.role},
-        expires_delta=expires_delta,
+    try:
+        from app.prometheus_metrics import record_login
+
+        record_login(True)
+    except Exception:
+        pass
+    access_token = _issue_token_for_user(user)
+    _set_access_cookie(response, request, access_token)
+    _maybe_issue_refresh(response, request, user.id)
+    record_audit(
+        db,
+        action="auth.login",
+        actor_user_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+        ip=_client_ip(request),
+    )
+    return LoginResponse(
+        user=_to_pydantic_user(user),
+        expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+@router.post("/login/token", response_model=Token)
+@limiter.limit("10/minute")
+async def login_token(
+    request: Request,
+    payload: LoginRequest,
+    db: Session = Depends(get_db),
+) -> Token:
+    """Programmatic login that returns a bearer token (tests / API clients)."""
+    from app.services.audit_service import record_audit
+
+    user = user_service.authenticate_user(
+        db, email=payload.email, password=payload.password
+    )
+    if user is None:
+        record_audit(
+            db,
+            action="auth.login_failed",
+            detail={"email": payload.email[:80], "via": "token"},
+            ip=_client_ip(request),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    access_token = _issue_token_for_user(user)
+    record_audit(
+        db,
+        action="auth.login",
+        actor_user_id=user.id,
+        resource_type="user",
+        resource_id=user.id,
+        detail={"via": "token"},
+        ip=_client_ip(request),
     )
     return Token(
         access_token=access_token,
@@ -239,7 +414,6 @@ async def register(
             name=payload.name,
         )
     except user_service.DuplicateEmailError:
-        # Do not disclose which emails are registered.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Registration failed.",
@@ -252,16 +426,82 @@ async def register(
 
 @router.get("/me", response_model=User)
 async def get_current_user_info(current_user: User = Depends(get_current_user)) -> User:
-    """Return the currently authenticated user's profile."""
     return current_user
 
 
-@router.post("/logout")
-async def logout(current_user: User = Depends(get_current_user)) -> dict:
-    """Placeholder logout.
+@router.post("/refresh", response_model=LoginResponse)
+@limiter.limit("30/minute")
+async def refresh_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> LoginResponse:
+    """Exchange a Redis refresh cookie for a new access token (when enabled)."""
+    from app.services.audit_service import record_audit
+    from app.services.refresh_tokens import resolve_refresh_token, rotate_refresh_token
 
-    JWTs are stateless; there is no server-side session to invalidate here.
-    Clients should discard the token. A future phase may add a token
-    revocation table keyed on ``jti``.
-    """
+    if not get_settings().enable_refresh_tokens:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Refresh tokens are disabled.",
+        )
+
+    raw = request.cookies.get(REFRESH_COOKIE_NAME)
+    user_id = resolve_refresh_token(raw or "")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token.",
+        )
+
+    user_row = user_service.get_user_by_id(db, user_id)
+    if user_row is None or not user_row.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token.",
+        )
+
+    access_token = _issue_token_for_user(user_row)
+    _set_access_cookie(response, request, access_token)
+    new_refresh = rotate_refresh_token(raw or "", user_row.id)
+    if new_refresh:
+        _set_refresh_cookie(response, request, new_refresh)
+    record_audit(
+        db,
+        action="auth.refresh",
+        actor_user_id=user_row.id,
+        resource_type="user",
+        resource_id=user_row.id,
+        ip=_client_ip(request),
+    )
+    return LoginResponse(
+        user=_to_pydantic_user(user_row),
+        expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Clear the HttpOnly access cookie (and refresh cookie if present)."""
+    from app.services.audit_service import record_audit
+    from app.services.refresh_tokens import revoke_refresh_token
+
+    raw = request.cookies.get(REFRESH_COOKIE_NAME)
+    if raw:
+        revoke_refresh_token(raw)
+    _clear_access_cookie(response, request)
+    _clear_refresh_cookie(response, request)
+    record_audit(
+        db,
+        action="auth.logout",
+        actor_user_id=current_user.id,
+        resource_type="user",
+        resource_id=current_user.id,
+        ip=_client_ip(request),
+    )
     return {"message": "Successfully logged out"}

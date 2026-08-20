@@ -7,22 +7,196 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from app.database import get_db
+from app.database import UserTable, get_db
 from app.logging_config import get_logger
 from app.models import User
-from app.routers.auth import get_current_user
+from app.routers.auth import get_current_user, require_superuser
+from app.rate_limit import limiter
+from app.services import user_service
 from app.services.api_key_service import ApiKeyService
 from app.services.custom_knowledge_service import CustomKnowledgeService
 from app.services.llm_service import LLMService
 from app.services.threat_modeling_service import (ThreatModel,
                                                   ThreatModelConfig,
                                                   ThreatModelingService)
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+
+class AdminCreateUserRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=12, max_length=512)
+    name: Optional[str] = Field(default=None, max_length=255)
+    is_superuser: bool = False
+
+
+class AdminUserResponse(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    is_superuser: bool
+    is_active: bool
+    created_at: Optional[datetime] = None
+    last_login: Optional[datetime] = None
+
+
+class AdminSetActiveRequest(BaseModel):
+    is_active: bool
+
+
+class AuditLogResponse(BaseModel):
+    id: str
+    action: str
+    actor_user_id: Optional[str] = None
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None
+    detail: Optional[Dict[str, Any]] = None
+    ip_address: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+def _admin_user_response(row: UserTable) -> AdminUserResponse:
+    return AdminUserResponse(
+        id=row.id,
+        email=row.email,
+        name=row.name,
+        role=row.role,
+        is_superuser=bool(row.is_superuser),
+        is_active=bool(row.is_active),
+        created_at=row.created_at,
+        last_login=row.last_login,
+    )
+
+
+@router.get("", response_model=List[AdminUserResponse])
+async def list_users(
+    current_user: User = Depends(require_superuser),
+    db: Session = Depends(get_db),
+):
+    """List all users (superuser only)."""
+    rows = db.query(UserTable).order_by(UserTable.created_at.desc()).all()
+    return [_admin_user_response(r) for r in rows]
+
+
+@router.post("", response_model=AdminUserResponse, status_code=status.HTTP_201_CREATED)
+async def admin_create_user(
+    payload: AdminCreateUserRequest,
+    request: Request,
+    current_user: User = Depends(require_superuser),
+    db: Session = Depends(get_db),
+):
+    """Create a user account (superuser only)."""
+    from app.services.audit_service import record_audit
+
+    try:
+        row = user_service.create_user(
+            db,
+            email=payload.email,
+            password=payload.password,
+            name=payload.name,
+            role="admin" if payload.is_superuser else "user",
+            is_superuser=payload.is_superuser,
+        )
+    except user_service.DuplicateEmailError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with that email already exists.",
+        )
+    except (user_service.InvalidPasswordError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    logger.info(
+        "Admin %s created user %s (superuser=%s)",
+        current_user.email,
+        row.email,
+        payload.is_superuser,
+    )
+    record_audit(
+        db,
+        action="admin.user_create",
+        actor_user_id=current_user.id,
+        resource_type="user",
+        resource_id=row.id,
+        detail={"email": row.email, "is_superuser": payload.is_superuser},
+        ip=request.client.host if request.client else None,
+    )
+    return _admin_user_response(row)
+
+
+@router.patch("/{user_id}/active", response_model=AdminUserResponse)
+async def admin_set_user_active(
+    user_id: str,
+    payload: AdminSetActiveRequest,
+    request: Request,
+    current_user: User = Depends(require_superuser),
+    db: Session = Depends(get_db),
+):
+    """Activate or deactivate a user (superuser only)."""
+    from app.services.audit_service import record_audit
+
+    if user_id == current_user.id and not payload.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot deactivate your own account.",
+        )
+
+    row = user_service.get_user_by_id(db, user_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    row.is_active = bool(payload.is_active)
+    if not row.is_active:
+        # Revoke outstanding JWTs
+        row.token_version = int(getattr(row, "token_version", 0) or 0) + 1
+    db.commit()
+    db.refresh(row)
+
+    action = "admin.user_activate" if row.is_active else "admin.user_deactivate"
+    record_audit(
+        db,
+        action=action,
+        actor_user_id=current_user.id,
+        resource_type="user",
+        resource_id=row.id,
+        detail={"is_active": row.is_active, "email": row.email},
+        ip=request.client.host if request.client else None,
+    )
+    return _admin_user_response(row)
+
+
+@router.get("/audit", response_model=List[AuditLogResponse])
+async def list_audit_logs(
+    limit: int = 50,
+    offset: int = 0,
+    action: Optional[str] = None,
+    current_user: User = Depends(require_superuser),
+    db: Session = Depends(get_db),
+):
+    """Recent audit events (superuser only) — doubles as admin job/activity history."""
+    from app.services.audit_service import list_audit
+
+    limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    rows = list_audit(db, limit=limit, offset=offset, action=action)
+    return [
+        AuditLogResponse(
+            id=r.id,
+            action=r.action,
+            actor_user_id=r.actor_user_id,
+            resource_type=r.resource_type,
+            resource_id=r.resource_id,
+            detail=r.detail if isinstance(r.detail, dict) else None,
+            ip_address=r.ip_address,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
 
 # Pydantic models
 class ApiKeyCreate(BaseModel):
@@ -68,7 +242,9 @@ class ThreatModelConfigRequest(BaseModel):
 
 # API Key Management
 @router.post("/api-keys", response_model=Dict[str, Any])
+@limiter.limit("20/minute")
 async def create_api_key(
+    request: Request,
     api_key_data: ApiKeyCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -260,7 +436,9 @@ async def delete_knowledge_source(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @router.get("/knowledge-sources/predefined")
-async def get_predefined_sources():
+async def get_predefined_sources(
+    current_user: User = Depends(get_current_user),
+):
     """Get predefined knowledge source templates"""
     try:
         service = CustomKnowledgeService()
@@ -300,7 +478,9 @@ async def search_knowledge_sources(
 
 # Threat Model Configuration
 @router.get("/threat-models")
-async def get_threat_models():
+async def get_threat_models(
+    current_user: User = Depends(get_current_user),
+):
     """Get available threat models and their configurations"""
     try:
         service = ThreatModelingService(LLMService())
