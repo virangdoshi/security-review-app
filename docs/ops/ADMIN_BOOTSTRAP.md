@@ -8,8 +8,23 @@ cd backend
 python scripts/create_admin.py
 ```
 
-Then set `ALLOW_SELF_REGISTRATION=false` (default) and use Settings → Users
-(as a superuser) to create additional accounts.
+Then keep `ALLOW_SELF_REGISTRATION=false` (default) and use **Settings → Users**
+(as a superuser) to:
 
-Rotate secrets per [docs/ops/SECRETS_ROTATION.md](SECRETS_ROTATION.md) before any
-shared deployment.
+- Create additional accounts
+- Activate / deactivate users (deactivate bumps `token_version` and revokes JWTs)
+- Review recent **audit** activity (`GET /api/users/audit`)
+
+## Local / development default
+
+Outside production-like environments, startup may ensure a bootstrap admin
+(`admin` / `admin` by default — see `BOOTSTRAP_*` in `.env.example`). **Change
+that password before any shared use.**
+
+## Auth reminder
+
+- Browser: http://localhost:3000/login (HttpOnly cookie)
+- Scripts: `POST /api/auth/login/token` → Bearer header
+
+Rotate secrets per [SECRETS_ROTATION.md](SECRETS_ROTATION.md) before any shared
+deployment. Production checklist: [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md).
