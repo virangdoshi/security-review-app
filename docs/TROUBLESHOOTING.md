@@ -2,7 +2,17 @@
 
 This guide helps you resolve common issues with Security Design Review Assistant.
 
-## 🔧 Installation & Setup Issues
+## Authentication
+
+**401 / redirected to login**
+1. Use the app at http://localhost:3000 (Next.js rewrite + same-origin cookies). Calling the API origin alone will not send the UI cookie path correctly for browser features.
+2. Sign in at `/login`. Tokens are HttpOnly cookies — not `localStorage`.
+3. For scripts: `POST /api/auth/login/token` and send `Authorization: Bearer …`.
+
+**Cannot create users**
+- Self-registration is off by default (`ALLOW_SELF_REGISTRATION=false`). Use `python backend/scripts/create_admin.py` or Settings → Users as a superuser.
+
+## Installation & Setup Issues
 
 ### Backend Won't Start
 
@@ -14,8 +24,8 @@ SyntaxError: invalid syntax in knowledge_integrations.py
 **Solution**:
 1. Check for syntax errors in router files
 2. Ensure all dependencies are installed: `pip install -r requirements.txt`
-3. Verify Python version: `python --version` (should be 3.11+)
-4. Check database connection: Ensure PostgreSQL is running
+3. Verify Python version: `python --version` (should be 3.12+)
+4. Check database connection: Ensure PostgreSQL is running; run `alembic upgrade head`
 
 ### Frontend Build Errors
 
@@ -167,10 +177,10 @@ Column "..." does not exist
 ```
 
 **Solution**:
-1. Run database migrations: `python init_db.py`
-2. Check migration logs for errors
-3. Verify database permissions
-4. Recreate database if needed
+1. Apply Alembic migrations: `cd backend && alembic upgrade head`
+2. Confirm revision: `alembic current` (expect `20260422_audit_logs` or newer)
+3. In production-like envs keep `APPLY_LEGACY_SCHEMA_ALTERS=false`
+4. Verify DB permissions; restore from backup if schema is corrupted (see [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md))
 
 ## 🐛 Debugging Tips
 

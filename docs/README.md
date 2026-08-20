@@ -58,9 +58,20 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 |-------|--------|
 | [VERBOSE_LLM_LOGGING.md](VERBOSE_LLM_LOGGING.md) | LLM trace logging |
 | [RAW_OUTPUT_CAPTURE.md](RAW_OUTPUT_CAPTURE.md) | Raw LLM output capture |
+| [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) | Production readiness (Phases 1–4 complete for v1) |
+| [ops/HARDENING_PASS_SUMMARY.md](ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes and architecture deltas |
+| [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md) | Create first admin / manage users |
+| [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md) | Postgres backup and restore |
+| [ops/SLO.md](ops/SLO.md) | Availability, latency, on-call |
 | [ops/DEPENDENCY_SECURITY.md](ops/DEPENDENCY_SECURITY.md) | Dependency audits |
 | [ops/SECRETS_ROTATION.md](ops/SECRETS_ROTATION.md) | Secrets rotation |
-| [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) | Production checklist |
+
+## Auth and API notes (current)
+
+- Browser: sign in at `/login`; JWT in HttpOnly cookie; UI calls same-origin `/api/*` via `frontend/lib/apiClient.ts`.
+- API clients: `POST /api/auth/login/token` → `Authorization: Bearer …`.
+- Routes are dual-mounted at `/api/...` and `/api/v1/...`.
+- Schema: `alembic upgrade head` (not ad-hoc `init_db` in production).
 
 ## Sample documents
 
