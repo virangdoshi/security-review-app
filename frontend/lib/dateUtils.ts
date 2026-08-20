@@ -3,27 +3,39 @@
  */
 
 /**
+ * Parse backend timestamps. API stores naive UTC ISO strings without a `Z`;
+ * browsers otherwise treat those as local time and skew "ago" labels.
+ */
+export function parseUtcDate(dateString: string | Date): Date {
+  if (dateString instanceof Date) return dateString
+  const s = dateString.trim()
+  if (!s) return new Date(NaN)
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s)) return new Date(s)
+  return new Date(`${s}Z`)
+}
+
+/**
  * Format a UTC date string to local timezone
  * @param dateString - ISO UTC date string or Date object
  * @param options - Formatting options
  * @returns Formatted date string in local timezone
  */
 export function formatToLocalDate(
-  dateString: string | Date, 
+  dateString: string | Date,
   options?: Intl.DateTimeFormatOptions
 ): string {
-  const date = typeof dateString === 'string' ? new Date(dateString + 'Z') : dateString;
-  
+  const date = parseUtcDate(dateString)
+
   const defaultOptions: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  };
-  
-  const mergedOptions = { ...defaultOptions, ...options };
-  
-  return date.toLocaleDateString('en-US', mergedOptions);
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }
+
+  const mergedOptions = { ...defaultOptions, ...options }
+
+  return date.toLocaleDateString('en-US', mergedOptions)
 }
 
 /**
@@ -36,17 +48,17 @@ export function formatToLocalTime(
   dateString: string | Date,
   options?: Intl.DateTimeFormatOptions
 ): string {
-  const date = typeof dateString === 'string' ? new Date(dateString + 'Z') : dateString;
-  
+  const date = parseUtcDate(dateString)
+
   const defaultOptions: Intl.DateTimeFormatOptions = {
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  };
-  
-  const mergedOptions = { ...defaultOptions, ...options };
-  
-  return date.toLocaleTimeString('en-US', mergedOptions);
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }
+
+  const mergedOptions = { ...defaultOptions, ...options }
+
+  return date.toLocaleTimeString('en-US', mergedOptions)
 }
 
 /**
@@ -59,20 +71,20 @@ export function formatToLocalDateTime(
   dateString: string | Date,
   options?: Intl.DateTimeFormatOptions
 ): string {
-  const date = typeof dateString === 'string' ? new Date(dateString + 'Z') : dateString;
-  
+  const date = parseUtcDate(dateString)
+
   const defaultOptions: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  };
-  
-  const mergedOptions = { ...defaultOptions, ...options };
-  
-  return date.toLocaleString('en-US', mergedOptions);
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }
+
+  const mergedOptions = { ...defaultOptions, ...options }
+
+  return date.toLocaleString('en-US', mergedOptions)
 }
 
 /**
@@ -81,19 +93,22 @@ export function formatToLocalDateTime(
  * @returns Relative time string
  */
 export function getRelativeTime(dateString: string | Date): string {
-  const date = typeof dateString === 'string' ? new Date(dateString + 'Z') : dateString;
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMins / 60);
-  const diffDays = Math.floor(diffHours / 24);
-  
-  if (diffMins < 1) return 'just now';
-  if (diffMins < 60) return `${diffMins} minute${diffMins !== 1 ? 's' : ''} ago`;
-  if (diffHours < 24) return `${diffHours} hour${diffHours !== 1 ? 's' : ''} ago`;
-  if (diffDays < 7) return `${diffDays} day${diffDays !== 1 ? 's' : ''} ago`;
-  
-  return formatToLocalDate(date);
+  const date = parseUtcDate(dateString)
+  const now = new Date()
+  const diffMs = now.getTime() - date.getTime()
+  if (Number.isNaN(diffMs)) return '—'
+  // Clock skew / mis-parsed future timestamps: don't show negative "ago"
+  if (diffMs < 0) return 'just now'
+  const diffMins = Math.floor(diffMs / 60000)
+  const diffHours = Math.floor(diffMins / 60)
+  const diffDays = Math.floor(diffHours / 24)
+
+  if (diffMins < 1) return 'just now'
+  if (diffMins < 60) return `${diffMins} minute${diffMins !== 1 ? 's' : ''} ago`
+  if (diffHours < 24) return `${diffHours} hour${diffHours !== 1 ? 's' : ''} ago`
+  if (diffDays < 7) return `${diffDays} day${diffDays !== 1 ? 's' : ''} ago`
+
+  return formatToLocalDate(date)
 }
 
 /**
@@ -101,7 +116,7 @@ export function getRelativeTime(dateString: string | Date): string {
  * @returns User's timezone string
  */
 export function getUserTimezone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
 /**
@@ -110,5 +125,5 @@ export function getUserTimezone(): string {
  * @returns Local Date object
  */
 export function utcToLocalDate(dateString: string): Date {
-  return new Date(dateString + 'Z');
+  return parseUtcDate(dateString)
 }

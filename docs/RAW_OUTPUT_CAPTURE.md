@@ -56,7 +56,7 @@ def capture_raw_output(
 
 ### 3. Storage Manager (`RawOutputManager`)
 
-**Location**: `raw_output_manager.py`
+**Location**: `backend/scripts/raw_output_manager.py`
 
 **Purpose**: File system storage and management of raw outputs
 
@@ -160,7 +160,9 @@ return components, raw_result
 
 ### Storage and Retrieval
 ```python
-from raw_output_manager import RawOutputManager
+from backend.scripts.raw_output_manager import RawOutputManager
+# Or from the scripts directory:
+# cd backend/scripts && python -c "from raw_output_manager import RawOutputManager"
 
 manager = RawOutputManager()
 

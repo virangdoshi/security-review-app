@@ -77,15 +77,7 @@ async def extract_components_comprehensive(
         logger.error(f"Exception details: {str(e)}")
         import traceback
         logger.error(f"Traceback: {traceback.format_exc()}")
-        
-        # Fallback to basic extraction
-        logger.warning("Using fallback component extraction")
-        return [
-            Component(
-                id="comp-1",
-                name="Application System",
-                type="system",
-                description="Main application system",
-                trust_boundary="internal"
-            )
-        ]
+        # Do not invent placeholder components — surface the provider error to the user.
+        raise RuntimeError(
+            f"Component extraction failed: {e}"
+        ) from e

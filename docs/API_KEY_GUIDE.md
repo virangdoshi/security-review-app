@@ -1,10 +1,12 @@
 # API Key Management Guide
 
-This guide explains how to configure and manage personal API keys for OpenAI and Anthropic Claude to use with the Security Design Review Assistant.
+This guide explains how to configure and manage personal API keys for OpenAI, Anthropic, and Gemini with the Security Design Review Assistant.
 
-## 🔐 Overview
+**Auth for API examples:** obtain a token with `POST /api/auth/login/token`, then pass `Authorization: Bearer …`. Browser Settings UI uses the HttpOnly session cookie instead (no Bearer header). Routes also exist under `/api/v1/...`.
 
-The system supports using your personal API keys instead of environment variables, providing better control over costs, usage tracking, and security. All API keys are encrypted and stored securely in the database.
+## Overview
+
+The system supports using your personal API keys instead of environment variables, providing better control over costs, usage tracking, and security. All API keys are encrypted (`FERNET_KEY`) and stored in the database.
 
 ## 🛡️ Security Features
 
@@ -278,5 +280,5 @@ LOG_LEVEL=debug
 - [OpenAI API Documentation](https://platform.openai.com/docs/api-reference)
 - [Anthropic API Documentation](https://docs.anthropic.com/claude/reference/)
 - [Moderation Guide](MODERATION_GUIDE.md) - Content safety policies
-- [Configuration Guide](CONFIGURATION.md) - Environment setup
+- [Quick Start Guide](../README.md#run-the-application) - Environment setup
 - [Troubleshooting Guide](TROUBLESHOOTING.md) - Common issues

@@ -291,7 +291,7 @@ Choose which analysis sections to include:
 - **[User Guide](../README.md)**: Complete application documentation
 - **[API Reference](API_REFERENCE.md)**: Technical API documentation
 - **[Integration Guides](../CONFLUENCE_INTEGRATION_GUIDE.md)**: Integration setup guides
-- **[Best Practices](BEST_PRACTICES.md)**: Security analysis recommendations
+- **[Usage Guide](USAGE_GUIDE.md)**: Security analysis workflow
 
 ### Training Resources
 - **Video Tutorials**: Step-by-step export walkthroughs

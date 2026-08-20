@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # Security Design Review Assistant - Debug Mode Launcher
+# Starts local Postgres (Compose), backend (uvicorn), and frontend (next dev).
 
-echo "🐛 Starting Security Design Review Assistant (Debug Mode)"
+echo "Starting Security Design Review Assistant (debug mode)"
 echo ""
-echo "This will launch both frontend and backend services with enhanced debugging capabilities."
-echo "Debug mode allows working with mock data while enabling external integrations."
+echo "Uses real auth (HttpOnly cookie JWT). Browse via http://localhost:3000/login"
 echo ""
 
 # Check if we're in the project root
@@ -120,11 +120,12 @@ if is_placeholder(api_key) or is_placeholder(env):
     raise SystemExit(0)
 
 try:
-    import pinecone
-    pinecone.init(api_key=api_key, environment=env)
-    print('✅ Pinecone: Connected - Environment: ' + env)
+    from pinecone import Pinecone
+    pc = Pinecone(api_key=api_key)
+    _ = pc.list_indexes()
+    print('Pinecone: Connected')
 except Exception as e:
-    print(f'⚠️  Pinecone: Connection failed (continuing without Pinecone) - {e}')
+    print(f'Pinecone: Connection failed (continuing) - {e}')
     raise SystemExit(0)
 " || {
         echo "⚠️  Pinecone check failed (continuing without Pinecone)"
@@ -165,26 +166,29 @@ except Exception as e:
 
 # Function to start backend service
 start_backend() {
-    echo "🚀 Starting Backend Service..."
+    echo "Starting Backend Service..."
     # Capture project root before cd — PID file and stop-debug.sh expect ./backend.pid here
     local PROJECT_ROOT
     PROJECT_ROOT=$(pwd)
-    
-    # Check if backend directory exists
-    if [ ! -d "backend" ]; then
-        echo "❌ Backend directory not found"
-        echo "📁 Creating backend directory..."
-        mkdir -p backend/app/{routers,services,models,database}
-        mkdir -p backend/uploads
-    fi
-    
-    # Check if Python is available
-    if ! command -v python3 &> /dev/null; then
-        echo "❌ Python3 not found. Please install Python3."
-        echo "💡 Install with: sudo apt install python3 python3-pip python3-venv"
+
+    if [ ! -f "backend/app/main.py" ]; then
+        echo "backend/app/main.py not found — run from the repo root."
         return 1
     fi
-    
+
+    # Prefer Compose Postgres when available
+    if command -v docker >/dev/null 2>&1 && [ -f docker-compose.yml ]; then
+        echo "Ensuring Postgres (docker compose db) is up..."
+        docker compose up -d db >/dev/null 2>&1 || true
+        sleep 2
+    fi
+
+    # Check if Python is available
+    if ! command -v python3 &> /dev/null; then
+        echo "Python3 not found. Please install Python 3.12+."
+        return 1
+    fi
+
     cd backend
     
     # Check if virtual environment exists
@@ -210,42 +214,17 @@ start_backend() {
         return 1
     fi
     
-    # Install dependencies
-    echo "📦 Installing backend dependencies..."
-    if [ -f "requirements.txt" ]; then
-        echo "📄 Found requirements.txt with $(wc -l < requirements.txt) packages"
-        pip install -r requirements.txt 2>&1 | while IFS= read -r line; do
-            if [[ $line == *"ERROR"* ]]; then
-                echo "❌ Installation error: $line"
-            elif [[ $line == *"Failed"* ]]; then
-                echo "❌ Installation failed: $line"
-            elif [[ $line == *"Successfully installed"* ]]; then
-                echo "✅ Package installed successfully"
-            fi
-        done
-        
-        # Check if installation succeeded
-        if [ ${PIPESTATUS[0]} -ne 0 ]; then
-            echo "❌ Failed to install dependencies from requirements.txt"
-            echo "🔧 Trying to install core dependencies individually..."
-            echo "💡 This might be due to version conflicts or missing system dependencies"
-            echo "💡 Check the error messages above for specific issues"
-            
-            # Install core dependencies one by one
-            echo "📦 Installing FastAPI..."
-            pip install fastapi==0.104.1
-            echo "📦 Installing Uvicorn..."
-            pip install uvicorn[standard]==0.24.0
-            echo "📦 Installing Python-dotenv..."
-            pip install python-dotenv==1.0.0
-            echo "📦 Installing Pydantic..."
-            pip install pydantic==2.5.0
-            echo "📦 Installing HTTPX..."
-            pip install httpx==0.25.2
-        fi
-    else
-        echo "📦 Installing core dependencies..."
-        pip install fastapi==0.104.1 uvicorn[standard]==0.24.0 python-dotenv==1.0.0 pydantic==2.5.0 httpx==0.25.2
+    # Install dependencies — pin-compatible set from requirements.txt only
+    echo "Installing backend dependencies..."
+    if [ ! -f "requirements.txt" ]; then
+        echo "requirements.txt missing"
+        cd "$PROJECT_ROOT"
+        return 1
+    fi
+    if ! pip install -r requirements.txt; then
+        echo "Failed to install dependencies from requirements.txt"
+        cd "$PROJECT_ROOT"
+        return 1
     fi
     
     # Sanity-check the real app entry point.
@@ -256,60 +235,49 @@ start_backend() {
         return 1
     fi
 
-    # Create backend environment file if it doesn't exist (preserve existing .env).
-    # We generate a real SECRET_KEY so the backend boots without manual edits
-    # in dev; production deployments must override via a secret store.
     if [ ! -f ".env" ]; then
-        echo "📝 Creating backend .env file from template..."
+        echo "Creating backend .env for local debug..."
         DEV_SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+        DEV_FERNET_KEY=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
         cat > .env << EOF
-# Database (local PostgreSQL)
 DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/security_review
-REDIS_URL=redis://localhost:6379
-
-# Debug Mode Configuration
+REDIS_URL=redis://localhost:6379/0
+ENVIRONMENT=development
 DEBUG=true
 LOG_LEVEL=debug
+SKIP_STARTUP_INDEXING=true
+APPLY_LEGACY_SCHEMA_ALTERS=true
 
-# LLM Providers (leave blank unless you have keys; users can also configure via Settings)
+SECRET_KEY=${DEV_SECRET_KEY}
+FERNET_KEY=${DEV_FERNET_KEY}
+JWT_ISSUER=security-review-app
+JWT_AUDIENCE=security-review-app
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+ALLOW_SELF_REGISTRATION=false
+
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 GEMINI_API_KEY=
 DEFAULT_LLM_PROVIDER=openai
-
-# Vector Database (optional; keep SKIP_STARTUP_INDEXING=true if unset)
 PINECONE_API_KEY=
 PINECONE_ENVIRONMENT=
-SKIP_STARTUP_INDEXING=true
 
-# External Integrations (configure via the app UI instead; these are placeholders)
-CONFLUENCE_BASE_URL=
-CONFLUENCE_USERNAME=
-CONFLUENCE_API_TOKEN=
-
-NOTION_API_KEY=
-
-SHAREPOINT_CLIENT_ID=
-SHAREPOINT_CLIENT_SECRET=
-SHAREPOINT_TENANT_ID=
-SHAREPOINT_SITE_URL=
-
-# Security — generated locally; production MUST override via secret store.
-SECRET_KEY=${DEV_SECRET_KEY}
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-
-# Account provisioning (dev-only; leave false in production)
-ALLOW_SELF_REGISTRATION=true
-
-# File Upload
+ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+ALLOWED_HOSTS=localhost,127.0.0.1
 MAX_FILE_SIZE=50MB
 UPLOAD_DIR=./uploads
 EOF
-        echo "✅ Created .env file with a generated SECRET_KEY — fill in integration values as needed."
+        echo "Created .env with SECRET_KEY + FERNET_KEY. Create admin: python scripts/create_admin.py"
     else
-        echo "✅ Existing .env file found and preserved"
-        echo "📋 Current .env file contains $(wc -l < .env) lines of configuration"
+        echo "Existing .env preserved ($(wc -l < .env) lines)"
+    fi
+
+    echo "Applying Alembic migrations..."
+    if ! alembic upgrade head; then
+        echo "alembic upgrade head failed — is Postgres up? (docker compose up -d db)"
+        cd "$PROJECT_ROOT"
+        return 1
     fi
     
     # Test if FastAPI can be imported
@@ -419,8 +387,8 @@ check_backend_health() {
     fi
     echo "✅ Liveness OK"
 
-    echo "📡 Readiness (database): http://localhost:8000/health"
-    _ready=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 "http://localhost:8000/health" || echo "000")
+    echo "Readiness (database): http://localhost:8000/health/ready"
+    _ready=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 10 "http://localhost:8000/health/ready" || echo "000")
     if [ "$_ready" = "200" ]; then
         echo "✅ Readiness OK (database reachable)"
     else
@@ -438,12 +406,20 @@ check_backend_health() {
         return 1
     fi
     
+    # Auth route should reject unauthenticated calls (cookie/Bearer required)
+    _auth_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/api/auth/me)
+    if [ "$_auth_code" = "401" ] || [ "$_auth_code" = "403" ]; then
+        echo "Auth /me correctly requires credentials (HTTP $_auth_code)"
+    else
+        echo "Unexpected /api/auth/me HTTP $_auth_code (expected 401/403 without cookie)"
+    fi
+
     # Integrations require auth — expect 401 without a token; unreachable = failure
     _int_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/api/integrations)
     if [ "$_int_code" = "200" ] || [ "$_int_code" = "401" ] || [ "$_int_code" = "403" ]; then
-        echo "✅ Integrations route reachable (HTTP $_int_code)"
+        echo "Integrations route reachable (HTTP $_int_code)"
     else
-        echo "❌ Integrations endpoint failed (HTTP $_int_code)"
+        echo "Integrations endpoint failed (HTTP $_int_code)"
         return 1
     fi
     
@@ -556,53 +532,34 @@ start_frontend() {
         npm install
     fi
     
-    # Create debug environment file
-    echo "🔧 Setting up debug environment..."
+    # Create frontend env (same-origin /api rewrite is primary; NEXT_PUBLIC_API_URL for tooling)
+    echo "Setting up frontend .env.local..."
     cat > .env.local << EOF
 NEXT_PUBLIC_API_URL=http://localhost:8000
-NEXT_PUBLIC_DEBUG_MODE=true
-NEXT_PUBLIC_ENABLE_INTEGRATIONS=true
 NODE_ENV=development
-LOG_LEVEL=debug
 EOF
 
-    echo "✅ Debug environment configured!"
+    echo "Frontend env ready (browse via :3000 so cookie JWT is same-origin)"
     
-    # Set environment variables for maximum verbosity
     export NODE_ENV=development
-    export DEBUG=*
-    export LOG_LEVEL=debug
-    export NEXT_PUBLIC_DEBUG_MODE=true
-    export NEXT_PUBLIC_ENABLE_INTEGRATIONS=true
     
-    echo "🚀 Starting Next.js development server with debug logging..."
+    echo "Starting Next.js development server..."
     echo ""
-    echo "🌐 Frontend will be available at: http://localhost:3000"
-    echo "📄 Debug page: http://localhost:3000/debug-page"
-    echo "🐛 Debug logs will be displayed in the console"
+    echo "App / login:  http://localhost:3000/login"
+    echo "Backend API:  http://localhost:8000"
+    echo "Liveness:     http://localhost:8000/health/live"
+    echo "Readiness:    http://localhost:8000/health/ready"
+    echo "API docs:     http://localhost:8000/docs"
+    echo "Metrics:      http://localhost:8000/metrics"
     echo ""
-    echo "🔗 Backend API: http://localhost:8000"
-    echo "📊 API Documentation: http://localhost:8000/docs"
-    echo "💚 Health Check: http://localhost:8000/health"
-    echo ""
-    echo "Features you can try:"
-    echo "  • Upload any file (mock data processing + real backend)"
-    echo "  • Run security analysis (mock data + real LLM if configured)"
-    echo "  • Chat with AI assistant (real LLM if configured)"
-    echo "  • Connect external integrations (Confluence, Notion, SharePoint)"
-    echo "  • Toggle between mock and real data sources"
-    echo "  • View detailed debug logs and performance metrics"
-    echo ""
-    echo "Debug options:"
-    echo "  • Browser console: F12 → Console tab"
-    echo "  • Network requests: F12 → Network tab"
-    echo "  • React DevTools: Install browser extension"
-    echo "  • Component inspection: React DevTools tab"
-    echo "  • Integration debugging: Check integration logs"
-    echo "  • Backend logs: tail -f backend.log"
+    echo "Notes:"
+    echo "  • Sign in at /login (HttpOnly cookie — not localStorage)"
+    echo "  • Feature fetches use same-origin /api via apiClient"
+    echo "  • Create admin: cd backend && source venv/bin/activate && python scripts/create_admin.py"
+    echo "  • Backend logs: tail -f backend.log (from repo root)"
     echo ""
     echo "Press Ctrl+C to stop the frontend server."
-    echo "Run 'stop-debug.sh' to stop all services."
+    echo "Run './stop-debug.sh' to stop all debug services."
     echo ""
     
     # Run frontend with maximum verbosity
@@ -656,21 +613,21 @@ error_summary() {
             echo "📄 Common issues:"
             echo "• Port conflicts - Another service using port 3000"
             echo "• Dependency issues - Delete node_modules and reinstall"
-            echo "• Node.js version - Ensure compatible version (18+ recommended)"
+            echo "• Node.js version — use Node 20.10+ (see frontend/package.json engines)"
             echo "• Build errors - Check for TypeScript/ESLint errors"
             echo ""
             ;;
         "DATABASE")
-            echo "🔍 Database Troubleshooting Guide:"
-            echo "1. Start local PostgreSQL (expects 127.0.0.1:5432)"
-            echo "2. Test connection: cd backend && source venv/bin/activate && python test_db_connection.py"
-            echo "3. Verify backend/.env has: DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/security_review"
-            echo "4. Check Redis: redis-cli ping"
+            echo "Database troubleshooting:"
+            echo "1. Start Postgres: docker compose up -d db"
+            echo "2. Apply migrations: cd backend && source venv/bin/activate && alembic upgrade head"
+            echo "3. Verify DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/security_review"
+            echo "4. Optional Redis: redis-cli ping (or skip — refresh tokens / some limits degrade)"
             echo ""
-            echo "📄 Common issues:"
-            echo "• PostgreSQL not running - Start postgres service/container first"
-            echo "• Wrong credentials - Check DATABASE_URL in backend/.env"
-            echo "• Port 5432 unavailable - Another DB instance or blocked port"
+            echo "Common issues:"
+            echo "• Postgres not running"
+            echo "• Wrong credentials in backend/.env"
+            echo "• Schema behind head — run alembic upgrade head"
             echo ""
             ;;
     esac

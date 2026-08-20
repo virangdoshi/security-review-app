@@ -9,13 +9,13 @@ from app.database import DocumentIndexTable, IntegrationStateTable, get_db
 from app.integration_scope import ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS
 from app.logging_config import get_logger
 from app.models import User
-from app.routers.auth import get_current_user, get_current_user_optional
+from app.rate_limit import limiter
+from app.routers.auth import get_current_user
 from app.services.auto_analysis_service import AutoAnalysisService
 from app.services.knowledge_integrations import (ConfluenceIntegration,
                                                  IntegrationsManager,
-                                                 NotionIntegration,
-                                                 SharePointIntegration)
-from fastapi import APIRouter, Body, Depends, HTTPException
+                                                 NotionIntegration)
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -97,13 +97,18 @@ async def list_integrations(
 
 
 @router.get("/document-types")
-async def get_document_types():
+async def get_document_types(
+    current_user: User = Depends(get_current_user),
+):
     """Return document type configuration (used for classifying documents)."""
     return {"document_types": DOCUMENT_TYPES_CONFIG}
 
 
 @router.get("/index-stats")
-async def get_index_stats(db: Session = Depends(get_db)):
+async def get_index_stats(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get index stats from Pinecone vector database (real data only)."""
     try:
         from app.services.vector_service import VectorService
@@ -233,7 +238,11 @@ def _query_indexed_documents(
         raise
 
 @router.get("/document-suggestions")
-async def get_document_suggestions(query: str = "", limit: int = 10):
+async def get_document_suggestions(
+    query: str = "",
+    limit: int = 10,
+    current_user: User = Depends(get_current_user),
+):
     """Get autocomplete suggestions for document search"""
     try:
         if not query or len(query) < 2:
@@ -247,7 +256,10 @@ async def get_document_suggestions(query: str = "", limit: int = 10):
         return {"suggestions": []}
 
 @router.post("/search")
-async def search_documents(request: SearchRequest):
+async def search_documents(
+    request: SearchRequest,
+    current_user: User = Depends(get_current_user),
+):
     """Search documents across integrations and vector database"""
     try:
         query = request.query
@@ -287,13 +299,15 @@ async def search_documents(request: SearchRequest):
         raise HTTPException(status_code=503, detail=error_msg)
 
 @router.post("/{integration_name}/connect")
+@limiter.limit("20/minute")
 async def connect_integration(
+    request: Request,
     integration_name: str,
     credentials: IntegrationCredentials,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Connect an integration (store encrypted credentials for the current user)."""
+    """Connect an integration: validate credentials then store encrypted for the user."""
     try:
         from app.credentials_service import UserIntegrationCredentialsService
 
@@ -317,6 +331,30 @@ async def connect_integration(
                     creds_dict[k] = v
         integration_type = (payload.get("integration_type") or slug).strip().lower()
 
+        # Validate credentials against the provider before persisting
+        if slug == "confluence":
+            integration = ConfluenceIntegration(base_url=creds_dict.get("base_url") or "")
+        elif slug == "notion":
+            integration = NotionIntegration()
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported integration: {slug}")
+
+        auth_ok = await integration.authenticate(creds_dict)
+        try:
+            if hasattr(integration, "close"):
+                await integration.close()
+        except Exception:
+            pass
+
+        if not auth_ok:
+            UserIntegrationCredentialsService.update_connection_status(
+                db, current_user.id, slug, "failed"
+            )
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid credentials — could not authenticate with the provider.",
+            )
+
         ok = UserIntegrationCredentialsService.store_credentials(
             db,
             current_user.id,
@@ -330,12 +368,16 @@ async def connect_integration(
                 detail=f"Failed to save credentials for {slug}",
             )
 
+        UserIntegrationCredentialsService.update_connection_status(
+            db, current_user.id, slug, "connected"
+        )
         logger.info(f"User {current_user.id} connected integration {slug}")
 
         return {
             "success": True,
             "message": f"Successfully connected to {slug}",
             "integration_name": slug,
+            "connection_status": "connected",
         }
 
     except HTTPException:
@@ -347,13 +389,47 @@ async def connect_integration(
             detail=f"Failed to connect to {integration_name}: {str(e)}"
         )
 
+
+@router.delete("/{integration_name}")
+async def disconnect_integration(
+    integration_name: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Disconnect a knowledge integration and deactivate stored credentials."""
+    from app.credentials_service import UserIntegrationCredentialsService
+    from app.database import IntegrationStateTable
+    from app.integration_scope import scoped_integration_name
+
+    slug = integration_name.strip().lower()
+    if slug not in ALLOWED_KNOWLEDGE_INTEGRATION_SLUGS:
+        raise HTTPException(status_code=400, detail=f"Unsupported integration: {slug}")
+
+    ok = UserIntegrationCredentialsService.delete_credentials(db, current_user.id, slug)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Integration {slug} not found")
+
+    scoped = scoped_integration_name(current_user.id, slug)
+    state = (
+        db.query(IntegrationStateTable)
+        .filter(IntegrationStateTable.integration_name == scoped)
+        .first()
+    )
+    if state:
+        state.is_active = False
+        state.sync_status = "disconnected"
+        db.commit()
+
+    return {"success": True, "integration_name": slug, "message": f"Disconnected {slug}"}
+
+
 @router.get("/{integration_name}/spaces")
 async def get_integration_spaces(
     integration_name: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get available spaces for a Confluence integration."""
+    """List Confluence spaces or Notion databases for scope selection."""
     try:
         from app.credentials_service import UserIntegrationCredentialsService
 
@@ -362,15 +438,27 @@ async def get_integration_spaces(
         if not creds:
             raise HTTPException(status_code=404, detail=f"Integration {integration_name} not found")
 
-        confluence = ConfluenceIntegration(base_url=creds.get("base_url") or "")
-        if not await confluence.authenticate(creds):
-            raise HTTPException(status_code=401, detail="Confluence authentication failed")
-        spaces = await confluence.list_spaces()
+        if slug == "confluence":
+            integration = ConfluenceIntegration(base_url=creds.get("base_url") or "")
+        elif slug == "notion":
+            integration = NotionIntegration()
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported integration: {slug}")
+
+        if not await integration.authenticate(creds):
+            raise HTTPException(status_code=401, detail=f"{slug} authentication failed")
+        spaces = await integration.list_spaces()
+        try:
+            if hasattr(integration, "close"):
+                await integration.close()
+        except Exception:
+            pass
 
         return {
             "integration_name": slug,
             "spaces": spaces,
             "total": len(spaces),
+            "selected_spaces": creds.get("selected_spaces") or creds.get("selected_databases") or [],
         }
 
     except HTTPException:
@@ -413,7 +501,7 @@ async def get_engineering_documents(
     query: str = "",
     limit: int = 20,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
 ):
     """Get engineering documents from Pinecone vector search and integrations"""
     try:
@@ -484,6 +572,7 @@ def _allow_confluence_env_credential_fallback() -> bool:
 async def fetch_document_by_url(
     request: FetchDocumentRequest,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Fetch a document from a URL and convert it for analysis (requires auth for Confluence)."""
     logger.info(f"🔍 fetch-document-by-url called with request: {request}")
@@ -496,9 +585,65 @@ async def fetch_document_by_url(
         
         # Validate URL
         from urllib.parse import urlparse
+        import re
         parsed_url = urlparse(url)
         if not parsed_url.scheme or not parsed_url.netloc:
             raise HTTPException(status_code=400, detail="Invalid URL format")
+
+        # Notion URL handling (parity with Confluence fetch)
+        host = parsed_url.netloc.lower()
+        if "notion.so" in host or "notion.site" in host:
+            from app.credentials_service import UserIntegrationCredentialsService
+
+            page_id = None
+            # 32 hex chars at end of path (with or without dashes)
+            m = re.search(
+                r"([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+                parsed_url.path,
+            )
+            if m:
+                raw = m.group(1).replace("-", "")
+                page_id = (
+                    f"{raw[0:8]}-{raw[8:12]}-{raw[12:16]}-{raw[16:20]}-{raw[20:32]}"
+                )
+            if not page_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Could not parse Notion page ID from URL",
+                )
+
+            notion_creds = UserIntegrationCredentialsService.get_credentials(
+                db, current_user.id, "notion"
+            )
+            if not notion_creds or not notion_creds.get("api_key"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Connect Notion in Settings before fetching Notion URLs",
+                )
+
+            notion = NotionIntegration()
+            if not await notion.authenticate(notion_creds):
+                raise HTTPException(status_code=401, detail="Notion authentication failed")
+            doc = await notion.get_document(page_id)
+            try:
+                await notion.close()
+            except Exception:
+                pass
+            if not doc:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Notion page not found or not shared with your integration",
+                )
+            return {
+                "success": True,
+                "document": {
+                    "id": doc.id,
+                    "title": doc.title,
+                    "content": doc.content,
+                    "source_url": doc.source_url or url,
+                    "source_type": "notion",
+                },
+            }
         
         # Special handling for Confluence URLs
         headers = {}
@@ -518,14 +663,11 @@ async def fetch_document_by_url(
             # Try to get Confluence credentials for the current user (stored in Settings)
             logger.info("Attempting to retrieve Confluence credentials for user")
             from app.credentials_service import UserIntegrationCredentialsService
-            from app.database import get_db
 
             try:
-                db = next(get_db())
                 confluence_creds = UserIntegrationCredentialsService.get_credentials(
                     db, current_user.id, "confluence"
                 )
-                db.close()
 
                 if confluence_creds and "username" in confluence_creds and "api_token" in confluence_creds:
                     username = confluence_creds["username"]
@@ -737,7 +879,7 @@ async def fetch_document_by_url(
                     document["id"] = document_id
                     try:
                         from app.services.vector_service import VectorService
-                        from app.database import DocumentTable, get_db
+                        from app.database import DocumentTable
 
                         vector_service = VectorService()
                         if vector_service.enabled and vector_service.index:
@@ -776,7 +918,6 @@ async def fetch_document_by_url(
 
                     # Minimal SQL row (file_path/url for reference; no content - Pinecone is source of truth)
                     try:
-                        db = next(get_db())
                         new_document = DocumentTable(
                             id=document_id,
                             filename=title,
@@ -792,18 +933,16 @@ async def fetch_document_by_url(
                         db.commit()
                     except Exception as db_error:
                         logger.warning(f"Failed to store minimal SQL metadata for URL document {document_id}: {db_error}")
-                    finally:
-                        if "db" in locals():
-                            db.close()
+                        db.rollback()
 
                     # Start auto-analysis (document content is now in Pinecone)
                     try:
-                        db = next(get_db())
                         auto_analysis = await AutoAnalysisService.start_auto_analysis(
                             document_id=document_id,
                             document_title=title,
                             db_session=db,
                             analysis_type="security_review",
+                            user_id=str(current_user.id),
                         )
                         logger.info(f"Auto-analysis started for document {document_id}: {auto_analysis}")
                         document["auto_analysis"] = auto_analysis
@@ -814,9 +953,6 @@ async def fetch_document_by_url(
                             "error": str(analysis_error),
                             "message": "Document fetched and indexed but analysis failed to start",
                         }
-                    finally:
-                        if "db" in locals():
-                            db.close()
 
                     return {"document": document, "auto_analysis": document.get("auto_analysis", {})}
                     
