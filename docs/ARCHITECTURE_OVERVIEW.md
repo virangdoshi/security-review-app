@@ -263,25 +263,21 @@ graph TB
     subgraph "Integration Adapters"
         Confluence[Confluence Adapter]
         Notion[Notion Adapter]
-        SharePoint[SharePoint Adapter]
         Jira[Jira Adapter]
     end
     
     subgraph "External Services"
         ConfluenceAPI[Confluence API]
         NotionAPI[Notion API]
-        SharePointAPI[SharePoint API]
         JiraAPI[Jira API]
     end
     
     Manager[Integrations Manager] --> Confluence
     Manager --> Notion
-    Manager --> SharePoint
     Manager --> Jira
     
     Confluence --> ConfluenceAPI
     Notion --> NotionAPI
-    SharePoint --> SharePointAPI
     Jira --> JiraAPI
 ```
 

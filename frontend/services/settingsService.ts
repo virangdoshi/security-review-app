@@ -1,6 +1,6 @@
 // Settings service for managing user preferences
 
-import { apiUrl } from '../lib/apiBase';
+import { apiClient } from '../lib/apiClient';
 
 export interface DarkModeSetting {
   darkMode: boolean;
@@ -8,7 +8,7 @@ export interface DarkModeSetting {
 
 export const getDarkMode = async (): Promise<boolean> => {
   try {
-    const response = await fetch(apiUrl('/api/settings/dark-mode'));
+    const response = await apiClient('/api/settings/dark-mode');
     if (response.ok) {
       const data = await response.json();
       return data.dark_mode;
@@ -24,11 +24,8 @@ export const getDarkMode = async (): Promise<boolean> => {
 
 export const setDarkMode = async (darkMode: boolean): Promise<void> => {
   try {
-    const response = await fetch(apiUrl('/api/settings/dark-mode'), {
+    const response = await apiClient('/api/settings/dark-mode', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
       body: JSON.stringify({ dark_mode: darkMode }),
     });
     

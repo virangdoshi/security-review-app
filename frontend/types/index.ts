@@ -378,6 +378,7 @@ export interface User {
   role: string
   created_at: string
   last_login?: string
+  is_superuser?: boolean
 }
 
 export interface AnalysisStatus {

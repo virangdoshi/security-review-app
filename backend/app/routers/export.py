@@ -3,6 +3,8 @@ import tempfile
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from app.models import User
+from app.routers.auth import get_current_user
 from app.database import get_db
 from app.services.analysis_service import AnalysisService
 from docx import Document
@@ -38,12 +40,14 @@ generated_files = {}
 async def export_analysis(
     request: ExportRequest,
     background_tasks: BackgroundTasks,
-    db=Depends(get_db)
+    db=Depends(get_db),
+    current_user: User = Depends(get_current_user),
+
 ):
     """Export security analysis to PDF or DOCX with audience customization"""
     try:
         # Get analysis data using enhanced service (now includes one-shot optimization)
-        analysis_service = AnalysisService(db)
+        analysis_service = AnalysisService(db, user_id=str(current_user.id))
         analysis = await analysis_service.get_analysis(request.analysis_id)
         
         if not analysis:
@@ -83,7 +87,7 @@ async def export_analysis(
         raise HTTPException(status_code=500, detail=f"Export failed: {str(e)}")
 
 @router.get("/download/{file_id}")
-async def download_exported_file(file_id: str):
+async def download_exported_file(file_id: str, current_user: User = Depends(get_current_user),):
     """Download exported analysis file"""
     if file_id not in generated_files:
         raise HTTPException(status_code=404, detail="File not found or expired")

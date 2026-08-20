@@ -12,8 +12,7 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline'
 import { formatToLocalDate } from '../lib/dateUtils'
-import { getAuthHeadersAsync } from '../lib/authHeaders'
-import { apiUrl } from '../lib/apiBase'
+import { apiClient } from '../lib/apiClient'
 import { KNOWLEDGE_INTEGRATIONS } from '../lib/integrationsCatalog'
 import ConfluenceSpaceSelector from './ConfluenceSpaceSelector'
 
@@ -78,9 +77,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
 
   const loadIntegrations = async () => {
     try {
-      const response = await fetch(apiUrl('/api/integrations'), {
-        headers: await getAuthHeadersAsync(),
-      })
+      const response = await apiClient('/api/integrations')
       if (!response.ok) {
         setIntegrations([])
         return
@@ -103,7 +100,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
 
   const loadDocumentTypes = async () => {
     try {
-      const response = await fetch(apiUrl('/api/integrations/document-types'))
+      const response = await apiClient('/api/integrations/document-types')
       const data = await response.json()
       setDocumentTypes(data.document_types || [])
     } catch (error) {
@@ -113,7 +110,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
 
   const loadIndexStats = async () => {
     try {
-      const response = await fetch(apiUrl('/api/integrations/index-stats'))
+      const response = await apiClient('/api/integrations/index-stats')
       if (!response.ok) {
         setIndexStats(null)
         return
@@ -136,14 +133,11 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
         config:
           selectedIntegration === 'confluence'
             ? { base_url: credentials.base_url }
-            : selectedIntegration === 'sharepoint'
-            ? { site_url: credentials.site_url }
             : {},
       }
 
-      const response = await fetch(apiUrl(`/api/integrations/${selectedIntegration}/connect`), {
+      const response = await apiClient(`/api/integrations/${selectedIntegration}/connect`, {
         method: 'POST',
-        headers: await getAuthHeadersAsync(),
         body: JSON.stringify(payload),
       })
 
@@ -153,12 +147,31 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
         setSelectedIntegration('')
         loadIntegrations()
       } else {
-        throw new Error('Connection failed')
+        const body = await response.json().catch(() => ({}))
+        throw new Error(body.detail || 'Connection failed')
       }
     } catch (error) {
       console.error('Failed to connect integration:', error)
+      alert(error instanceof Error ? error.message : 'Connection failed')
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  const handleDisconnect = async (slug: string) => {
+    if (!confirm(`Disconnect ${slug}? Stored credentials will be removed.`)) return
+    try {
+      const response = await apiClient(`/api/integrations/${slug}`, {
+        method: 'DELETE',
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        throw new Error(body.detail || 'Disconnect failed')
+      }
+      loadIntegrations()
+    } catch (error) {
+      console.error('Failed to disconnect:', error)
+      alert(error instanceof Error ? error.message : 'Disconnect failed')
     }
   }
 
@@ -173,9 +186,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
       if (securityRelevantOnly) params.append('security_relevant_only', 'true')
       params.append('limit', '20')
 
-      const response = await fetch(apiUrl(`/api/integrations/engineering-documents?${params}`), {
-        headers: await getAuthHeadersAsync(),
-      })
+      const response = await apiClient(`/api/integrations/engineering-documents?${params}`)
 
       const data = await response.json()
       setSearchResults(data.results || [])
@@ -193,11 +204,10 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
 
   const handleSpaceConfigUpdate = async (selectedSpaces: string[]) => {
     try {
-      const response = await fetch(
-        apiUrl(`/api/integrations/${selectedIntegrationForSpaces}/spaces`),
+      const response = await apiClient(
+        `/api/integrations/${selectedIntegrationForSpaces}/spaces`,
         {
           method: 'PUT',
-          headers: await getAuthHeadersAsync(),
           body: JSON.stringify(selectedSpaces),
         }
       )
@@ -220,8 +230,6 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
         return <BuildingOfficeIcon className="h-4 w-4" />
       case 'notion':
         return <DocumentTextIcon className="h-4 w-4" />
-      case 'sharepoint':
-        return <ServerIcon className="h-4 w-4" />
       default:
         return <ServerIcon className="h-4 w-4" />
     }
@@ -247,7 +255,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
           <div>
             <h2 className="text-sm font-semibold text-fg">Knowledge sources</h2>
             <p className="mt-0.5 text-xs text-fg-muted">
-              Connect Confluence, Notion, or SharePoint — stored per user.
+              Connect Confluence or Notion — stored per user.
             </p>
           </div>
         </div>
@@ -368,14 +376,33 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
                   )}
                 </dl>
 
-                {integration.type === 'confluence' && integration.status === 'connected' && (
-                  <div className="pt-2 border-t border-border">
+                {(integration.type === 'confluence' || integration.type === 'notion') &&
+                  integration.status === 'connected' && (
+                  <div className="pt-2 border-t border-border space-y-2">
                     <button
                       onClick={() => handleConfigureSpaces(integration.name)}
                       className="btn btn-outline w-full"
                     >
                       <BuildingOfficeIcon className="w-3.5 h-3.5" />
-                      Configure spaces
+                      {integration.type === 'notion'
+                        ? 'Configure databases'
+                        : 'Configure spaces'}
+                    </button>
+                    <button
+                      onClick={() => void handleDisconnect(integration.name)}
+                      className="btn btn-outline w-full text-red-500"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                )}
+                {integration.status !== 'connected' && (
+                  <div className="pt-2 border-t border-border">
+                    <button
+                      onClick={() => void handleDisconnect(integration.name)}
+                      className="btn btn-outline w-full text-red-500"
+                    >
+                      Disconnect
                     </button>
                   </div>
                 )}
@@ -629,60 +656,19 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
             )}
 
             {selectedIntegration === 'notion' && (
-              <Field label="API key">
-                <input
-                  type="password"
-                  placeholder="secret_…"
-                  value={credentials.api_key || ''}
-                  onChange={(e) => setCredentials({ ...credentials, api_key: e.target.value })}
-                  className="input"
-                />
-              </Field>
-            )}
-
-            {selectedIntegration === 'sharepoint' && (
               <>
-                <Field label="Site URL">
-                  <input
-                    type="text"
-                    placeholder="https://your-company.sharepoint.com"
-                    value={credentials.site_url || ''}
-                    onChange={(e) =>
-                      setCredentials({ ...credentials, site_url: e.target.value })
-                    }
-                    className="input"
-                  />
-                </Field>
-                <Field label="Client ID">
-                  <input
-                    type="text"
-                    value={credentials.client_id || ''}
-                    onChange={(e) =>
-                      setCredentials({ ...credentials, client_id: e.target.value })
-                    }
-                    className="input"
-                  />
-                </Field>
-                <Field label="Client secret">
+                <Field label="API key">
                   <input
                     type="password"
-                    value={credentials.client_secret || ''}
-                    onChange={(e) =>
-                      setCredentials({ ...credentials, client_secret: e.target.value })
-                    }
+                    placeholder="secret_…"
+                    value={credentials.api_key || ''}
+                    onChange={(e) => setCredentials({ ...credentials, api_key: e.target.value })}
                     className="input"
                   />
                 </Field>
-                <Field label="Tenant ID">
-                  <input
-                    type="text"
-                    value={credentials.tenant_id || ''}
-                    onChange={(e) =>
-                      setCredentials({ ...credentials, tenant_id: e.target.value })
-                    }
-                    className="input"
-                  />
-                </Field>
+                <p className="text-xs text-fg-muted">
+                  Create an internal integration in Notion and share pages or databases with it.
+                </p>
               </>
             )}
           </div>
@@ -716,7 +702,11 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
             setShowSpaceConfigModal(false)
             setSelectedIntegrationForSpaces('')
           }}
-          title="Configure Confluence spaces"
+          title={
+            selectedIntegrationForSpaces === 'notion'
+              ? 'Configure Notion databases'
+              : 'Configure Confluence spaces'
+          }
         >
           <ConfluenceSpaceSelector
             integrationName={selectedIntegrationForSpaces}

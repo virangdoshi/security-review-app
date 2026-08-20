@@ -16,6 +16,7 @@ import {
 import Header from '@/components/Header'
 import SidebarNavigation from '@/components/SidebarNavigation'
 import ErrorBoundary from '@/components/ErrorBoundary'
+import { apiClient } from '@/lib/apiClient'
 
 // ---------- Types ----------
 
@@ -52,14 +53,12 @@ export default function Home() {
   const [integrations, setIntegrations] = useState<IntegrationApiRow[]>([])
   const [integrationsLoading, setIntegrationsLoading] = useState(true)
 
-  const apiBase = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-
   const fetchAnalyses = async (opts?: { silent?: boolean }) => {
     const silent = opts?.silent === true
     try {
       if (silent) setRefreshing(true)
       else setLoading(true)
-      const res = await fetch(`${apiBase()}/api/analysis/analyses`)
+      const res = await apiClient('/api/analysis/analyses')
       if (res.ok) {
         const data = await res.json()
         const parsed = Array.isArray(data) ? data : data.analyses || []
@@ -78,7 +77,7 @@ export default function Home() {
   const fetchIntegrations = async () => {
     try {
       setIntegrationsLoading(true)
-      const res = await fetch(`${apiBase()}/api/integrations`, { credentials: 'include' })
+      const res = await apiClient('/api/integrations')
       if (res.ok) {
         const data = await res.json()
         setIntegrations(Array.isArray(data?.integrations) ? data.integrations : [])
@@ -261,7 +260,7 @@ export default function Home() {
                   <div className="px-4 py-6 text-center">
                     <div className="text-sm font-medium text-fg">No integrations connected</div>
                     <div className="text-xs text-fg-muted mt-1 mb-3">
-                      Connect Confluence, Notion, or SharePoint to enrich reviews.
+                      Connect Confluence or Notion to enrich reviews.
                     </div>
                     <a href="/integrations" className="btn btn-secondary mx-auto">
                       <LinkIcon className="w-3.5 h-3.5" />
@@ -482,7 +481,6 @@ function SevCell({
 const INTEGRATION_META: Record<string, { label: string; detail: string; tone: 'accent' | 'ok' | 'warn' | 'crit'; glyph: string }> = {
   confluence:   { label: 'Confluence',   detail: 'Knowledge base',    tone: 'accent', glyph: 'C' },
   notion:       { label: 'Notion',       detail: 'Docs + wiki',       tone: 'accent', glyph: 'N' },
-  sharepoint:   { label: 'SharePoint',   detail: 'Enterprise docs',   tone: 'accent', glyph: 'S' },
   jira:         { label: 'Jira',         detail: 'Issue tracking',    tone: 'warn',   glyph: 'J' },
   github:       { label: 'GitHub',       detail: 'Code + docs',       tone: 'ok',     glyph: 'G' },
   google_drive: { label: 'Google Drive', detail: 'Shared documents',  tone: 'accent', glyph: 'D' },
