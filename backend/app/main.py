@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -51,7 +51,8 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from app.config import trusted_host_list
+from app.config import get_settings, trusted_host_list, validate_production_settings
+from app.prometheus_metrics import PrometheusMiddleware, router as prometheus_router
 from app.rate_limit import limiter
 
 
@@ -74,8 +75,6 @@ async def lifespan(app: FastAPI):
     logger.info("🚀 Application startup - Initializing services...")
     
     try:
-        from app.config import validate_production_settings
-
         validate_production_settings()
 
         # Initialize database
@@ -92,10 +91,18 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("Failed to ensure default admin user")
 
+        # Optional OpenTelemetry (no-op unless ENABLE_OTEL=true + packages installed)
+        try:
+            from app.otel_bootstrap import setup_otel
+
+            setup_otel(app)
+        except Exception:
+            logger.exception("OpenTelemetry bootstrap failed (continuing)")
+
         # Index knowledge integrations and Pinecone; re-ingest SQL uploads missing from vectors
-        skip_indexing = os.getenv("SKIP_STARTUP_INDEXING", "false").lower() in (
-            "1", "true", "yes",
-        )
+        from app.config import get_settings as _gs
+
+        skip_indexing = _gs().skip_startup_indexing
         if skip_indexing:
             logger.warning(
                 "SKIP_STARTUP_INDEXING is set — skipping startup document indexing (Pinecone/integrations)"
@@ -142,12 +149,15 @@ async def lifespan(app: FastAPI):
     logger.info("✅ Application shutdown completed")
 
 # Create FastAPI application with security configuration
+from app.config import get_settings as _get_settings_for_app
+
+_boot_settings = _get_settings_for_app()
 app = FastAPI(
     title="Security Design Review API",
     description="API for security design review and threat modeling",
     version="2.1.0",
-    docs_url="/docs" if os.getenv("DEBUG", "false").lower() == "true" else None,
-    redoc_url="/redoc" if os.getenv("DEBUG", "false").lower() == "true" else None,
+    docs_url="/docs" if _boot_settings.docs_enabled else None,
+    redoc_url="/redoc" if _boot_settings.docs_enabled else None,
     lifespan=lifespan
 )
 
@@ -155,22 +165,27 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(PrometheusMiddleware)
 
 # Security middleware — hostnames only; see TRUSTED_HOST_ALLOW_ALL for emergency bypass
+_settings = get_settings()
+
 app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=trusted_host_list(),
 )
 
-# CORS middleware with secure configuration
-origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+# CORS middleware with secure configuration (never '*' with credentials)
+_cors_origins = _settings.cors_origins
+if _settings.is_production_like and "*" in _cors_origins:
+    raise RuntimeError("ALLOWED_ORIGINS must not include '*' in production-like environments")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["X-Total-Count"]
+    expose_headers=["X-Total-Count", "X-Request-ID"],
 )
 
 # Security headers middleware
@@ -178,13 +193,12 @@ app.add_middleware(
 async def add_security_headers(request: Request, call_next):
     """Add security headers to all responses"""
     response = await call_next(request)
-    
-    # Security headers
+
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if os.getenv("ENABLE_HSTS", "false").lower() in ("1", "true", "yes"):
+    # Drop obsolete X-XSS-Protection (harmful in modern browsers)
+    if _settings.enable_hsts or _settings.is_production_like:
         response.headers["Strict-Transport-Security"] = (
             "max-age=31536000; includeSubDomains; preload"
         )
@@ -202,7 +216,7 @@ async def add_security_headers(request: Request, call_next):
         "base-uri 'self'; "
         "form-action 'self'"
     )
-    
+
     return response
 
 # Request logging middleware
@@ -322,44 +336,55 @@ async def log_requests(request: Request, call_next):
 from app.routers import (analysis, auth, chat, confluence, documents, export,
                          jira, knowledge, knowledge_integrations, metrics,
                          moderation, settings, user_management)
+from app.database import get_db
+from app.models import User
+from app.routers.auth import get_current_user
+from app.routers.knowledge_integrations import FetchDocumentRequest, fetch_document_by_url
+from sqlalchemy.orm import Session
 
-# Include routers
-app.include_router(auth.router, prefix="/api/auth", tags=["authentication"])
-app.include_router(analysis.router, prefix="/api/analysis", tags=["analysis"])
-app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
-app.include_router(documents.router, prefix="/api/documents", tags=["documents"])
-app.include_router(knowledge.router, prefix="/api/knowledge", tags=["knowledge"])
-app.include_router(knowledge_integrations.router, prefix="/api/integrations", tags=["integrations"])
-app.include_router(confluence.router, prefix="/api/confluence", tags=["confluence"])
-app.include_router(jira.router, prefix="/api/jira", tags=["jira"])
-app.include_router(settings.router, prefix="/api/settings", tags=["settings"])
-app.include_router(user_management.router, prefix="/api/users", tags=["user-management"])
-app.include_router(moderation.router, prefix="/api/moderation", tags=["moderation"])
-app.include_router(export.router, prefix="/api/export", tags=["export"])
-app.include_router(metrics.router, prefix="/api/metrics", tags=["metrics"])
+# Include routers — dual-mount `/api/*` and `/api/v1/*` (same handlers).
+_API_ROUTERS = [
+    (auth.router, "/auth", ["authentication"]),
+    (analysis.router, "/analysis", ["analysis"]),
+    (chat.router, "/chat", ["chat"]),
+    (documents.router, "/documents", ["documents"]),
+    (knowledge.router, "/knowledge", ["knowledge"]),
+    (knowledge_integrations.router, "/integrations", ["integrations"]),
+    (confluence.router, "/confluence", ["confluence"]),
+    (jira.router, "/jira", ["jira"]),
+    (settings.router, "/settings", ["settings"]),
+    (user_management.router, "/users", ["user-management"]),
+    (moderation.router, "/moderation", ["moderation"]),
+    (export.router, "/export", ["export"]),
+    (metrics.router, "/metrics", ["metrics"]),
+]
+for _router, _path, _tags in _API_ROUTERS:
+    app.include_router(_router, prefix=f"/api{_path}", tags=_tags)
+    app.include_router(_router, prefix=f"/api/v1{_path}", tags=[f"v1-{t}" for t in _tags])
 
 # Document fetching endpoint (direct route for frontend compatibility)
 @app.post("/api/fetch-document-by-url")
-async def fetch_document_by_url_main(request: Request):
-    """Proxy to knowledge_integrations router for backward compatibility"""
-    from fastapi.responses import JSONResponse
-    body = await request.json()
-    
-    # Forward to the actual implementation in knowledge_integrations router
-    from app.routers.knowledge_integrations import FetchDocumentRequest, fetch_document_by_url
-    fetch_request = FetchDocumentRequest(url=body.get('url'))
-    return await fetch_document_by_url(fetch_request)
+@app.post("/api/v1/fetch-document-by-url")
+async def fetch_document_by_url_main(
+    request: FetchDocumentRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Proxy to knowledge_integrations router for backward compatibility (auth required)."""
+    return await fetch_document_by_url(request, current_user, db)
 
 # Root endpoint
 @app.get("/")
 async def root():
     """Root endpoint with API information"""
+    s = get_settings()
     return {
         "message": "Security Design Review API",
         "version": "2.1.0",
         "status": "running",
-        "docs_url": "/docs" if os.getenv("DEBUG", "false").lower() == "true" else None,
-        "health_check": "/health"
+        "docs_url": "/docs" if s.docs_enabled else None,
+        "health_check": "/health",
+        "metrics": "/metrics",
     }
 
 @app.get("/health/live")
@@ -368,96 +393,126 @@ async def health_live():
     return {"status": "alive", "service": "backend"}
 
 
-# Health check endpoint (readiness: database)
 @app.get("/health")
 @app.get("/health/ready")
 async def health_check():
-    """Health check endpoint for monitoring"""
+    """Readiness: database required; Redis and vector store reported as optional deps."""
+    from fastapi import status as http_status
+
+    s = get_settings()
+    checks: dict = {}
+    ready = True
+
     try:
         from app.database import get_db_status
+
         db_status = get_db_status()
-        
-        return {
-            "status": "healthy",
-            "service": "backend",
-            "cors_enabled": True,
-            "debug_mode": os.getenv("DEBUG", "false").lower() == "true",
-            "database": db_status,
-            "timestamp": datetime.utcnow().isoformat(),
-            "version": "2.1.0",
-            "environment": os.getenv("DEBUG", "false").lower() == "true" and "development" or "production"
+        checks["database"] = db_status
+        if isinstance(db_status, dict) and db_status.get("status") not in (
+            None,
+            "healthy",
+            "ok",
+            "connected",
+        ):
+            # tolerate shapes that only report connection info
+            pass
+    except Exception as e:
+        ready = False
+        checks["database"] = {"status": "unhealthy", "error": str(e)}
+
+    # Redis (optional for core API)
+    try:
+        import redis  # type: ignore
+
+        r = redis.from_url(s.redis_url, socket_connect_timeout=1)
+        r.ping()
+        checks["redis"] = {"status": "ok"}
+    except Exception as e:
+        checks["redis"] = {"status": "degraded", "error": str(e)[:200]}
+
+    # Vector / Pinecone (optional)
+    try:
+        from app.services.vector_service import VectorService
+
+        vs = VectorService()
+        checks["vector"] = {
+            "status": "ok" if getattr(vs, "enabled", False) else "disabled",
+            "enabled": bool(getattr(vs, "enabled", False)),
         }
     except Exception as e:
-        logger.error(f"Health check failed: {e}")
-        raise HTTPException(status_code=503, detail="Service unavailable")
+        checks["vector"] = {"status": "degraded", "error": str(e)[:200]}
+
+    body = {
+        "status": "healthy" if ready else "unhealthy",
+        "service": "backend",
+        "checks": checks,
+        "timestamp": datetime.utcnow().isoformat(),
+        "version": "2.1.0",
+        "environment": s.environment,
+        "debug_mode": s.debug,
+    }
+    if not ready:
+        raise HTTPException(status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE, detail=body)
+    return body
+
+# Prometheus scrape endpoint (not under /api)
+app.include_router(prometheus_router, tags=["observability"])
 
 # Integrations endpoints are served by knowledge_integrations router at /api/integrations
 # (list, document-types, index-stats) to ensure real data from DB and Pinecone.
 
-# Global exception handler with enhanced logging
+# Global exception handler — never flatten HTTPException to 500
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    request_id = request.headers.get("X-Request-ID") or getattr(
+        request.state, "request_id", None
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": f"http_{exc.status_code}",
+                "message": exc.detail if isinstance(exc.detail, str) else str(exc.detail),
+                "request_id": request_id,
+            },
+            "detail": exc.detail,
+        },
+        headers=getattr(exc, "headers", None) or {},
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    """Global exception handler with comprehensive logging and context"""
+    """Unhandled exceptions only — HTTPException is handled above."""
     from app.logging_config import get_request_aware_logger
-    
+
     logger = get_request_aware_logger("api.exceptions")
-    
-    # Gather comprehensive error context
-    error_context = {
-        "exception_type": type(exc).__name__,
-        "exception_message": str(exc),
-        "request_method": request.method,
-        "request_url": str(request.url),
-        "request_path": request.url.path,
-        "client_host": request.client.host if request.client else "unknown",
-        "user_agent": request.headers.get("user-agent", "unknown"),
-        "timestamp": datetime.utcnow().isoformat(),
-        "stack_trace": traceback.format_exc(),
-    }
-    
-    # Add request ID if available
-    request_id = request.headers.get("X-Request-ID")
-    if request_id:
-        error_context["request_id"] = request_id
-    
-    # Add query parameters if any
-    if request.query_params:
-        error_context["query_params"] = dict(request.query_params)
-    
-    # Log based on exception type
-    if isinstance(exc, HTTPException):
-        error_context["status_code"] = exc.status_code
-        error_context["http_detail"] = exc.detail
-        
-        if exc.status_code >= 500:
-            logger.error("HTTP Server Error", error_context)
-        elif exc.status_code >= 400:
-            logger.warning("HTTP Client Error", error_context)
-        else:
-            logger.info("HTTP Error", error_context)
-    else:
-        logger.error("Unhandled Exception", error_context)
-    
-    # Don't expose internal errors in production
-    is_debug = os.getenv("DEBUG", "false").lower() == "true"
-    
-    if is_debug:
-        # In debug mode, return detailed error information
-        return JSONResponse(
-            status_code=500,
-            content={
-                "detail": f"Internal server error: {str(exc)}",
-                "error_type": type(exc).__name__,
+    request_id = request.headers.get("X-Request-ID") or getattr(
+        request.state, "request_id", None
+    )
+
+    logger.error(
+        "Unhandled Exception",
+        {
+            "exception_type": type(exc).__name__,
+            "exception_message": str(exc),
+            "request_method": request.method,
+            "request_path": request.url.path,
+            "request_id": request_id,
+            "stack_trace": traceback.format_exc(),
+        },
+    )
+
+    is_debug = get_settings().debug
+    message = f"Internal server error: {exc}" if is_debug else "Internal server error"
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "code": "internal_error",
+                "message": message,
                 "request_id": request_id,
-                "timestamp": error_context["timestamp"]
-            }
-        )
-    else:
-        # In production, return generic error message
-        return JSONResponse(
-            status_code=500,
-            content={
-                "detail": "Internal server error",
-                "request_id": request_id
-            }
-        )
+            },
+            "detail": message,
+        },
+    )

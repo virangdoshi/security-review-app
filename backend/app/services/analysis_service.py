@@ -52,19 +52,19 @@ class AnalysisService:
             'db_session_id': id(db) if db else None
         })
         
-        # Initialize sub-services with error handling
+        # DocumentService needs Pinecone; keep analysis reads/deletes usable without it.
         try:
             self.document_service = DocumentService(db)
             logger.debug("DocumentService initialized in AnalysisService", {
                 'instance_id': self._instance_id
             })
         except Exception as e:
-            logger.error("Failed to initialize DocumentService", {
+            logger.warning("DocumentService unavailable, continuing without vector-backed docs", {
                 'instance_id': self._instance_id,
                 'error': str(e),
                 'error_type': type(e).__name__
             })
-            raise
+            self.document_service = None
         
         try:
             self.knowledge_service = KnowledgeService(db)
@@ -322,6 +322,10 @@ class AnalysisService:
             })
         
         # Fetch document metadata from Pinecone only (no SQL)
+        if not self.document_service:
+            raise RuntimeError(
+                "DocumentService unavailable — configure Pinecone to run analyses"
+            )
         try:
             doc = await self.document_service.get_document(document_id)
             if doc:
@@ -2351,6 +2355,8 @@ class AnalysisService:
                 existing.summary = analysis.summary or {}
                 existing.confidence_score = analysis.confidence_score
                 existing.analysis_metadata = meta
+                if getattr(self, "user_id", None):
+                    existing.user_id = self.user_id
                 if (analysis.status or "").lower() in {"completed", "failed"}:
                     existing.completed_at = datetime.utcnow()
                 
@@ -2372,6 +2378,7 @@ class AnalysisService:
                     summary=analysis.summary or {},
                     confidence_score=analysis.confidence_score,
                     analysis_metadata=meta,
+                    user_id=self.user_id,
                     completed_at=datetime.utcnow() if (analysis.status or "").lower() in {"completed", "failed"} else None
                 )
                 self.db.add(db_analysis)
@@ -2476,9 +2483,12 @@ class AnalysisService:
             raise
 
     async def get_analysis(self, analysis_id: str) -> Optional[AnalysisResponse]:
-        """Get analysis by ID"""
+        """Get analysis by ID (scoped to this service's user when set)."""
         # Get analysis from SQL (AnalysisTable is still the primary store for analyses)
-        db_analysis = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        q = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id)
+        if self.user_id and self.user_id != "default":
+            q = q.filter(AnalysisTable.user_id == self.user_id)
+        db_analysis = q.first()
         
         if not db_analysis:
             return None
@@ -2535,9 +2545,10 @@ class AnalysisService:
             else:
                 # Pinecone only: get document title for non-URL docs
                 try:
-                    doc = await self.document_service.get_document(db_analysis.document_id)
-                    if doc and doc.filename:
-                        document_title = doc.filename
+                    if self.document_service:
+                        doc = await self.document_service.get_document(db_analysis.document_id)
+                        if doc and doc.filename:
+                            document_title = doc.filename
                 except Exception as e:
                     logger.debug(f"Failed to get document title from Pinecone: {e}")
 
@@ -2645,25 +2656,30 @@ class AnalysisService:
         }
 
     async def get_analyses_count(self) -> int:
-        """Get total count of all analyses"""
+        """Get total count of analyses owned by this service's user (or all if default/super)."""
         try:
             from app.database import AnalysisTable
-            
-            # Use efficient count query
-            count = self.db.query(AnalysisTable).count()
-            return count
-            
+
+            q = self.db.query(AnalysisTable)
+            if self.user_id and self.user_id != "default":
+                q = q.filter(AnalysisTable.user_id == self.user_id)
+            return q.count()
+
         except Exception as e:
             self._logger.error(f"Failed to get analyses count: {e}")
             return 0
 
     async def list_analyses(self, skip: int = 0, limit: int = 50) -> List[AnalysisResponse]:
-        """List all analyses. Titles from analysis_metadata; resolve missing in parallel and cache."""
-        db_analyses = (self.db.query(AnalysisTable)
-                      .order_by(AnalysisTable.timestamp.desc())  # Uses idx_analyses_timestamp_desc
-                      .offset(skip)
-                      .limit(limit)
-                      .all())
+        """List analyses for this user. Titles from analysis_metadata; resolve missing in parallel and cache."""
+        q = self.db.query(AnalysisTable)
+        if self.user_id and self.user_id != "default":
+            q = q.filter(AnalysisTable.user_id == self.user_id)
+        db_analyses = (
+            q.order_by(AnalysisTable.timestamp.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
 
         # Resolve document_title for each row (from cache or generic)
         title_by_idx: Dict[int, str] = {}
@@ -2787,9 +2803,10 @@ class AnalysisService:
 
     async def delete_analysis(self, analysis_id: str) -> bool:
         """Delete an analysis from SQL and from Pinecone analyses index."""
-        db_analysis = self.db.query(AnalysisTable).filter(
-            AnalysisTable.id == analysis_id
-        ).first()
+        q = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id)
+        if self.user_id and self.user_id != "default":
+            q = q.filter(AnalysisTable.user_id == self.user_id)
+        db_analysis = q.first()
         
         if not db_analysis:
             return False
@@ -3011,7 +3028,7 @@ class AnalysisService:
     def _parse_llm_error(self, error: Exception) -> str:
         """Parse structured LLM errors and return user-friendly message"""
         error_str = str(error)
-        
+
         # Check for structured error format
         if "GEMINI_QUOTA_EXCEEDED:" in error_str:
             try:
@@ -3020,36 +3037,68 @@ class AnalysisService:
                 error_details_str = error_str.split("GEMINI_QUOTA_EXCEEDED:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI quota exceeded. Please check your billing settings.")
-            except:
+            except Exception:
                 return "Gemini AI quota exceeded. Please check your billing settings or upgrade your plan."
-        
+
         elif "GEMINI_API_ERROR:" in error_str:
             try:
                 error_details_str = error_str.split("GEMINI_API_ERROR:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI service is temporarily unavailable. Please try again later.")
-            except:
+            except Exception:
                 return "Gemini AI service is temporarily unavailable. Please try again later."
-        
+
         elif "GEMINI_API_METHOD_ERROR:" in error_str:
             try:
                 error_details_str = error_str.split("GEMINI_API_METHOD_ERROR:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI embeddings service is not available. Please try again later.")
-            except:
+            except Exception:
                 return "Gemini AI embeddings service is not available. Please try again later."
-        
+
         elif "GEMINI_EMBEDDINGS_ERROR:" in error_str:
             try:
                 error_details_str = error_str.split("GEMINI_EMBEDDINGS_ERROR:")[1]
                 error_details = json.loads(error_details_str)
                 return error_details.get("user_message", "Gemini AI embeddings service is temporarily unavailable. Please try again later.")
-            except:
+            except Exception:
                 return "Gemini AI embeddings service is temporarily unavailable. Please try again later."
-        
-        # Default error message
-        return f"AI service error: {error_str}"
 
+        lowered = error_str.lower()
+        if (
+            "429" in error_str
+            or "resource_exhausted" in lowered
+            or "quota exceeded" in lowered
+            or "rate-limit" in lowered
+            or "rate limit" in lowered
+        ):
+            if "gemini" in lowered or "generativelanguage" in lowered:
+                return (
+                    "Gemini API quota exceeded. The security review could not run. "
+                    "Check billing and rate limits at https://ai.dev/rate-limit, "
+                    "then retry the analysis."
+                )
+            if "openai" in lowered:
+                return (
+                    "OpenAI API quota or rate limit exceeded. The security review could not run. "
+                    "Check your OpenAI billing/usage, then retry the analysis."
+                )
+            return (
+                "AI provider quota or rate limit exceeded. The security review could not run. "
+                "Check your LLM provider billing/usage, then retry the analysis."
+            )
+
+        if "api key" in lowered or "authentication" in lowered or "unauthorized" in lowered:
+            return (
+                "AI provider authentication failed. Check that the configured API key is valid, "
+                "then retry the analysis."
+            )
+
+        # Default: keep the message readable but bounded
+        cleaned = error_str.strip()
+        if len(cleaned) > 400:
+            cleaned = cleaned[:400] + "…"
+        return f"AI service error: {cleaned}"
     def _get_error_recommendation(self, user_friendly_error: str) -> str:
         """Get user-friendly recommendation based on error type"""
         if "quota" in user_friendly_error.lower() or "billing" in user_friendly_error.lower():

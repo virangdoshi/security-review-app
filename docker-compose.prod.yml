@@ -1,13 +1,10 @@
 # Production-style Compose: no bind mounts, restart policies, explicit env.
 # Usage: docker compose -f docker-compose.prod.yml --env-file .env up -d --build
 #
-# Set at minimum: POSTGRES_PASSWORD, SECRET_KEY (>=32 chars), ALLOWED_ORIGINS,
-# and PUBLIC_WEB_URL (browser URL for the UI, used for NEXT_PUBLIC_API_URL at build time).
+# Set at minimum: POSTGRES_PASSWORD, SECRET_KEY (>=32 chars), FERNET_KEY,
+# ALLOWED_ORIGINS, and PUBLIC_WEB_URL (browser URL for the UI).
 
-version: "3.8"
-
-services:
-  backend:
+services:  backend:
     build: ./backend
     restart: unless-stopped
     ports:
@@ -19,14 +16,19 @@ services:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/security_review
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY}
+      FERNET_KEY: ${FERNET_KEY}
+      FERNET_KEY_PREVIOUS: ${FERNET_KEY_PREVIOUS:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+      APPLY_LEGACY_SCHEMA_ALTERS: "false"
+      SKIP_STARTUP_INDEXING: ${SKIP_STARTUP_INDEXING:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       PINECONE_API_KEY: ${PINECONE_API_KEY:-}
       PINECONE_ENVIRONMENT: ${PINECONE_ENVIRONMENT:-}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+      MAX_FILE_SIZE: ${MAX_FILE_SIZE:-10485760}
     depends_on:
       db:
         condition: service_started

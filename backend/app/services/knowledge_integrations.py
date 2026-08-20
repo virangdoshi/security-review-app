@@ -1,6 +1,6 @@
 """
 Integrations Services
-Integrates with various internal sources like Notion, Confluence, SharePoint
+Integrates with Notion and Confluence
 """
 
 import os
@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+import asyncio
 import aiohttp
 from app.database import IntegrationStateTable, get_db
 from app.logging_config import get_logger, log_performance
@@ -422,6 +423,7 @@ class NotionIntegration(IntegrationsIntegration):
         session = None
         try:
             self.api_key = credentials.get('api_key')
+            self.selected_databases = list(credentials.get('selected_databases') or [])
             
             if not self.api_key:
                 logger.error("Notion authentication failed: missing API key")
@@ -465,498 +467,292 @@ class NotionIntegration(IntegrationsIntegration):
             # Clean up session if authentication failed
             if session:
                 await session.close()
-                session = None
-    
+                sessi
     @log_performance("notion_search")
     async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
-        """Search Notion pages and databases"""
+        """Search Notion pages with real block content and cursor pagination."""
         if not self.session:
             logger.warning("Notion search attempted without authentication")
             return []
-        
-        logger.info("Starting Notion search", {
-            'query': query,
-            'limit': limit
-        })
-        
+
+        selected_databases = getattr(self, "selected_databases", None) or []
+        documents: List[KnowledgeDocument] = []
+        cursor = None
+        page_filter = {"property": "object", "value": "page"}
+
         try:
-            search_url = 'https://api.notion.com/v1/search'
-            payload = {
-                'query': query,
-                'page_size': min(limit, 100),
-                'sort': {
-                    'direction': 'descending',
-                    'timestamp': 'last_edited_time'
+            while len(documents) < limit:
+                payload: Dict[str, Any] = {
+                    "query": query or "",
+                    "page_size": min(100, limit - len(documents)),
+                    "filter": page_filter,
+                    "sort": {
+                        "direction": "descending",
+                        "timestamp": "last_edited_time",
+                    },
                 }
-            }
-            
-            logger.debug(f"Making Notion search request", {
-                'url': search_url,
-                'payload': payload
-            })
-            
-            async with self.session.post(search_url, json=payload) as response:
-                if response.status != 200:
-                    logger.error(f"Notion search failed", {
-                        'status': response.status,
-                        'error': await response.text()
-                    })
-                    return []
-                
-                data = await response.json()
-                documents = []
-                
-                logger.debug(f"Notion search results received", {
-                    'total_results': data.get('total', 0),
-                    'results_count': len(data.get('results', []))
-                })
-                
-                for result in data.get('results', []):
-                    properties = result.get('properties', {})
-                    title = self._extract_title(properties)
-                    content = self._extract_content(result['id'])
-                    
-                    # Classify document and extract metadata
-                    document_type = self.classifier.classify_document(title, content, title)
-                    document_metadata = self.classifier.extract_metadata(title, content, document_type)
-                    
-                    # Calculate security relevance
-                    security_relevance = self.classifier.get_document_priority(document_type)
-                    if self.classifier.is_security_relevant(document_type, document_metadata):
-                        security_relevance = min(security_relevance + 3, 10)
-                    
-                    doc = KnowledgeDocument(
-                        id=result['id'],
-                        title=title,
-                        content=content,
-                        source_type='notion',
-                        source_url=result.get('url', ''),
-                        last_modified=datetime.fromisoformat(
-                            result.get('last_edited_time', datetime.utcnow().isoformat())
-                        ),
-                        metadata={
-                            'created_time': result.get('created_time', ''),
-                            'parent_id': result.get('parent', {}).get('page_id', ''),
-                            'properties': properties,
-                            'document_type': document_type.value,
-                            'document_metadata': document_metadata.__dict__
-                        },
-                        tags=self._extract_tags_from_properties(properties) + [document_type.value],
-                        document_type=document_type,
-                        document_metadata=document_metadata,
-                        security_relevance=security_relevance
-                    )
-                    documents.append(doc)
-                    logger.debug(f"Notion document processed", {
-                        'title': title,
-                        'document_type': document_type.value,
-                        'security_relevance': security_relevance
-                    })
-                
-                logger.info(f"Notion search completed", {
-                    'documents_found': len(documents),
-                    'search_query': query
-                })
-                
-                return documents
-                
+                if cursor:
+                    payload["start_cursor"] = cursor
+
+                async with self.session.post(
+                    "https://api.notion.com/v1/search", json=payload
+                ) as response:
+                    if response.status != 200:
+                        logger.error(
+                            "Notion search failed",
+                            {"status": response.status, "error": await response.text()},
+                        )
+                        break
+                    data = await response.json()
+
+                results = data.get("results", [])
+                # Bounded concurrency for block fetches
+                sem = asyncio.Semaphore(5)
+
+                async def _build_doc(result: Dict[str, Any]) -> Optional[KnowledgeDocument]:
+                    if result.get("object") != "page":
+                        return None
+                    parent = result.get("parent") or {}
+                    parent_db = parent.get("database_id")
+                    if selected_databases and parent_db and parent_db not in selected_databases:
+                        # Also allow pages whose id is in selected_databases (rare)
+                        if result.get("id") not in selected_databases:
+                            return None
+                    async with sem:
+                        properties = result.get("properties", {})
+                        title = self._extract_title(properties)
+                        content = await self._fetch_blocks_recursive(result["id"])
+                        document_type = self.classifier.classify_document(title, content, title)
+                        document_metadata = self.classifier.extract_metadata(
+                            title, content, document_type
+                        )
+                        security_relevance = self.classifier.get_document_priority(document_type)
+                        if self.classifier.is_security_relevant(document_type, document_metadata):
+                            security_relevance = min(security_relevance + 3, 10)
+                        return KnowledgeDocument(
+                            id=result["id"],
+                            title=title,
+                            content=content,
+                            source_type="notion",
+                            source_url=result.get("url", ""),
+                            last_modified=datetime.fromisoformat(
+                                result.get(
+                                    "last_edited_time", datetime.utcnow().isoformat()
+                                ).replace("Z", "+00:00")
+                            ).replace(tzinfo=None),
+                            metadata={
+                                "created_time": result.get("created_time", ""),
+                                "parent_id": parent_db or parent.get("page_id", ""),
+                                "document_type": document_type.value,
+                            },
+                            tags=self._extract_tags_from_properties(properties)
+                            + [document_type.value],
+                            document_type=document_type,
+                            document_metadata=document_metadata,
+                            security_relevance=security_relevance,
+                        )
+
+                built = await asyncio.gather(*[_build_doc(r) for r in results])
+                for doc in built:
+                    if doc is not None:
+                        documents.append(doc)
+                        if len(documents) >= limit:
+                            break
+
+                if not data.get("has_more"):
+                    break
+                cursor = data.get("next_cursor")
+                if not cursor:
+                    break
+
+            logger.info(
+                "Notion search completed",
+                {"documents_found": len(documents), "search_query": query},
+            )
+            return documents[:limit]
         except Exception as e:
-            logger.error(f"Notion search failed", {
-                'error': str(e),
-                'error_type': type(e).__name__,
-                'query': query
-            })
+            logger.error(
+                "Notion search failed",
+                {"error": str(e), "error_type": type(e).__name__, "query": query},
+            )
             return []
-    
+
     async def get_document(self, document_id: str) -> Optional[KnowledgeDocument]:
-        """Get specific Notion page"""
+        """Get specific Notion page with full block content."""
         if not self.session:
             return None
-        
         try:
-            url = f'https://api.notion.com/v1/pages/{document_id}'
+            url = f"https://api.notion.com/v1/pages/{document_id}"
             async with self.session.get(url) as response:
                 if response.status != 200:
                     return None
-                
                 data = await response.json()
-                properties = data.get('properties', {})
+                properties = data.get("properties", {})
                 title = self._extract_title(properties)
-                content = self._extract_content(data['id'])
-                
+                content = await self._fetch_blocks_recursive(data["id"])
                 return KnowledgeDocument(
-                    id=data['id'],
+                    id=data["id"],
                     title=title,
                     content=content,
-                    source_type='notion',
-                    source_url=data.get('url', ''),
+                    source_type="notion",
+                    source_url=data.get("url", ""),
                     last_modified=datetime.fromisoformat(
-                        data.get('last_edited_time', datetime.utcnow().isoformat())
-                    ),
+                        data.get(
+                            "last_edited_time", datetime.utcnow().isoformat()
+                        ).replace("Z", "+00:00")
+                    ).replace(tzinfo=None),
                     metadata={
-                        'created_time': data.get('created_time', ''),
-                        'parent_id': data.get('parent', {}).get('page_id', ''),
-                        'properties': properties
+                        "created_time": data.get("created_time", ""),
+                        "parent_id": data.get("parent", {}).get("page_id", ""),
+                        "properties": properties,
                     },
-                    tags=self._extract_tags_from_properties(properties)
+                    tags=self._extract_tags_from_properties(properties),
                 )
-                
         except Exception as e:
-            print(f"Failed to get Notion document: {e}")
+            logger.error(f"Failed to get Notion document: {e}")
             return None
-    
+
     async def list_spaces(self) -> List[Dict[str, Any]]:
-        """List Notion workspaces"""
+        """List Notion databases (scope equivalent to Confluence spaces)."""
         if not self.session:
             return []
-        
+        spaces: List[Dict[str, Any]] = []
+        cursor = None
         try:
-            async with self.session.get('https://api.notion.com/v1/search') as response:
-                if response.status != 200:
-                    return []
-                
-                data = await response.json()
-                # Notion doesn't have traditional spaces, return workspace info
-                return [{
-                    'id': 'default',
-                    'name': 'Notion Workspace',
-                    'type': 'notion',
-                    'description': 'Primary Notion workspace'
-                }]
-                
-        except Exception as e:
-            print(f"Failed to list Notion spaces: {e}")
-            return []
-    
-    def _extract_title(self, properties: Dict) -> str:
-        """Extract title from Notion properties"""
-        title_prop = properties.get('Name') or properties.get('Title') or properties.get('title')
-        if title_prop and title_prop.get('title'):
-            return title_prop['title'][0]['text']['content'] if title_prop['title'] else 'Untitled'
-        return 'Untitled'
-    
-    def _extract_content(self, page_id: str) -> str:
-        """Extract content from Notion page (simplified)"""
-        # In a real implementation, you'd fetch blocks
-        return f"Notion page content for {page_id}"
-    
-    def _extract_tags_from_properties(self, properties: Dict) -> List[str]:
-        """Extract tags from Notion properties"""
-        tags = []
-        
-        # Look for select or multi-select properties
-        for prop_name, prop_data in properties.items():
-            if prop_data.get('type') == 'multi_select':
-                tags.extend([tag['name'] for tag in prop_data.get('multi_select', [])])
-            elif prop_data.get('type') == 'select' and prop_data.get('select'):
-                tags.append(prop_data['select']['name'])
-        
-        return tags
-
-class SharePointIntegration(IntegrationsIntegration):
-    """Integration with Microsoft SharePoint"""
-    
-    def __init__(self, site_url: str):
-        self.site_url = site_url.rstrip('/')
-        self.session = None
-        self.access_token = None
-        self.classifier = DocumentClassifier()
-        
-        logger.info("SharePointIntegration initialized", {
-            'site_url': site_url,
-            'classifier_initialized': True
-        })
-    
-    async def __aenter__(self):
-        return self
-    
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self.close()
-    
-    async def close(self):
-        """Close the aiohttp session"""
-        if self.session:
-            await self.session.close()
-            self.session = None
-
-    async def authenticate(self, credentials: Dict[str, str]) -> bool:
-        """Authenticate with SharePoint using OAuth"""
-        logger.info("Starting SharePoint authentication", {
-            'site_url': self.site_url,
-            'tenant_id': credentials.get('tenant_id'),
-            'client_id': credentials.get('client_id')
-        })
-        
-        temp_session = None
-        try:
-            client_id = credentials.get('client_id')
-            client_secret = credentials.get('client_secret')
-            tenant_id = credentials.get('tenant_id')
-            
-            if not all([client_id, client_secret, tenant_id]):
-                logger.error("SharePoint authentication failed: missing credentials")
-                return False
-            
-            # Get access token
-            token_url = f'https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token'
-            token_data = {
-                'client_id': client_id,
-                'client_secret': client_secret,
-                'scope': f'https://{self.site_url.split("//")[1]}/.default',
-                'grant_type': 'client_credentials'
-            }
-            
-            logger.debug("Requesting SharePoint access token")
-            temp_session = aiohttp.ClientSession()
-            async with temp_session.post(token_url, data=token_data) as response:
-                if response.status != 200:
-                    error_text = await response.text()
-                    logger.error(f"SharePoint token request failed", {
-                        'status': response.status,
-                        'error': error_text,
-                        'tenant_id': tenant_id,
-                        'client_id': client_id,
-                        'site_url': self.site_url
-                    })
-                    return False
-                
-                token_data = await response.json()
-                self.access_token = token_data.get('access_token')
-                
-                if not self.access_token:
-                    logger.error("SharePoint authentication failed: no access token received")
-                    return False
-            
-            # Create authenticated session
-            headers = {
-                'Authorization': f'Bearer {self.access_token}',
-                'Accept': 'application/json',
-                'Content-Type': 'application/json'
-            }
-            
-            self.session = aiohttp.ClientSession(headers=headers)
-            
-            # Test authentication
-            logger.debug("Testing SharePoint API connection")
-            test_url = f"https://graph.microsoft.com/v1.0/sites/{self.site_url.split('//')[1]}"
-            async with self.session.get(test_url) as response:
-                success = response.status == 200
-                if success:
-                    site_data = await response.json()
-                    logger.info(f"SharePoint authentication successful", {
-                        'site_name': site_data.get('displayName', 'Unknown'),
-                        'site_id': site_data.get('id', 'Unknown')
-                    })
-                else:
-                    logger.error(f"SharePoint authentication failed", {
-                        'status': response.status,
-                        'error': await response.text()
-                    })
-                    # Clean up session on failure
-                    await self.session.close()
-                    self.session = None
-                return success
-                
-        except Exception as e:
-            logger.error(f"SharePoint authentication failed", {
-                'error': str(e),
-                'error_type': type(e).__name__
-            })
-            # Clean up session on exception
-            if self.session:
-                await self.session.close()
-                self.session = None
-            return False
-        finally:
-            # Always clean up temp session
-            if temp_session:
-                await temp_session.close()
-                temp_session = None
-    
-    @log_performance("sharepoint_search")
-    async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
-        """Search SharePoint documents using Microsoft Graph API"""
-        if not self.session:
-            logger.warning("SharePoint search attempted without authentication")
-            return []
-        
-        logger.info("Starting SharePoint search", {
-            'query': query,
-            'limit': limit,
-            'site_url': self.site_url
-        })
-        
-        try:
-            search_url = 'https://graph.microsoft.com/v1.0/search/query'
-            payload = {
-                'requests': [
-                    {
-                        'entityTypes': ['driveItem'],
-                        'query': {
-                            'queryString': f'"{query}"'
-                        },
-                        'from': 0,
-                        'size': limit
-                    }
-                ]
-            }
-            
-            logger.debug(f"Making SharePoint search request", {
-                'url': search_url,
-                'payload': payload
-            })
-            
-            async with self.session.post(search_url, json=payload) as response:
-                if response.status != 200:
-                    logger.error(f"SharePoint search failed", {
-                        'status': response.status,
-                        'error': await response.text()
-                    })
-                    return []
-                
-                data = await response.json()
-                documents = []
-                
-                logger.debug(f"SharePoint search results received", {
-                    'total_results': len(data.get('value', []))
-                })
-                
-                for result in data.get('value', [])[0].get('hitsContainers', [])[0].get('hits', []):
-                    resource = result.get('resource', {})
-                    title = resource.get('name', '')
-                    description = resource.get('description', '')
-                    
-                    # Classify document and extract metadata
-                    document_type = self.classifier.classify_document(title, description, title)
-                    document_metadata = self.classifier.extract_metadata(title, description, document_type)
-                    
-                    # Calculate security relevance
-                    security_relevance = self.classifier.get_document_priority(document_type)
-                    if self.classifier.is_security_relevant(document_type, document_metadata):
-                        security_relevance = min(security_relevance + 3, 10)
-                    
-                    doc = KnowledgeDocument(
-                        id=resource.get('id', ''),
-                        title=title,
-                        content=description,
-                        source_type='sharepoint',
-                        source_url=resource.get('webUrl', ''),
-                        last_modified=datetime.fromisoformat(
-                            resource.get('lastModifiedDateTime', datetime.utcnow().isoformat())
-                        ),
-                        metadata={
-                            'file_type': resource.get('file', {}).get('mimeType', ''),
-                            'size': resource.get('size', 0),
-                            'created_by': resource.get('createdBy', {}).get('user', {}).get('displayName', ''),
-                            'parent_path': resource.get('parentReference', {}).get('path', ''),
-                            'document_type': document_type.value,
-                            'document_metadata': document_metadata.__dict__
-                        },
-                        tags=self._extract_tags_from_filename(resource.get('name', '')) + [document_type.value],
-                        document_type=document_type,
-                        document_metadata=document_metadata,
-                        security_relevance=security_relevance
+            while True:
+                payload: Dict[str, Any] = {
+                    "filter": {"property": "object", "value": "database"},
+                    "page_size": 100,
+                }
+                if cursor:
+                    payload["start_cursor"] = cursor
+                async with self.session.post(
+                    "https://api.notion.com/v1/search", json=payload
+                ) as response:
+                    if response.status != 200:
+                        logger.error(
+                            "Notion list databases failed",
+                            {"status": response.status, "error": await response.text()},
+                        )
+                        break
+                    data = await response.json()
+                for item in data.get("results", []):
+                    title = "Untitled"
+                    title_arr = item.get("title") or []
+                    if title_arr and isinstance(title_arr, list):
+                        title = "".join(
+                            t.get("plain_text", "") for t in title_arr
+                        ) or title
+                    spaces.append(
+                        {
+                            "id": item.get("id", ""),
+                            "key": item.get("id", ""),
+                            "name": title,
+                            "type": "notion",
+                            "description": "Notion database",
+                        }
                     )
-                    documents.append(doc)
-                    logger.debug(f"SharePoint document processed", {
-                        'title': title,
-                        'document_type': document_type.value,
-                        'security_relevance': security_relevance
-                    })
-                
-                logger.info(f"SharePoint search completed", {
-                    'documents_found': len(documents),
-                    'search_query': query,
-                    'site_url': self.site_url
-                })
-                
-                return documents
-                
+                if not data.get("has_more"):
+                    break
+                cursor = data.get("next_cursor")
+                if not cursor:
+                    break
+            return spaces
         except Exception as e:
-            logger.error(f"SharePoint search failed", {
-                'error': str(e),
-                'error_type': type(e).__name__,
-                'query': query
-            })
+            logger.error(f"Failed to list Notion databases: {e}")
             return []
-    
-    async def get_document(self, document_id: str) -> Optional[KnowledgeDocument]:
-        """Get specific SharePoint document"""
-        if not self.session:
-            return None
-        
-        try:
-            url = f'https://graph.microsoft.com/v1.0/drive/items/{document_id}'
-            async with self.session.get(url) as response:
-                if response.status != 200:
-                    return None
-                
-                resource = await response.json()
-                
-                return KnowledgeDocument(
-                    id=resource.get('id', ''),
-                    title=resource.get('name', ''),
-                    content=resource.get('description', ''),
-                    source_type='sharepoint',
-                    source_url=resource.get('webUrl', ''),
-                    last_modified=datetime.fromisoformat(
-                        resource.get('lastModifiedDateTime', datetime.utcnow().isoformat())
-                    ),
-                    metadata={
-                        'file_type': resource.get('file', {}).get('mimeType', ''),
-                        'size': resource.get('size', 0),
-                        'created_by': resource.get('createdBy', {}).get('user', {}).get('displayName', ''),
-                        'parent_path': resource.get('parentReference', {}).get('path', '')
-                    },
-                    tags=self._extract_tags_from_filename(resource.get('name', ''))
+
+    def _extract_title(self, properties: Dict) -> str:
+        """Extract title from Notion properties."""
+        for key in ("Name", "Title", "title", "Page"):
+            title_prop = properties.get(key)
+            if title_prop and title_prop.get("title"):
+                parts = title_prop["title"]
+                if parts:
+                    return "".join(p.get("plain_text", "") for p in parts) or "Untitled"
+        for prop_data in properties.values():
+            if prop_data.get("type") == "title" and prop_data.get("title"):
+                return (
+                    "".join(p.get("plain_text", "") for p in prop_data["title"])
+                    or "Untitled"
                 )
-                
-        except Exception as e:
-            print(f"Failed to get SharePoint document: {e}")
-            return None
-    
-    async def list_spaces(self) -> List[Dict[str, Any]]:
-        """List SharePoint sites"""
-        if not self.session:
-            return []
-        
+        return "Untitled"
+
+    async def _fetch_blocks_recursive(
+        self, block_id: str, depth: int = 0, max_depth: int = 8
+    ) -> str:
+        """Fetch and flatten Notion block children into plain text."""
+        if not self.session or depth > max_depth:
+            return ""
+        lines: List[str] = []
+        cursor = None
         try:
-            url = 'https://graph.microsoft.com/v1.0/sites'
-            async with self.session.get(url) as response:
-                if response.status != 200:
-                    return []
-                
-                data = await response.json()
-                spaces = []
-                
-                for site in data.get('value', []):
-                    spaces.append({
-                        'id': site.get('id', ''),
-                        'name': site.get('displayName', ''),
-                        'type': 'sharepoint',
-                        'description': site.get('description', '')
-                    })
-                
-                return spaces
-                
+            while True:
+                url = f"https://api.notion.com/v1/blocks/{block_id}/children"
+                params: Dict[str, Any] = {"page_size": 100}
+                if cursor:
+                    params["start_cursor"] = cursor
+                async with self.session.get(url, params=params) as response:
+                    if response.status != 200:
+                        break
+                    data = await response.json()
+                for block in data.get("results", []):
+                    text = self._block_to_text(block)
+                    if text:
+                        lines.append(text)
+                    if block.get("has_children"):
+                        child = await self._fetch_blocks_recursive(
+                            block["id"], depth + 1, max_depth
+                        )
+                        if child:
+                            lines.append(child)
+                if not data.get("has_more"):
+                    break
+                cursor = data.get("next_cursor")
+                if not cursor:
+                    break
         except Exception as e:
-            print(f"Failed to list SharePoint sites: {e}")
-            return []
-    
-    def _extract_tags_from_filename(self, filename: str) -> List[str]:
-        """Extract security-related tags from filename"""
-        security_keywords = [
-            'security', 'policy', 'guideline', 'standard', 'procedure',
-            'authentication', 'authorization', 'encryption', 'compliance'
-        ]
-        
-        filename_lower = filename.lower()
+            logger.debug(f"Notion block fetch failed for {block_id}: {e}")
+        return "\n".join(lines)
+
+    def _rich_text_plain(self, rich_text: List[Dict[str, Any]]) -> str:
+        return "".join(t.get("plain_text", "") for t in (rich_text or []))
+
+    def _block_to_text(self, block: Dict[str, Any]) -> str:
+        btype = block.get("type")
+        if not btype:
+            return ""
+        body = block.get(btype) or {}
+        if btype in (
+            "paragraph",
+            "heading_1",
+            "heading_2",
+            "heading_3",
+            "bulleted_list_item",
+            "numbered_list_item",
+            "quote",
+            "callout",
+            "toggle",
+        ):
+            return self._rich_text_plain(body.get("rich_text", []))
+        if btype == "code":
+            return self._rich_text_plain(body.get("rich_text", []))
+        if btype == "to_do":
+            prefix = "[x] " if body.get("checked") else "[ ] "
+            return prefix + self._rich_text_plain(body.get("rich_text", []))
+        if btype == "table_row":
+            cells = body.get("cells") or []
+            return " | ".join(self._rich_text_plain(c) for c in cells)
+        return ""
+
+    def _extract_tags_from_properties(self, properties: Dict) -> List[str]:
+        """Extract tags from Notion properties."""
         tags = []
-        
-        for keyword in security_keywords:
-            if keyword in filename_lower:
-                tags.append(keyword)
-        
+        for _prop_name, prop_data in properties.items():
+            if prop_data.get("type") == "multi_select":
+                tags.extend([tag["name"] for tag in prop_data.get("multi_select", [])])
+            elif prop_data.get("type") == "select" and prop_data.get("select"):
+                tags.append(prop_data["select"]["name"])
         return tags
 
 
@@ -1002,7 +798,21 @@ class IntegrationsManager:
         try:
             db = next(get_db())
             try:
-                # Update or create integration state
+                class_to_slug = {
+                    "ConfluenceIntegration": "confluence",
+                    "NotionIntegration": "notion",
+                }
+                type_slug = class_to_slug.get(
+                    integration.__class__.__name__,
+                    integration.__class__.__name__.lower().replace("integration", ""),
+                )
+                # Prefer slug from scoped name when present
+                from app.integration_scope import parse_scoped_integration_name
+
+                parsed = parse_scoped_integration_name(name)
+                if parsed:
+                    type_slug = parsed[1]
+
                 existing = db.query(IntegrationStateTable).filter(
                     IntegrationStateTable.integration_name == name
                 ).first()
@@ -1010,11 +820,11 @@ class IntegrationsManager:
                 if existing:
                     existing.is_active = True
                     existing.last_connected = datetime.utcnow()
-                    existing.integration_type = integration.__class__.__name__
+                    existing.integration_type = type_slug
                 else:
                     state = IntegrationStateTable(
                         integration_name=name,
-                        integration_type=integration.__class__.__name__,
+                        integration_type=type_slug,
                         is_active=True,
                         last_connected=datetime.utcnow(),
                         document_count=0,
@@ -1174,6 +984,10 @@ class IntegrationsManager:
         """Create integration object from database state"""
         try:
             integration_type = state.integration_type.lower() if state.integration_type else ""
+            if integration_type in ("confluenceintegration",):
+                integration_type = "confluence"
+            elif integration_type in ("notionintegration",):
+                integration_type = "notion"
             
             if integration_type == "confluence":
                 db = next(get_db())
@@ -1193,16 +1007,6 @@ class IntegrationsManager:
                     credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
                     if credentials:
                         return NotionIntegration()
-                finally:
-                    db.close()
-            elif integration_type == "sharepoint":
-                db = next(get_db())
-                try:
-                    from app.credentials_service import get_credentials_for_scoped_or_legacy_state
-
-                    credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
-                    if credentials:
-                        return SharePointIntegration(credentials.get("site_url", ""))
                 finally:
                     db.close()
             elif integration_type in ["upload", "url"]:
@@ -1325,7 +1129,7 @@ class IntegrationsManager:
                     integration_type = integration_info["integration_type"].lower()
                     if integration_type == "openai":
                         continue
-                    if integration_type not in ("confluence", "notion", "sharepoint"):
+                    if integration_type not in ("confluence", "notion"):
                         continue
                     if parse_scoped_integration_name(name):
                         continue
@@ -1343,8 +1147,6 @@ class IntegrationsManager:
                             integration = ConfluenceIntegration(credentials.get("base_url", ""))
                         elif integration_type == "notion":
                             integration = NotionIntegration()
-                        elif integration_type == "sharepoint":
-                            integration = SharePointIntegration(credentials.get("site_url", ""))
                         else:
                             continue
 

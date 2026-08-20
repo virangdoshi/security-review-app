@@ -27,10 +27,22 @@ def generate_secure_token(length: int = 32) -> str:
     return secrets.token_urlsafe(length)
 
 
-def validate_token(token: str, secret_key: str, algorithm: str = "HS256") -> Optional[dict]:
+def validate_token(
+    token: str,
+    secret_key: str,
+    algorithm: str = "HS256",
+    *,
+    audience: str | None = None,
+    issuer: str | None = None,
+) -> Optional[dict]:
     """Decode and validate a JWT; return payload on success, None on failure."""
     try:
-        return jwt.decode(token, secret_key, algorithms=[algorithm])
+        kwargs = {"algorithms": [algorithm]}
+        if audience:
+            kwargs["audience"] = audience
+        if issuer:
+            kwargs["issuer"] = issuer
+        return jwt.decode(token, secret_key, **kwargs)
     except JWTError as exc:
         logger.debug("JWT validation failed: %s", exc)
         return None

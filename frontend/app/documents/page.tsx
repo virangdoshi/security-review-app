@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import PageShell from '@/components/PageShell'
 import IntegrationsDocumentSelector from '@/components/IntegrationsDocumentSelector'
 import DocumentWorkflow from '@/components/DocumentWorkflow'
+import { apiClient } from '@/lib/apiClient'
 import { Document } from '@/types'
 
 type DocumentMode = 'upload' | 'search' | 'fetch' | 'idle'
@@ -31,9 +32,7 @@ export default function DocumentsPage() {
     } else {
       const fetchDocumentId = async () => {
         try {
-          const response = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/documents/documents?limit=10`
-          )
+          const response = await apiClient('/api/documents/documents?limit=10')
           if (response.ok) {
             const documents = await response.json()
             const matchingDoc = documents.find(

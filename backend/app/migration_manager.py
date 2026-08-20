@@ -381,7 +381,7 @@ def get_application_migrations() -> List[Migration]:
 
         Migration(
             version="005_user_integration_credentials",
-            description="Per-user knowledge integration credentials (Confluence, Notion, SharePoint)",
+            description="Per-user knowledge integration credentials (Confluence, Notion)",
             up_sql="""
                 CREATE TABLE IF NOT EXISTS user_integration_credentials (
                     id VARCHAR(36) NOT NULL PRIMARY KEY,

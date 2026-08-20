@@ -133,7 +133,10 @@ class HybridSecurityAnalyzer:
                     "Chunk analysis failed",
                     {"chunk_id": chunk.id, "error": str(exc)},
                 )
-                continue
+                # Fail fast — do not continue and return an empty "successful" review.
+                raise RuntimeError(
+                    f"Security analysis failed: {exc}"
+                ) from exc
 
             # Stamp chunk + prompt metadata on every finding so the verifier
             # and the UI can trace back.

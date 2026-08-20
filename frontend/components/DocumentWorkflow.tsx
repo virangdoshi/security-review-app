@@ -10,8 +10,7 @@ import {
   ArrowLeftIcon,
 } from '@heroicons/react/24/outline'
 import { Document } from '@/types'
-import { apiUrl } from '@/lib/apiBase'
-import { getAuthHeadersAsync } from '@/lib/authHeaders'
+import { apiClient } from '@/lib/apiClient'
 
 interface DocumentWorkflowProps {
   onDocumentReady: (document: Document) => void
@@ -66,7 +65,7 @@ export default function DocumentWorkflow({
           throw new Error('Please upload PDF or Markdown files')
         }
 
-        const response = await fetch(apiUrl('/api/documents/upload'), {
+        const response = await apiClient('/api/documents/upload', {
           method: 'POST',
           body: formData,
         })
@@ -103,13 +102,10 @@ export default function DocumentWorkflow({
     setError(null)
 
     try {
-      const response = await fetch(
-        apiUrl(
-          `/api/integrations/engineering-documents?query=${encodeURIComponent(
-            searchQuery.trim()
-          )}&limit=10`
-        ),
-        { headers: await getAuthHeadersAsync() }
+      const response = await apiClient(
+        `/api/integrations/engineering-documents?query=${encodeURIComponent(
+          searchQuery.trim()
+        )}&limit=10`
       )
 
       if (response.ok) {
@@ -153,9 +149,8 @@ export default function DocumentWorkflow({
     setError(null)
 
     try {
-      const response = await fetch(apiUrl('/api/integrations/fetch-document-by-url'), {
+      const response = await apiClient('/api/integrations/fetch-document-by-url', {
         method: 'POST',
-        headers: await getAuthHeadersAsync(),
         body: JSON.stringify({ url: urlInput.trim() }),
       })
 

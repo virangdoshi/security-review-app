@@ -7,6 +7,7 @@ import {
   ExclamationTriangleIcon,
 } from '@heroicons/react/24/outline'
 import { Analysis } from '@/types'
+import { apiClient } from '@/lib/apiClient'
 
 interface ConfluenceSaveOptionsProps {
   analysis: Analysis
@@ -43,9 +44,7 @@ export default function ConfluenceSaveOptions({
 
   const loadSpaces = async () => {
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/confluence/confluence-spaces`
-      )
+      const response = await apiClient('/api/confluence/confluence-spaces')
       if (response.ok) {
         const data = await response.json()
         setSpaces(data.spaces || [])
@@ -79,14 +78,10 @@ export default function ConfluenceSaveOptions({
         custom_content: customNotes || undefined,
       }
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/api/confluence/save-to-confluence`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(saveRequest),
-        }
-      )
+      const response = await apiClient('/api/confluence/save-to-confluence', {
+        method: 'POST',
+        body: JSON.stringify(saveRequest),
+      })
 
       if (!response.ok) {
         throw new Error(`Save failed: ${response.statusText}`)

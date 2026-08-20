@@ -125,19 +125,25 @@ async def set_dark_mode(
     }
 
 @router.get("/providers/status", response_model=LLMProvidersResponse)
-async def get_llm_providers_status_nested(db: Session = Depends(get_db)):
+async def get_llm_providers_status_nested(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get status of all LLM providers and current selection (nested path)"""
-    return await get_llm_providers_status(db)
+    return await get_llm_providers_status(db=db, current_user=current_user)
 
 @router.get("/providers", response_model=LLMProvidersResponse)  
-async def get_llm_providers_status(db: Session = Depends(get_db)):
+async def get_llm_providers_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get status of all LLM providers and current selection"""
     try:
         # Initialize LLM service to check provider status
         llm_service = LLMService()
         
         # Get current provider setting (default to first available provider)
-        current_setting = get_setting(db, "default", "llm_provider")
+        current_setting = get_setting(db, current_user.id, "llm_provider")
         current_provider = current_setting.setting_value if current_setting else None
         
         providers = []
@@ -221,6 +227,7 @@ async def get_llm_providers_status(db: Session = Depends(get_db)):
 async def set_llm_provider(
     body: SetLlmProviderRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Set the default LLM provider; JSON body must include `provider` (openai, anthropic, or gemini)."""
     provider = body.provider
@@ -245,7 +252,7 @@ async def set_llm_provider(
             raise HTTPException(status_code=400, detail=f"Provider '{provider}' is not available or not configured")
         
         # Save the setting
-        upsert_setting(db, "default", "llm_provider", provider)
+        upsert_setting(db, current_user.id, "llm_provider", provider)
         
         return {
             "provider": provider,

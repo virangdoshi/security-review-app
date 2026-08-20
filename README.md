@@ -10,9 +10,10 @@ An AI-assisted **security architecture and design review** platform. It ingests 
 |------|----------------|
 | **Analysis** | Component extraction, threat modeling, security findings, gap-style observations, executive/technical summaries; analysis metadata includes optimization stats (e.g. `llm_calls_required`). |
 | **LLMs** | OpenAI, Anthropic, and Google Gemini (see `.env.example` for `DEFAULT_LLM_PROVIDER` / `DEFAULT_LLM_MODEL`). |
-| **Knowledge** | Custom knowledge sources, vector search (**Pinecone**, configured via server env), and per-user knowledge integrations (**Confluence**, **Notion**, **SharePoint**) with connect flows and indexing. |
-| **Enterprise** | Content moderation hooks, export (e.g. PDF/DOCX flows via API), metrics, and a **Settings** area for LLM keys, knowledge connections, and provider selection. |
-| **Integrations** | **User-scoped** knowledge APIs under `/api/integrations/...` (authenticated). **Jira** and legacy **Confluence** helpers under `/api/jira` and `/api/confluence` (often server-stored credentials). Optional Redis-oriented background work via env. |
+| **Knowledge** | Custom knowledge sources, vector search (**Pinecone**, configured via server env), and per-user knowledge integrations (**Confluence** and **Notion**) with connect flows and indexing. |
+| **Enterprise** | Content moderation hooks, export (PDF/DOCX), metrics, Prometheus `/metrics`, and a **Settings** area for LLM keys, knowledge connections, provider selection, and (superuser) user admin. |
+| **Integrations** | **User-scoped** knowledge APIs under `/api/integrations/...` (authenticated). **Jira** and legacy **Confluence** helpers under `/api/jira` and `/api/confluence`. Optional Redis refresh tokens / background helpers via env. |
+| **Auth & tenancy** | HttpOnly cookie JWT (browser) + Bearer for API clients; analyses scoped by `user_id`; Alembic migrations; append-only audit log. |
 
 For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.md](docs/QUICK_START.md), [ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [API_REFERENCE.md](docs/API_REFERENCE.md)).
 
@@ -20,31 +21,168 @@ For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.m
 
 ## Architecture
 
-```
-┌─────────────────────┐     ┌─────────────────────┐     ┌──────────────────────┐
-│  Frontend (Next.js) │────▶│  Backend (FastAPI)  │────▶│  LLMs (OpenAI / etc.) │
-│  localhost:3000     │     │  localhost:8000     │     └──────────────────────┘
-└─────────────────────┘     │         │           │
-                            │         ▼           │
-                            │  ┌──────────────┐   │
-                            │  │  MySQL or    │   │
-                            │  │  PostgreSQL  │   │
-                            │  └──────────────┘   │
-                            │         │           │
-                            │         ▼           │
-                            │  ┌──────────────┐   │
-                            │  │ Redis (opt.) │   │
-                            │  └──────────────┘   │
-                            │         │           │
-                            │         ▼           │
-                            │  ┌──────────────┐   │
-                            │  │ Pinecone     │   │
-                            │  │ (optional)   │   │
-                            │  └──────────────┘   │
-                            └─────────────────────┘
+### System overview
+
+```mermaid
+flowchart TB
+  subgraph Clients["Presentation"]
+    UI["Next.js frontend<br/>Documents · Analysis · Settings · Export"]
+  end
+
+  subgraph API["API layer — FastAPI :8000"]
+    MW["Auth (cookie/Bearer) · Rate limit · CORS/HSTS"]
+    R_DOC["/api[/v1]/documents"]
+    R_AN["/api[/v1]/analysis"]
+    R_KB["/api[/v1]/knowledge · integrations"]
+    R_OUT["/api[/v1]/export · jira · confluence"]
+    R_CHAT["/api[/v1]/chat · settings · users · moderation"]
+  end
+
+  subgraph Services["Service layer"]
+    DocSvc["DocumentService"]
+    AnSvc["AnalysisService"]
+    Hybrid["HybridSecurityAnalyzer"]
+    Review["Review pipeline<br/>severity · dedup · evidence"]
+    VecSvc["VectorService"]
+    IntMgr["IntegrationsManager"]
+    LLM["LLMService"]
+    Mod["Moderation · PII"]
+  end
+
+  subgraph Data["Data stores"]
+    SQL[("PostgreSQL / MySQL<br/>analyses · users · credentials")]
+    PC[("Pinecone<br/>documents · integrations · analyses")]
+    FS["Upload files"]
+    Redis[("Redis — optional")]
+  end
+
+  subgraph External["External systems"]
+    LLMs["OpenAI · Anthropic · Gemini"]
+    Sources["Confluence · Notion"]
+    Jira["Jira"]
+  end
+
+  UI --> MW
+  MW --> R_DOC & R_AN & R_KB & R_OUT & R_CHAT
+  R_DOC --> DocSvc
+  R_AN --> AnSvc
+  R_KB --> IntMgr & VecSvc
+  R_OUT --> AnSvc
+  R_CHAT --> LLM
+
+  DocSvc --> VecSvc & FS & AnSvc
+  AnSvc --> Hybrid --> Review
+  AnSvc --> DocSvc & VecSvc & IntMgr & LLM & Mod
+  Hybrid --> LLM
+  LLM --> Mod --> LLMs
+  VecSvc --> PC & LLMs
+  IntMgr --> Sources & VecSvc
+  AnSvc --> SQL & PC
+  DocSvc --> SQL
+  IntMgr --> SQL
 ```
 
-**One-shot flow (conceptual):** document in → single structured LLM response → components, threats, findings, summary, and metadata.
+### End-to-end analysis data flow
+
+Default runtime path uses **hybrid chunked analysis** (`ANALYSIS_APPROACH=hybrid`): component extraction, optional KB grounding, per-chunk LLM analysis, then a deterministic review pipeline.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant UI as Next.js UI
+  participant API as FastAPI
+  participant Doc as DocumentService
+  participant Vec as VectorService / Pinecone
+  participant An as AnalysisService
+  participant Hybrid as HybridAnalyzer
+  participant KB as IntegrationsManager
+  participant LLM as LLMService
+  participant Rev as Review pipeline
+  participant DB as SQL DB
+
+  User->>UI: Upload PRD / design doc<br/>or fetch from Confluence/Notion
+  UI->>API: POST /api/documents/upload<br/>(or integrations fetch-by-url)
+  API->>Doc: Extract text (PDF / Markdown)
+  Doc->>Vec: Chunk → embed → upsert namespace "documents"
+  Doc->>DB: Store document metadata
+  Doc-->>API: document_id (+ optional auto_analysis_id)
+  API-->>UI: Navigate to /analysis?documentId=…
+
+  UI->>API: POST /api/analysis/analyze
+  API->>An: Create pending analysis (BackgroundTasks)
+  An->>DB: Persist status=pending
+  API-->>UI: analysis_id
+
+  loop Poll until complete
+    UI->>API: GET /api/analysis/analyze/{id}/status
+  end
+
+  An->>Doc: Load content from Pinecone
+  An->>LLM: Extract components
+  opt SECURITY_REVIEW_GROUND_WITH_KB
+    An->>KB: search_all (top KB chunks)
+    KB->>Vec: Vector search integrations namespaces
+  end
+  An->>Hybrid: Analyze document chunks
+  loop Each chunk
+    Hybrid->>LLM: analyze_security(chunk + components + KB context)
+    LLM-->>Hybrid: findings / threats / components
+  end
+  Hybrid->>Rev: Merge → severity → dedup → evidence verify
+  Rev-->>An: Structured AnalysisResponse
+  An->>DB: Save components, threats, findings, summary
+  An->>Vec: Optional upsert to "analyses" namespace
+  UI->>API: GET /api/analysis/analyze/{id}
+  API-->>UI: Full results (components · STRIDE threats · findings · summary)
+
+  opt Downstream actions
+    UI->>API: Export PDF/DOCX · create Jira tickets · save Confluence page
+  end
+```
+
+### Knowledge indexing & RAG path
+
+```mermaid
+flowchart LR
+  subgraph Connect["Connect"]
+    Creds["User credentials<br/>Settings UI"]
+    Conn["POST /api/integrations/{name}/connect"]
+  end
+
+  subgraph Index["Index — startup or on demand"]
+    Idx["IndexingService"]
+    Fetch["Fetch pages from<br/>Confluence / Notion"]
+    Classify["Classify · score security relevance"]
+    Chunk["Chunk + embed via LLMService"]
+    Upsert["Upsert Pinecone<br/>integrations_* namespaces"]
+    Meta["SQL catalog for UI listing"]
+  end
+
+  subgraph Use["Use at analysis time"]
+    Search["IntegrationsManager.search_all"]
+    Ground["Minimal KB context<br/>injected into hybrid prompts"]
+  end
+
+  Creds --> Conn --> Idx
+  Idx --> Fetch --> Classify --> Chunk --> Upsert
+  Classify --> Meta
+  Upsert --> Search --> Ground
+```
+
+### Flow summary
+
+| Stage | What happens |
+|-------|----------------|
+| **Ingest** | Upload or integration fetch → text extraction → chunk/embed → Pinecone `documents` (+ SQL metadata). |
+| **Analyze** | Pending analysis row → load content → LLM component extract → optional KB RAG → hybrid per-chunk LLM analysis → review pipeline. |
+| **Persist** | SQL `analyses` (components, threats, findings, summary, metadata); optional Pinecone `analyses` mirror. |
+| **Act** | UI polls results; export PDF/DOCX; open Jira tickets; publish to Confluence. |
+| **Knowledge** | Connect integrations → index into Pinecone → retrieve top chunks to ground analysis prompts. |
+
+LLM calls go through **LLMService** with **moderation/PII** hooks. Providers (OpenAI, Anthropic, Gemini) are selected from server defaults or per-user **Settings** keys. Alternative approaches (`optimized`, `comprehensive`, one-shot) remain available via env; hybrid is the default.
+
+More detail: [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [docs/DATA_FLOW_DIAGRAM.md](docs/DATA_FLOW_DIAGRAM.md), [docs/ONE_SHOT_OPTIMIZATION_GUIDE.md](docs/ONE_SHOT_OPTIMIZATION_GUIDE.md).
 
 ---
 
@@ -53,22 +191,28 @@ For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.m
 ```
 ├── backend/                 # FastAPI application (Python 3.12+)
 │   ├── app/
-│   │   ├── main.py          # Full FastAPI app entry: uvicorn app.main:app
-│   │   ├── routers/       # HTTP routes (mounted under /api/...)
-│   │   ├── services/      # Analysis, LLM, indexing, integrations
-│   │   ├── models/        # SQLAlchemy / domain models
-│   │   └── database/      # DB session and init
-│   ├── Dockerfile         # Backend container entrypoint (app.main)
+│   │   ├── main.py          # FastAPI entry: uvicorn app.main:app
+│   │   ├── config.py        # Pydantic Settings
+│   │   ├── routers/         # HTTP routes (dual-mounted /api and /api/v1)
+│   │   ├── services/        # Analysis, LLM, indexing, integrations, audit
+│   │   ├── database.py      # SQLAlchemy models + session
+│   │   └── ...
+│   ├── alembic/             # Schema migrations (alembic upgrade head)
+│   ├── Dockerfile
+│   ├── docker-entrypoint.sh # Runs Alembic then uvicorn/gunicorn
 │   ├── requirements.txt
-│   ├── init_db.py         # Optional DB setup script (see script docstring)
-│   └── tests/             # pytest suite (unit / integration / e2e)
-├── frontend/              # Next.js 14, React 18, Tailwind
-│   └── package.json
-├── docs/                  # Guides, API notes, troubleshooting
-├── docker-compose.yml     # Postgres + Redis + backend + frontend
-├── .env.example           # Copy to .env at repo root
-├── start.sh               # Docker Compose helper
-└── start-cloud-sql-proxy.sh   # For Google Cloud SQL (MySQL) local proxy
+│   ├── scripts/             # create_admin, reindex helpers, etc.
+│   └── tests/               # pytest (CI gates on core auth/tenancy/security)
+├── frontend/                # Next.js 15, React 18, Tailwind
+│   ├── lib/apiClient.ts     # Same-origin /api + cookie credentials
+│   ├── middleware.ts        # Auth gate for app routes
+│   └── app/login/           # Sign-in page
+├── docs/                    # Guides + docs/ops production runbooks
+├── .github/workflows/ci.yml # Backend core pytest + frontend lint/tsc/build
+├── docker-compose.yml
+├── docker-compose.prod.yml
+├── .env.example
+└── start.sh
 ```
 
 ---
@@ -101,25 +245,33 @@ For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.m
 
 | Variable | Purpose |
 |----------|---------|
-| `DATABASE_URL` | SQLAlchemy URL. `.env.example` now defaults to local PostgreSQL (`postgresql://...@127.0.0.1:5432/...`); Docker Compose also uses Postgres (see `docker-compose.yml`). |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | LLM providers (server defaults; users can also save keys in **Settings**, which take precedence when configured) |
-| `ALLOW_CONFLUENCE_ENV_CREDENTIAL_FALLBACK` | Optional: allow Confluence env/legacy credentials when user credentials are absent (see `.env.example`) |
+| `DATABASE_URL` | SQLAlchemy URL. Defaults to local PostgreSQL in `.env.example`; Docker Compose uses Postgres. |
+| `SECRET_KEY` | JWT signing (≥32 chars). Required. |
+| `FERNET_KEY` | Credential encryption at rest (Fernet / MultiFernet). Preferred over generating a local key file. |
+| `JWT_ISSUER`, `JWT_AUDIENCE` | Verified JWT claims (defaults: `security-review-app`). |
+| `ALLOW_SELF_REGISTRATION` | Keep `false` in shared/prod; create users via admin or `scripts/create_admin.py`. |
+| `APPLY_LEGACY_SCHEMA_ALTERS` | Dev-only ad-hoc ALTER bridge; **false** in production (use Alembic). |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Server LLM defaults (users can also save keys in Settings). |
 | `DEFAULT_LLM_PROVIDER`, `DEFAULT_LLM_MODEL` | Default model selection |
-| `PINECONE_API_KEY`, `PINECONE_ENVIRONMENT` | Vector RAG (optional) |
-| `SKIP_STARTUP_INDEXING` | Set to `true` to skip Pinecone/integration indexing on startup (faster local dev without vector infra) |
-| `DEBUG` | When `true`, enables OpenAPI UIs: `/docs` and `/redoc` on the backend |
-| `NEXT_PUBLIC_API_URL` | Frontend → backend base URL (default `http://localhost:8000`) |
-| `SECRET_KEY`, `JWT_SECRET` | Auth/signing (set in real deployments) |
-| `REDIS_URL`, `CELERY_BROKER_URL` | Redis for async/celery-style usage |
+| `PINECONE_API_KEY`, `PINECONE_ENVIRONMENT` | Vector RAG (optional for some read paths; required for full ingest/analysis) |
+| `SKIP_STARTUP_INDEXING` | `true` skips Pinecone/integration indexing on startup |
+| `ALLOWED_ORIGINS`, `ALLOWED_HOSTS` | CORS and TrustedHost |
+| `ENABLE_HSTS` | Send HSTS from the API when you terminate TLS there |
+| `ENABLE_REFRESH_TOKENS` | Optional Redis-backed refresh cookies |
+| `ENABLE_OTEL` | Optional OpenTelemetry (requires OTEL packages + endpoint) |
+| `DEBUG` | When `true`, enables OpenAPI `/docs` and `/redoc` |
+| `NEXT_PUBLIC_API_URL` | Browser-facing API origin for docs/scripts; the UI uses same-origin `/api` rewrites |
+| `REDIS_URL` | Redis for rate-limit backends / optional refresh tokens |
 
 Full commentary: [.env.example](.env.example).
 
 ### Settings and credentials (high level)
 
-- **Settings** (web UI): save **OpenAI**, **Anthropic**, and **Gemini** API keys; connect **Confluence**, **Notion**, and **SharePoint** for your account; choose the active **LLM provider** when keys allow it.
-- **Authentication**: integration and user key APIs expect a **JWT** (e.g. after `POST /api/auth/login`); the frontend sends `Authorization: Bearer …` using a token stored as `auth_token` (or `access_token`) in `localStorage`.
+- **Settings** (web UI): save **OpenAI**, **Anthropic**, and **Gemini** API keys; connect **Confluence** and **Notion**; choose the active **LLM provider**; superusers manage users (create / activate / deactivate) and see recent audit activity.
+- **Authentication**: Sign in at **`/login`**. The browser stores the JWT in an **HttpOnly cookie** (`access_token`) via `POST /api/auth/login`. Feature code calls same-origin **`/api/...`** through [`frontend/lib/apiClient.ts`](frontend/lib/apiClient.ts) (`credentials: 'include'`). Programmatic clients use **`POST /api/auth/login/token`** and `Authorization: Bearer …`.
+- **Tenancy**: Analyses are scoped by `analyses.user_id` (owners only, unless explicitly coded otherwise for superusers).
 - **Pinecone** remains **server-level** (env vars), not per-user in the UI.
-- **Jira** ticket flows use **server-side** integration credentials (e.g. `jira-main` or a fallback from Confluence-style credentials), not the same per-user connect model as the three knowledge sources above.
+- **Jira** ticket flows use **server-side** integration credentials.
 
 Canonical UI lists for integration types live in [`frontend/lib/integrationsCatalog.ts`](frontend/lib/integrationsCatalog.ts); backend knowledge slugs are defined in `backend/app/integration_scope.py`.
 
@@ -152,12 +304,22 @@ python -m venv venv
 source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 cp ../.env.example .env     # or rely on ../.env
-# Set DATABASE_URL, keys, DEBUG=true for /docs
+# Set DATABASE_URL, SECRET_KEY, FERNET_KEY, keys; DEBUG=true for /docs
+# Apply migrations (Compose entrypoint does this automatically):
+alembic upgrade head
 
 python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-On startup, the app runs database initialization and (unless `SKIP_STARTUP_INDEXING=true`) indexing work. Optional: run `python init_db.py` if your workflow requires a standalone schema step (see script usage in-repo).
+On startup, the app runs database initialization and (unless `SKIP_STARTUP_INDEXING=true`) indexing work. **Schema changes ship via Alembic** (`backend/alembic/`); do not rely on ad-hoc ALTER in production.
+
+Create the first admin (password from stdin):
+
+```bash
+cd backend && python scripts/create_admin.py
+```
+
+Open [http://localhost:3000/login](http://localhost:3000/login). Local/dev may bootstrap `admin`/`admin` outside production — change that password before any shared use. See [docs/ops/ADMIN_BOOTSTRAP.md](docs/ops/ADMIN_BOOTSTRAP.md).
 
 **Frontend**
 
@@ -167,7 +329,7 @@ npm install
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_URL` (e.g. in shell or `.env.local`) to match the backend origin.
+The Next.js rewrite proxies **`/api/*`** to the backend. Prefer browsing via **`:3000`** so cookies stay same-origin. `NEXT_PUBLIC_API_URL` is mainly for tooling / docs examples.
 
 ### Option C — Frontend scripts
 
@@ -179,43 +341,60 @@ Set `NEXT_PUBLIC_API_URL` (e.g. in shell or `.env.local`) to match the backend o
 - **Frontend**: The **`frontend/Dockerfile`** builds **Next.js `standalone`** and runs **`node server.js`** (not `next dev`). Set **`INTERNAL_API_URL`** in Compose so server-side rewrites reach the API by Docker DNS (e.g. `http://backend:8000`); set **`NEXT_PUBLIC_API_URL`** / **`PUBLIC_WEB_URL`** to the browser-facing origin.
 - **Compose**: **`docker-compose.yml`** uses **`frontend/Dockerfile.dev`** for hot reload with bind mounts. Use **`docker-compose.prod.yml`** with **`frontend/Dockerfile`** for a **production-style** stack without source mounts:  
   `docker compose -f docker-compose.prod.yml --env-file .env up -d --build`
-- **Configuration**: Set **`ENVIRONMENT=production`** (or **`staging`**), **`DEBUG=false`**, a **`SECRET_KEY`** of at least 32 characters, **`ALLOWED_HOSTS`**, and **`ALLOWED_ORIGINS`**. Optional **`ENABLE_HSTS=true`** when the API is served over HTTPS. See **`.env.example`**.
-- **Health checks**: **`GET /health/live`** (liveness, no database), **`GET /health`** and **`GET /health/ready`** (readiness, includes DB). Rate limiting is enforced via **SlowAPI** middleware and the shared limiter in **`app/rate_limit.py`**.
+- **Configuration**: Set **`ENVIRONMENT=production`** (or **`staging`**), **`DEBUG=false`**, a **`SECRET_KEY`** of at least 32 characters, **`FERNET_KEY`**, **`ALLOWED_HOSTS`**, **`ALLOWED_ORIGINS`**, and **`ALLOW_SELF_REGISTRATION=false`**. Optional **`ENABLE_HSTS=true`** when the API is served over HTTPS. See **`.env.example`** and [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md).
+- **Health / metrics**: **`GET /health/live`**, **`GET /health/ready`** (DB required; Redis/vector reported), Prometheus text at **`GET /metrics`**. Rate limiting via **SlowAPI** (`app/rate_limit.py`).
+- **Ops**: Backup/restore [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md), SLOs [docs/ops/SLO.md](docs/ops/SLO.md), hardening notes [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md).
 
 ---
 
 ## API overview
 
-All documented REST handlers live under the **`/api`** prefix (unless noted).
+REST handlers are dual-mounted under **`/api/...`** and **`/api/v1/...`** (same handlers). Prefer `/api/v1` for new clients; the UI uses `/api`.
 
 | Prefix | Area |
 |--------|------|
-| `/api/auth` | Authentication |
-| `/api/analysis` | Analysis CRUD, search, statuses |
+| `/api/auth` | Login (cookie), login/token (Bearer), refresh (optional), logout, `/me` |
+| `/api/analysis` | Analysis CRUD, search, statuses (tenant-scoped) |
 | `/api/chat` | Chat |
 | `/api/documents` | Documents |
 | `/api/knowledge` | Knowledge base |
 | `/api/integrations` | Third-party document fetch / integration helpers |
 | `/api/confluence`, `/api/jira` | Atlassian |
-| `/api/settings`, `/api/users` | Settings and users |
+| `/api/settings`, `/api/users` | Settings; admin user + audit list |
 | `/api/moderation` | Moderation |
 | `/api/export` | Export |
-| `/api/metrics` | Metrics |
+| `/api/metrics` | App metrics |
+| `/metrics` | Prometheus scrape (not under `/api`) |
 
 **Health**
 
 ```bash
-# Liveness
 curl -s http://localhost:8000/health/live
-
-# Readiness (database-aware)
-curl -s http://localhost:8000/health
+curl -s http://localhost:8000/health/ready
 ```
 
-**Example — start analysis** (paths are under `/api/analysis`):
+**Example — login (cookie for browsers)**
+
+```bash
+curl -c cookies.txt -X POST "http://localhost:8000/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "admin@example.com", "password": "YOUR_PASSWORD"}'
+```
+
+**Example — login (Bearer for scripts)**
+
+```bash
+TOKEN=$(curl -s -X POST "http://localhost:8000/api/auth/login/token" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "admin@example.com", "password": "YOUR_PASSWORD"}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+```
+
+**Example — start analysis**
 
 ```bash
 curl -X POST "http://localhost:8000/api/analysis/analyze" \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"document_id": "YOUR_DOC_ID", "analysis_type": "security", "options": {"sync": true}}'
 ```
@@ -223,28 +402,20 @@ curl -X POST "http://localhost:8000/api/analysis/analyze" \
 **Example — fetch result**
 
 ```bash
-curl "http://localhost:8000/api/analysis/analyze/ANALYSIS_ID"
-```
-
-**Example — export**
-
-```bash
-curl -X POST "http://localhost:8000/api/export/export" \
-  -H "Content-Type: application/json" \
-  -d '{"analysis_id": "ANALYSIS_ID", "format": "pdf", "audience": "technical"}'
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8000/api/analysis/analyze/ANALYSIS_ID"
 ```
 
 Interactive docs: enable `DEBUG=true`, then open [http://localhost:8000/docs](http://localhost:8000/docs).
-
-> **Note:** Some older docs may show `/analyze` without the `/api/analysis` prefix. The mounted routes are under **`/api/analysis/...`**.
 
 ---
 
 ## Database notes
 
-- **Docker Compose** uses PostgreSQL (`DATABASE_URL=postgresql://...` in `docker-compose.yml`).
-- **`.env.example`** defaults to **local PostgreSQL**. If needed, you can still use MySQL/Cloud SQL by overriding `DATABASE_URL`.
-- **Postgres → MySQL migration** (if you maintain legacy Postgres data): see the `copy_postgres_to_cloud_sql.py` script and comments in the existing README section of `.env.example`; run with care and backups.
+- **Docker Compose** uses PostgreSQL (`DATABASE_URL=postgresql://...`).
+- **Migrations**: from `backend/`, run `alembic upgrade head` (also run by `docker-entrypoint.sh`). Current head includes baseline schema columns and `audit_logs`.
+- **`.env.example`** defaults to **local PostgreSQL**. MySQL/Cloud SQL is still possible by overriding `DATABASE_URL`.
+- **Backups**: [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md).
 
 ---
 
@@ -253,15 +424,20 @@ Interactive docs: enable `DEBUG=true`, then open [http://localhost:8000/docs](ht
 From `backend/` with venv activated:
 
 ```bash
-# Full suite (see pyproject.toml for coverage thresholds)
-pytest
+# CI core gate (auth, tenancy, security, rate-limit /api/v1)
+PYTHONPATH=. pytest \
+  tests/unit/test_auth_real.py \
+  tests/unit/test_analysis_tenancy.py \
+  tests/unit/test_security.py \
+  tests/unit/test_auth_fix_verification.py \
+  tests/unit/test_auth_rate_limit.py \
+  -q
 
-# Subset examples
-pytest tests/unit -v
-pytest tests/integration -v
+# Broader suite (some legacy cases may still fail outside the core gate)
+pytest
 ```
 
-Tooling configured in `pyproject.toml`: **pytest** (coverage gate), **black**, **isort**, **mypy**, **bandit**. See [backend/tests/README.md](backend/tests/README.md) for layout and conventions.
+Tooling: **pytest**, **ruff** (selected paths in CI), **black**, **isort**, **mypy**, **bandit**. See [backend/tests/README.md](backend/tests/README.md).
 
 ### Dependency security
 
@@ -283,10 +459,14 @@ PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
 
 | Script | Role |
 |--------|------|
-| `start.sh` | Creates `.env` from `.env.example` if missing; runs `docker compose up -d` |
-| `start-cloud-sql-proxy.sh` | Cloud SQL proxy for MySQL |
-| `start-backend.sh` | Backend helper that boots `uvicorn app.main:app` and provisions `backend/.env` if missing |
-| `start-debug.sh` | Debug-oriented startup for frontend + backend + checks (Cloud SQL proxy aware) |
+| `start.sh` | Creates `.env` from `.env.example` if missing; `docker compose up -d` |
+| `stop.sh` | `docker compose down` |
+| `start-backend.sh` | Local venv backend: Postgres via Compose, Alembic, uvicorn `app.main:app` |
+| `start-debug.sh` | Local debug: Compose DB + backend + Next.js (login at `:3000/login`) |
+| `stop-debug.sh` | Stop local uvicorn / Next debug processes |
+| `start-cloud-sql-proxy.sh` | Cloud SQL proxy for MySQL (legacy optional path) |
+
+Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/). Admin bootstrap: [`backend/scripts/create_admin.py`](backend/scripts/create_admin.py).
 
 ---
 
@@ -296,16 +476,18 @@ PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
 |----------|--------|
 | [docs/QUICK_START.md](docs/QUICK_START.md) | Fast setup |
 | [docs/USAGE_GUIDE.md](docs/USAGE_GUIDE.md) | Feature usage |
-| [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | API (verify paths against `/api/...` in app) |
-| [docs/ONE_SHOT_OPTIMIZATION_GUIDE.md](docs/ONE_SHOT_OPTIMIZATION_GUIDE.md) | One-shot analysis |
-| [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) | Testing |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues |
-| [docs/KNOWLEDGE_BASE_SETUP.md](docs/KNOWLEDGE_BASE_SETUP.md) | Integrations |
+| [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | API (paths under `/api` and `/api/v1`) |
 | [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md) | System design |
-| [docs/ops/DEPENDENCY_SECURITY.md](docs/ops/DEPENDENCY_SECURITY.md) | Dependency audits and pins |
-| [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md) | Secrets / key rotation |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues |
+| [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md) | Prod-ready checklist (Phases 1–4) |
+| [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes |
+| [docs/ops/ADMIN_BOOTSTRAP.md](docs/ops/ADMIN_BOOTSTRAP.md) | First admin user |
+| [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md) | Postgres backup/restore |
+| [docs/ops/SLO.md](docs/ops/SLO.md) | Availability / latency targets |
+| [docs/ops/DEPENDENCY_SECURITY.md](docs/ops/DEPENDENCY_SECURITY.md) | Dependency audits |
+| [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md) | Secrets rotation |
 
-Additional guides (Confluence, Jira, Gemini, moderation, metrics, etc.) live under [docs/](docs/).
+Additional guides live under [docs/](docs/) (index: [docs/README.md](docs/README.md)).
 
 ---
 
