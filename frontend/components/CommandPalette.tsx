@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   MagnifyingGlassIcon,
@@ -71,10 +71,10 @@ export default function CommandPalette() {
     }
   }, [open])
 
-  const go = (href: string) => {
+  const go = useCallback((href: string) => {
     router.push(href)
     setOpen(false)
-  }
+  }, [router])
 
   const commands: Command[] = useMemo(
     () => [
@@ -100,7 +100,7 @@ export default function CommandPalette() {
         },
       },
     ],
-    [darkMode, toggleDarkMode, router]
+    [darkMode, toggleDarkMode, go]
   )
 
   const filtered = useMemo(() => {
@@ -181,7 +181,7 @@ export default function CommandPalette() {
         <div className="max-h-80 overflow-y-auto py-1">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-fg-muted">
-              No results for <span className="font-medium text-fg">"{query}"</span>
+              No results for <span className="font-medium text-fg">{`"${query}"`}</span>
             </div>
           ) : (
             groups.map((group, gi) => (
