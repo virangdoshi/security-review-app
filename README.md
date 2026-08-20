@@ -459,12 +459,14 @@ PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
 
 | Script | Role |
 |--------|------|
-| `start.sh` | Creates `.env` from `.env.example` if missing; runs `docker compose up -d` |
-| `start-cloud-sql-proxy.sh` | Cloud SQL proxy for MySQL |
-| `start-backend.sh` | Backend helper that boots `uvicorn app.main:app` and provisions `backend/.env` if missing |
-| `start-debug.sh` | Debug-oriented startup for frontend + backend + checks (Cloud SQL proxy aware) |
+| `start.sh` | Creates `.env` from `.env.example` if missing; `docker compose up -d` |
+| `stop.sh` | `docker compose down` |
+| `start-backend.sh` | Local venv backend: Postgres via Compose, Alembic, uvicorn `app.main:app` |
+| `start-debug.sh` | Local debug: Compose DB + backend + Next.js (login at `:3000/login`) |
+| `stop-debug.sh` | Stop local uvicorn / Next debug processes |
+| `start-cloud-sql-proxy.sh` | Cloud SQL proxy for MySQL (legacy optional path) |
 
-Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/).
+Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/). Admin bootstrap: [`backend/scripts/create_admin.py`](backend/scripts/create_admin.py).
 
 ---
 
