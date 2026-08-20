@@ -52,19 +52,19 @@ class AnalysisService:
             'db_session_id': id(db) if db else None
         })
         
-        # Initialize sub-services with error handling
+        # DocumentService needs Pinecone; keep analysis reads/deletes usable without it.
         try:
             self.document_service = DocumentService(db)
             logger.debug("DocumentService initialized in AnalysisService", {
                 'instance_id': self._instance_id
             })
         except Exception as e:
-            logger.error("Failed to initialize DocumentService", {
+            logger.warning("DocumentService unavailable, continuing without vector-backed docs", {
                 'instance_id': self._instance_id,
                 'error': str(e),
                 'error_type': type(e).__name__
             })
-            raise
+            self.document_service = None
         
         try:
             self.knowledge_service = KnowledgeService(db)
@@ -322,6 +322,10 @@ class AnalysisService:
             })
         
         # Fetch document metadata from Pinecone only (no SQL)
+        if not self.document_service:
+            raise RuntimeError(
+                "DocumentService unavailable — configure Pinecone to run analyses"
+            )
         try:
             doc = await self.document_service.get_document(document_id)
             if doc:
@@ -2541,9 +2545,10 @@ class AnalysisService:
             else:
                 # Pinecone only: get document title for non-URL docs
                 try:
-                    doc = await self.document_service.get_document(db_analysis.document_id)
-                    if doc and doc.filename:
-                        document_title = doc.filename
+                    if self.document_service:
+                        doc = await self.document_service.get_document(db_analysis.document_id)
+                        if doc and doc.filename:
+                            document_title = doc.filename
                 except Exception as e:
                     logger.debug(f"Failed to get document title from Pinecone: {e}")
 
