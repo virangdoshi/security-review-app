@@ -5,7 +5,9 @@ const PUBLIC_PATHS = ['/login']
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
+  // Let Next rewrites proxy /api to the backend — do not gate API traffic here.
   if (
+    pathname.startsWith('/api') ||
     pathname.startsWith('/_next') ||
     pathname.startsWith('/favicon') ||
     pathname.includes('.')
@@ -32,5 +34,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|api/).*)'],
 }
