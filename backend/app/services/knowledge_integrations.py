@@ -19,6 +19,14 @@ from app.services.vector_service import VectorService
 
 logger = get_logger(__name__)
 
+
+def _provider_http_timeout() -> aiohttp.ClientTimeout:
+    """Bound outbound Confluence/Notion calls so UI list endpoints cannot hang."""
+    connect = float(os.getenv("HTTP_CONNECT_TIMEOUT", "5"))
+    read = float(os.getenv("INTEGRATION_HTTP_READ_TIMEOUT", "15"))
+    return aiohttp.ClientTimeout(sock_connect=connect, total=connect + read)
+
+
 @dataclass
 class KnowledgeDocument:
     """Represents a document from integrations"""
@@ -42,7 +50,9 @@ class IntegrationsIntegration(ABC):
         """Authenticate with the integrations"""
     
     @abstractmethod
-    async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
+    async def search_documents(
+        self, query: str, limit: int = 50, *, include_body: bool = True
+    ) -> List[KnowledgeDocument]:
         """Search for documents in the integrations"""
     
     @abstractmethod
@@ -107,7 +117,9 @@ class ConfluenceIntegration(IntegrationsIntegration):
                 'Content-Type': 'application/json'
             }
             
-            session = aiohttp.ClientSession(headers=headers)
+            session = aiohttp.ClientSession(
+                headers=headers, timeout=_provider_http_timeout()
+            )
             
             # Test authentication
             logger.debug("Testing Confluence API connection")
@@ -144,7 +156,9 @@ class ConfluenceIntegration(IntegrationsIntegration):
                 await session.close()
                 session = None
     
-    async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
+    async def search_documents(
+        self, query: str, limit: int = 50, *, include_body: bool = True
+    ) -> List[KnowledgeDocument]:
         """Search Confluence pages. Empty query lists recent pages (CQL type=page), not text ~ \"\"."""
         logger.info(f"Confluence search called with query: '{query}', limit: {limit}")
         
@@ -180,6 +194,9 @@ class ConfluenceIntegration(IntegrationsIntegration):
             start = 0
             # With body.storage expanded, Confluence caps each response (often 50); page until `limit`.
             page_size = 50
+            expand = (
+                "space,version,body.storage" if include_body else "space,version"
+            )
             
             while len(documents) < limit:
                 batch_limit = min(page_size, limit - len(documents))
@@ -187,7 +204,7 @@ class ConfluenceIntegration(IntegrationsIntegration):
                     "cql": cql,
                     "limit": batch_limit,
                     "start": start,
-                    "expand": "space,version,body.storage",
+                    "expand": expand,
                 }
                 
                 logger.info(f"Making Confluence search request to: {search_url} start={start}")
@@ -473,7 +490,9 @@ class NotionIntegration(IntegrationsIntegration):
                 'Content-Type': 'application/json'
             }
             
-            session = aiohttp.ClientSession(headers=headers)
+            session = aiohttp.ClientSession(
+                headers=headers, timeout=_provider_http_timeout()
+            )
             
             # Test authentication
             logger.debug("Testing Notion API connection")
@@ -522,7 +541,7 @@ class NotionIntegration(IntegrationsIntegration):
         }
 
     async def _page_result_to_document(
-        self, result: Dict[str, Any]
+        self, result: Dict[str, Any], *, include_body: bool = True
     ) -> Optional[KnowledgeDocument]:
         if result.get("object") != "page":
             return None
@@ -530,7 +549,9 @@ class NotionIntegration(IntegrationsIntegration):
         parent_db = parent.get("database_id")
         properties = result.get("properties", {})
         title = self._extract_title(properties)
-        content = await self._fetch_blocks_recursive(result["id"])
+        content = (
+            await self._fetch_blocks_recursive(result["id"]) if include_body else ""
+        )
         document_type = self.classifier.classify_document(title, content, title)
         document_metadata = self.classifier.extract_metadata(
             title, content, document_type
@@ -602,7 +623,9 @@ class NotionIntegration(IntegrationsIntegration):
         return pages
 
     @log_performance("notion_search")
-    async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
+    async def search_documents(
+        self, query: str, limit: int = 50, *, include_body: bool = True
+    ) -> List[KnowledgeDocument]:
         """Search Notion pages. Selected databases use /databases/{id}/query (parity with spaces)."""
         if not self.session:
             logger.warning("Notion search attempted without authentication")
@@ -615,7 +638,9 @@ class NotionIntegration(IntegrationsIntegration):
 
         async def _build(result: Dict[str, Any]) -> Optional[KnowledgeDocument]:
             async with sem:
-                doc = await self._page_result_to_document(result)
+                doc = await self._page_result_to_document(
+                    result, include_body=include_body
+                )
                 if not doc:
                     return None
                 if q and q not in (doc.title or "").lower() and q not in (doc.content or "").lower():
