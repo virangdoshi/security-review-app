@@ -39,6 +39,7 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | [KNOWLEDGE_BASE_SETUP.md](KNOWLEDGE_BASE_SETUP.md) | Connect Confluence, Notion |
 | [CUSTOM_KNOWLEDGE_GUIDE.md](CUSTOM_KNOWLEDGE_GUIDE.md) | Custom knowledge sources |
 | [CONFLUENCE_INTEGRATION_GUIDE.md](CONFLUENCE_INTEGRATION_GUIDE.md) | Confluence export |
+| [NOTION_INTEGRATION_GUIDE.md](NOTION_INTEGRATION_GUIDE.md) | Notion connect, URL import, save |
 | [JIRA_INTEGRATION_GUIDE.md](JIRA_INTEGRATION_GUIDE.md) | Jira tickets |
 | [PINECONE_EVENTUAL_CONSISTENCY.md](PINECONE_EVENTUAL_CONSISTENCY.md) | Vector search caveats |
 

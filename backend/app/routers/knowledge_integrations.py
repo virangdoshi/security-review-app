@@ -567,6 +567,10 @@ def _allow_confluence_env_credential_fallback() -> bool:
     return os.getenv("ALLOW_CONFLUENCE_ENV_CREDENTIAL_FALLBACK", "false").lower() == "true"
 
 
+def _allow_notion_env_credential_fallback() -> bool:
+    return os.getenv("ALLOW_NOTION_ENV_CREDENTIAL_FALLBACK", "false").lower() == "true"
+
+
 # Add the main fetch-document-by-url function
 @router.post("/fetch-document-by-url")
 async def fetch_document_by_url(
@@ -616,10 +620,27 @@ async def fetch_document_by_url(
                 db, current_user.id, "notion"
             )
             if not notion_creds or not notion_creds.get("api_key"):
-                raise HTTPException(
-                    status_code=400,
-                    detail="Connect Notion in Settings before fetching Notion URLs",
-                )
+                if _allow_notion_env_credential_fallback():
+                    env_key = os.getenv("NOTION_API_KEY")
+                    if env_key:
+                        notion_creds = {"api_key": env_key}
+                        logger.info(
+                            "Using Notion API key from environment "
+                            "(ALLOW_NOTION_ENV_CREDENTIAL_FALLBACK)"
+                        )
+                    else:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "Connect Notion in Settings before fetching Notion URLs "
+                                "(or set NOTION_API_KEY with ALLOW_NOTION_ENV_CREDENTIAL_FALLBACK)"
+                            ),
+                        )
+                else:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Connect Notion in Settings before fetching Notion URLs",
+                    )
 
             notion = NotionIntegration()
             if not await notion.authenticate(notion_creds):
@@ -634,6 +655,7 @@ async def fetch_document_by_url(
                     status_code=404,
                     detail="Notion page not found or not shared with your integration",
                 )
+            # Shape aligned with Confluence fetch; keep success for IntegrationsDocumentSelector
             return {
                 "success": True,
                 "document": {
@@ -643,6 +665,7 @@ async def fetch_document_by_url(
                     "source_url": doc.source_url or url,
                     "source_type": "notion",
                 },
+                "auto_analysis": {},
             }
         
         # Special handling for Confluence URLs

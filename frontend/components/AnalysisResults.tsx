@@ -11,6 +11,7 @@ import {
 } from '@heroicons/react/24/outline'
 import ExportOptions from './ExportOptions'
 import ConfluenceSaveOptions from './ConfluenceSaveOptions'
+import NotionSaveOptions from './NotionSaveOptions'
 import JiraTicketOptions from './JiraTicketOptions'
 import ReportView from './ReportView'
 import EnhancedRawOutputViewer from './EnhancedRawOutputViewer'
@@ -39,6 +40,7 @@ export default function AnalysisResults({
   const [liveStatus, setLiveStatus] = useState<AnalysisLiveStatus | null>(null)
   const [showExportOptions, setShowExportOptions] = useState(false)
   const [showConfluenceOptions, setShowConfluenceOptions] = useState(false)
+  const [showNotionOptions, setShowNotionOptions] = useState(false)
   const [showJiraOptions, setShowJiraOptions] = useState(false)
   const [showDetailedView, setShowDetailedView] = useState(false)
   const [showRawOutput, setShowRawOutput] = useState(false)
@@ -308,6 +310,12 @@ export default function AnalysisResults({
               >
                 Save to Confluence
               </button>
+              <button
+                onClick={() => setShowNotionOptions((v) => !v)}
+                className="btn btn-secondary"
+              >
+                Save to Notion
+              </button>
               <button onClick={() => setShowJiraOptions((v) => !v)} className="btn btn-secondary">
                 Create Jira tickets
               </button>
@@ -336,6 +344,14 @@ export default function AnalysisResults({
               <ConfluenceSaveOptions
                 analysis={analysis}
                 onSaveComplete={() => setShowConfluenceOptions(false)}
+              />
+            </div>
+          )}
+          {showNotionOptions && (
+            <div className="panel-footer !block p-4">
+              <NotionSaveOptions
+                analysis={analysis}
+                onSaveComplete={() => setShowNotionOptions(false)}
               />
             </div>
           )}
