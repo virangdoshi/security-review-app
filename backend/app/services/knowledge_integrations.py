@@ -93,6 +93,8 @@ class ConfluenceIntegration(IntegrationsIntegration):
                     'base_url': self.base_url
                 })
                 return False
+
+            self.selected_spaces = list(credentials.get("selected_spaces") or [])
             
             # Create authenticated session
             auth_string = f"{username}:{self.auth_token}"
@@ -153,12 +155,26 @@ class ConfluenceIntegration(IntegrationsIntegration):
         try:
             search_url = f"{self.base_url}/wiki/rest/api/content/search"
             q = (query or "").strip()
+            selected_spaces = [
+                str(s).strip()
+                for s in (getattr(self, "selected_spaces", None) or [])
+                if str(s).strip()
+            ]
             if q:
                 safe = q.replace("\\", "\\\\").replace('"', '\\"')
                 cql = f'text ~ "{safe}" and type=page'
             else:
                 # Broad listing for startup / sync indexing (empty full-text matches poorly in CQL)
                 cql = "type=page order by lastModified desc"
+            if selected_spaces:
+                # Scope to configured spaces (parity with Notion selected_databases)
+                if len(selected_spaces) == 1:
+                    cql = f'({cql}) and space = "{selected_spaces[0]}"'
+                else:
+                    space_clause = " or ".join(
+                        f'space = "{s.replace(chr(34), "")}"' for s in selected_spaces
+                    )
+                    cql = f"({cql}) and ({space_clause})"
             
             documents: List[KnowledgeDocument] = []
             start = 0
@@ -189,7 +205,24 @@ class ConfluenceIntegration(IntegrationsIntegration):
                         if start == 0:
                             # Fallback without order clause (some deployments reject order by)
                             if "order by" in cql.lower():
-                                cql = "type=page"
+                                cql = cql.split(" order by ")[0]
+                                if selected_spaces and "space =" not in cql.lower():
+                                    # rebuild without order but keep space filter
+                                    if q:
+                                        safe = q.replace("\\", "\\\\").replace('"', '\\"')
+                                        base = f'text ~ "{safe}" and type=page'
+                                    else:
+                                        base = "type=page"
+                                    if len(selected_spaces) == 1:
+                                        cql = f'({base}) and space = "{selected_spaces[0]}"'
+                                    else:
+                                        space_clause = " or ".join(
+                                            f'space = "{s.replace(chr(34), "")}"'
+                                            for s in selected_spaces
+                                        )
+                                        cql = f"({base}) and ({space_clause})"
+                                else:
+                                    cql = "type=page" if not selected_spaces else cql
                                 continue
                         return documents if documents else []
                     
@@ -423,7 +456,11 @@ class NotionIntegration(IntegrationsIntegration):
         session = None
         try:
             self.api_key = credentials.get('api_key')
-            self.selected_databases = list(credentials.get('selected_databases') or [])
+            self.selected_databases = [
+                NotionIntegration._normalize_notion_id(x) or x
+                for x in (credentials.get('selected_databases') or [])
+                if x
+            ]
             
             if not self.api_key:
                 logger.error("Notion authentication failed: missing API key")
@@ -469,109 +506,188 @@ class NotionIntegration(IntegrationsIntegration):
                 await session.close()
                 session = None
 
+    @staticmethod
+    def _normalize_notion_id(raw: Optional[str]) -> str:
+        """Normalize Notion UUIDs so dashed/undashed IDs compare equal."""
+        s = (raw or "").strip().replace("-", "").lower()
+        if len(s) != 32 or any(c not in "0123456789abcdef" for c in s):
+            return (raw or "").strip().lower()
+        return f"{s[0:8]}-{s[8:12]}-{s[12:16]}-{s[16:20]}-{s[20:32]}"
+
+    def _selected_database_id_set(self) -> set:
+        return {
+            self._normalize_notion_id(x)
+            for x in (getattr(self, "selected_databases", None) or [])
+            if x
+        }
+
+    async def _page_result_to_document(
+        self, result: Dict[str, Any]
+    ) -> Optional[KnowledgeDocument]:
+        if result.get("object") != "page":
+            return None
+        parent = result.get("parent") or {}
+        parent_db = parent.get("database_id")
+        properties = result.get("properties", {})
+        title = self._extract_title(properties)
+        content = await self._fetch_blocks_recursive(result["id"])
+        document_type = self.classifier.classify_document(title, content, title)
+        document_metadata = self.classifier.extract_metadata(
+            title, content, document_type
+        )
+        security_relevance = self.classifier.get_document_priority(document_type)
+        if self.classifier.is_security_relevant(document_type, document_metadata):
+            security_relevance = min(security_relevance + 3, 10)
+        return KnowledgeDocument(
+            id=result["id"],
+            title=title,
+            content=content,
+            source_type="notion",
+            source_url=result.get("url", ""),
+            last_modified=datetime.fromisoformat(
+                result.get(
+                    "last_edited_time", datetime.utcnow().isoformat()
+                ).replace("Z", "+00:00")
+            ).replace(tzinfo=None),
+            metadata={
+                "created_time": result.get("created_time", ""),
+                "parent_id": parent_db or parent.get("page_id", ""),
+                "document_type": document_type.value,
+            },
+            tags=self._extract_tags_from_properties(properties)
+            + [document_type.value],
+            document_type=document_type,
+            document_metadata=document_metadata,
+            security_relevance=security_relevance,
+        )
+
+    async def _query_database_pages(
+        self, database_id: str, limit: int
+    ) -> List[Dict[str, Any]]:
+        """Paginate Notion database query API for pages in a selected database."""
+        pages: List[Dict[str, Any]] = []
+        cursor = None
+        db_id = self._normalize_notion_id(database_id) or database_id
+        while len(pages) < limit:
+            payload: Dict[str, Any] = {
+                "page_size": min(100, limit - len(pages)),
+            }
+            if cursor:
+                payload["start_cursor"] = cursor
+            async with self.session.post(
+                f"https://api.notion.com/v1/databases/{db_id}/query",
+                json=payload,
+            ) as response:
+                if response.status != 200:
+                    logger.error(
+                        "Notion database query failed",
+                        {
+                            "database_id": db_id,
+                            "status": response.status,
+                            "error": await response.text(),
+                        },
+                    )
+                    break
+                data = await response.json()
+            for item in data.get("results", []):
+                if item.get("object") == "page":
+                    pages.append(item)
+                    if len(pages) >= limit:
+                        break
+            if not data.get("has_more"):
+                break
+            cursor = data.get("next_cursor")
+            if not cursor:
+                break
+        return pages
+
     @log_performance("notion_search")
     async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
-        """Search Notion pages with real block content and cursor pagination."""
+        """Search Notion pages. Selected databases use /databases/{id}/query (parity with spaces)."""
         if not self.session:
             logger.warning("Notion search attempted without authentication")
             return []
 
-        selected_databases = getattr(self, "selected_databases", None) or []
+        selected = self._selected_database_id_set()
+        q = (query or "").strip().lower()
         documents: List[KnowledgeDocument] = []
-        cursor = None
-        page_filter = {"property": "object", "value": "page"}
+        sem = asyncio.Semaphore(5)
+
+        async def _build(result: Dict[str, Any]) -> Optional[KnowledgeDocument]:
+            async with sem:
+                doc = await self._page_result_to_document(result)
+                if not doc:
+                    return None
+                if q and q not in (doc.title or "").lower() and q not in (doc.content or "").lower():
+                    return None
+                return doc
 
         try:
-            while len(documents) < limit:
-                payload: Dict[str, Any] = {
-                    "query": query or "",
-                    "page_size": min(100, limit - len(documents)),
-                    "filter": page_filter,
-                    "sort": {
-                        "direction": "descending",
-                        "timestamp": "last_edited_time",
-                    },
-                }
-                if cursor:
-                    payload["start_cursor"] = cursor
+            # Resolve which databases to crawl. Empty selection = index ALL shared DBs.
+            db_ids = list(selected)
+            if not db_ids:
+                try:
+                    all_spaces = await self.list_spaces()
+                    db_ids = [
+                        self._normalize_notion_id(s.get("key") or s.get("id") or "")
+                        for s in all_spaces
+                        if (s.get("key") or s.get("id"))
+                    ]
+                    db_ids = [d for d in db_ids if d]
+                    logger.info(
+                        "Notion indexing all shared databases by default",
+                        {"database_count": len(db_ids)},
+                    )
+                except Exception as list_err:
+                    logger.warning(f"Failed to list Notion databases for default index: {list_err}")
 
-                async with self.session.post(
-                    "https://api.notion.com/v1/search", json=payload
-                ) as response:
-                    if response.status != 200:
-                        logger.error(
-                            "Notion search failed",
-                            {"status": response.status, "error": await response.text()},
-                        )
+            if db_ids:
+                per_db = max(1, limit // max(1, len(db_ids)))
+                page_rows: List[Dict[str, Any]] = []
+                for db_id in db_ids:
+                    remaining = limit - len(page_rows)
+                    if remaining <= 0:
                         break
-                    data = await response.json()
-
-                results = data.get("results", [])
-                # Bounded concurrency for block fetches
-                sem = asyncio.Semaphore(5)
-
-                async def _build_doc(result: Dict[str, Any]) -> Optional[KnowledgeDocument]:
-                    if result.get("object") != "page":
-                        return None
-                    parent = result.get("parent") or {}
-                    parent_db = parent.get("database_id")
-                    if selected_databases:
-                        page_id = result.get("id")
-                        if parent_db:
-                            if parent_db not in selected_databases and page_id not in selected_databases:
-                                return None
-                        elif page_id not in selected_databases:
-                            # Scope is set: exclude non-database parents unless explicitly selected
-                            return None
-                    async with sem:
-                        properties = result.get("properties", {})
-                        title = self._extract_title(properties)
-                        content = await self._fetch_blocks_recursive(result["id"])
-                        document_type = self.classifier.classify_document(title, content, title)
-                        document_metadata = self.classifier.extract_metadata(
-                            title, content, document_type
+                    page_rows.extend(
+                        await self._query_database_pages(
+                            db_id, min(per_db + 5, remaining)
                         )
-                        security_relevance = self.classifier.get_document_priority(document_type)
-                        if self.classifier.is_security_relevant(document_type, document_metadata):
-                            security_relevance = min(security_relevance + 3, 10)
-                        return KnowledgeDocument(
-                            id=result["id"],
-                            title=title,
-                            content=content,
-                            source_type="notion",
-                            source_url=result.get("url", ""),
-                            last_modified=datetime.fromisoformat(
-                                result.get(
-                                    "last_edited_time", datetime.utcnow().isoformat()
-                                ).replace("Z", "+00:00")
-                            ).replace(tzinfo=None),
-                            metadata={
-                                "created_time": result.get("created_time", ""),
-                                "parent_id": parent_db or parent.get("page_id", ""),
-                                "document_type": document_type.value,
-                            },
-                            tags=self._extract_tags_from_properties(properties)
-                            + [document_type.value],
-                            document_type=document_type,
-                            document_metadata=document_metadata,
-                            security_relevance=security_relevance,
-                        )
-
-                built = await asyncio.gather(*[_build_doc(r) for r in results])
+                    )
+                built = await asyncio.gather(*[_build(r) for r in page_rows[: limit * 2]])
                 for doc in built:
                     if doc is not None:
                         documents.append(doc)
                         if len(documents) >= limit:
                             break
+                # Also pull shared pages not parented by a database (workspace / page trees)
+                if len(documents) < limit:
+                    extra = await self._global_page_search(
+                        query=query or "",
+                        limit=limit - len(documents),
+                        exclude_ids={d.id for d in documents},
+                        build=_build,
+                    )
+                    documents.extend(extra)
+                logger.info(
+                    "Notion database-query search completed",
+                    {
+                        "documents_found": len(documents),
+                        "databases": len(db_ids),
+                        "scoped": bool(selected),
+                        "search_query": query,
+                    },
+                )
+                return documents[:limit]
 
-                if not data.get("has_more"):
-                    break
-                cursor = data.get("next_cursor")
-                if not cursor:
-                    break
-
+            # No databases shared: fall back to global page search only
+            documents = await self._global_page_search(
+                query=query or "",
+                limit=limit,
+                exclude_ids=set(),
+                build=_build,
+            )
             logger.info(
-                "Notion search completed",
+                "Notion search completed (global only)",
                 {"documents_found": len(documents), "search_query": query},
             )
             return documents[:limit]
@@ -582,37 +698,73 @@ class NotionIntegration(IntegrationsIntegration):
             )
             return []
 
+    async def _global_page_search(
+        self,
+        query: str,
+        limit: int,
+        exclude_ids: set,
+        build,
+    ) -> List[KnowledgeDocument]:
+        """Global Notion page search (shared pages), skipping already-collected ids."""
+        documents: List[KnowledgeDocument] = []
+        cursor = None
+        page_filter = {"property": "object", "value": "page"}
+        while len(documents) < limit:
+            payload: Dict[str, Any] = {
+                "query": query or "",
+                "page_size": min(100, max(1, limit - len(documents))),
+                "filter": page_filter,
+                "sort": {
+                    "direction": "descending",
+                    "timestamp": "last_edited_time",
+                },
+            }
+            if cursor:
+                payload["start_cursor"] = cursor
+
+            async with self.session.post(
+                "https://api.notion.com/v1/search", json=payload
+            ) as response:
+                if response.status != 200:
+                    logger.error(
+                        "Notion search failed",
+                        {"status": response.status, "error": await response.text()},
+                    )
+                    break
+                data = await response.json()
+
+            results = [
+                r
+                for r in data.get("results", [])
+                if r.get("id") not in exclude_ids
+            ]
+            built = await asyncio.gather(*[build(r) for r in results])
+            for doc in built:
+                if doc is not None:
+                    documents.append(doc)
+                    exclude_ids.add(doc.id)
+                    if len(documents) >= limit:
+                        break
+
+            if not data.get("has_more"):
+                break
+            cursor = data.get("next_cursor")
+            if not cursor:
+                break
+        return documents[:limit]
+
     async def get_document(self, document_id: str) -> Optional[KnowledgeDocument]:
         """Get specific Notion page with full block content."""
         if not self.session:
             return None
         try:
-            url = f"https://api.notion.com/v1/pages/{document_id}"
+            page_id = self._normalize_notion_id(document_id) or document_id
+            url = f"https://api.notion.com/v1/pages/{page_id}"
             async with self.session.get(url) as response:
                 if response.status != 200:
                     return None
                 data = await response.json()
-                properties = data.get("properties", {})
-                title = self._extract_title(properties)
-                content = await self._fetch_blocks_recursive(data["id"])
-                return KnowledgeDocument(
-                    id=data["id"],
-                    title=title,
-                    content=content,
-                    source_type="notion",
-                    source_url=data.get("url", ""),
-                    last_modified=datetime.fromisoformat(
-                        data.get(
-                            "last_edited_time", datetime.utcnow().isoformat()
-                        ).replace("Z", "+00:00")
-                    ).replace(tzinfo=None),
-                    metadata={
-                        "created_time": data.get("created_time", ""),
-                        "parent_id": data.get("parent", {}).get("page_id", ""),
-                        "properties": properties,
-                    },
-                    tags=self._extract_tags_from_properties(properties),
-                )
+                return await self._page_result_to_document(data)
         except Exception as e:
             logger.error(f"Failed to get Notion document: {e}")
             return None
