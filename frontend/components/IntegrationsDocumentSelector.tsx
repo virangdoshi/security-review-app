@@ -15,7 +15,7 @@ import { Document } from '@/types'
 interface KnowledgeDocument {
   id: string
   title: string
-  content: string
+  content?: string
   source_type: string
   source_url?: string
   last_modified?: string
@@ -153,7 +153,13 @@ export default function IntegrationsDocumentSelector({
       }
 
       const data = await response.json()
-      setDocuments(data.results || [])
+      setDocuments(
+        (data.results || []).map((r: KnowledgeDocument) => ({
+          ...r,
+          content: r.content || '',
+          tags: r.tags || [],
+        }))
+      )
     } catch (err) {
       console.error('Error fetching Integrations documents:', err)
       setError(err instanceof Error ? err.message : 'Failed to fetch documents')
@@ -209,32 +215,106 @@ export default function IntegrationsDocumentSelector({
     }
   }
 
+  const hydrateDocumentContent = async (
+    doc: KnowledgeDocument
+  ): Promise<KnowledgeDocument> => {
+    const source = (doc.source_type || '').toLowerCase()
+    let url = (doc.source_url || '').trim()
+    // Notion search hits may omit url; build a fetchable page URL from the page id
+    if (!url && source.includes('notion') && doc.id) {
+      const raw = String(doc.id).replace(/-/g, '')
+      if (/^[0-9a-fA-F]{32}$/.test(raw)) {
+        url = `https://www.notion.so/${raw}`
+      }
+    }
+    const needsFullFetch =
+      Boolean(url) &&
+      (source.includes('notion') ||
+        source.includes('confluence') ||
+        !(doc.content || '').trim())
+
+    if (!needsFullFetch) {
+      const body = doc.content || ''
+      if (!body.trim()) {
+        throw new Error(
+          'This document has no content loaded and no source URL to fetch. Paste its Notion URL, or reindex the integration.'
+        )
+      }
+      return { ...doc, content: body }
+    }
+
+    const response = await apiClient('/api/fetch-document-by-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    })
+    if (!response.ok) {
+      // Fall back to search snippet if full fetch fails but we have something
+      const fallback = (doc.content || '').trim()
+      if (fallback) {
+        return { ...doc, content: doc.content || '' }
+      }
+      throw new Error(`Failed to load full document: ${response.status}`)
+    }
+    const data = await response.json()
+    const full = data.document
+    if (!full?.content) {
+      const fallback = (doc.content || '').trim()
+      if (fallback) {
+        return { ...doc, content: doc.content || '' }
+      }
+      throw new Error('Document fetch succeeded but returned empty content.')
+    }
+    return {
+      ...doc,
+      id: full.id || doc.id,
+      title: full.title || doc.title,
+      content: full.content,
+      source_type: full.source_type || doc.source_type,
+      source_url: full.source_url || url || doc.source_url,
+      last_modified: full.last_modified || doc.last_modified,
+      tags: full.tags || doc.tags,
+      metadata: full.metadata || doc.metadata,
+    }
+  }
+
   const handleDocumentSelect = (integrationsDoc: KnowledgeDocument) => {
     setSelectedDocument(integrationsDoc)
     upsertLast5(integrationsDoc)
   }
 
-  const handleUseDocument = () => {
+  const handleUseDocument = async () => {
     if (!selectedDocument) return
 
-    upsertLast5(selectedDocument)
+    setError(null)
+    setLoading(true)
+    try {
+      const fullDoc = await hydrateDocumentContent(selectedDocument)
+      upsertLast5(fullDoc)
+      setSelectedDocument(fullDoc)
 
-    const document: Document = {
-      id: selectedDocument.id,
-      filename: selectedDocument.title,
-      document_type: 'markdown',
-      uploaded_at: selectedDocument.last_modified || new Date().toISOString(),
-      size_bytes: selectedDocument.content.length,
-      status: 'uploaded',
-      content: selectedDocument.content,
-      metadata: {
-        source_url: selectedDocument.source_url,
-        source_type: selectedDocument.source_type,
-        tags: selectedDocument.tags,
-      },
+      const body = fullDoc.content || ''
+      const document: Document = {
+        id: fullDoc.id,
+        filename: fullDoc.title,
+        document_type: 'markdown',
+        uploaded_at: fullDoc.last_modified || new Date().toISOString(),
+        size_bytes: body.length,
+        status: 'uploaded',
+        content: body,
+        metadata: {
+          source_url: fullDoc.source_url,
+          source_type: fullDoc.source_type,
+          tags: fullDoc.tags,
+        },
+      }
+
+      onDocumentSelected(document)
+    } catch (err) {
+      console.error('Failed to prepare document for analysis:', err)
+      setError(err instanceof Error ? err.message : 'Failed to load document content')
+    } finally {
+      setLoading(false)
     }
-
-    onDocumentSelected(document)
   }
 
   return (
@@ -405,7 +485,9 @@ export default function IntegrationsDocumentSelector({
                     )}
                   </div>
 
-                  <p className="text-xs text-fg-muted mt-1 line-clamp-2">{doc.content}</p>
+                  <p className="text-xs text-fg-muted mt-1 line-clamp-2">
+                    {doc.content || doc.preview || 'Content loads when you start analysis.'}
+                  </p>
 
                   <div className="flex items-center gap-3 text-2xs text-fg-subtle mt-1.5">
                     <span className="inline-flex items-center gap-1 uppercase tracking-wider">
@@ -460,8 +542,12 @@ export default function IntegrationsDocumentSelector({
 
       {selectedDocument && (
         <div className="flex justify-end pt-1">
-          <button onClick={handleUseDocument} className="btn btn-primary">
-            Use this document for analysis
+          <button
+            onClick={handleUseDocument}
+            disabled={loading}
+            className="btn btn-primary disabled:opacity-50"
+          >
+            {loading ? 'Loading document…' : 'Use this document for analysis'}
           </button>
         </div>
       )}

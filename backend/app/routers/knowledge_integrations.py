@@ -57,6 +57,81 @@ class FetchDocumentRequest(BaseModel):
     url: str
 
 
+def _doc_to_search_result(doc) -> Dict[str, Any]:
+    """Normalize KnowledgeDocument (or duck-typed) into UI search result shape."""
+    doc_type = getattr(doc, "document_type", None)
+    doc_type_val = getattr(doc_type, "value", None) or (
+        doc_type if isinstance(doc_type, str) else "unknown"
+    )
+    return {
+        "id": getattr(doc, "id", ""),
+        "title": getattr(doc, "title", "Untitled") or "Untitled",
+        "content": (getattr(doc, "content", "") or "")[:2000],
+        "source_type": getattr(doc, "source_type", "integration"),
+        "source_url": getattr(doc, "source_url", "") or "",
+        "last_modified": (
+            doc.last_modified.isoformat()
+            if getattr(doc, "last_modified", None) is not None
+            and hasattr(doc.last_modified, "isoformat")
+            else str(getattr(doc, "last_modified", "") or "")
+        ),
+        "tags": list(getattr(doc, "tags", None) or []),
+        "document_type": doc_type_val,
+        "security_relevance": getattr(doc, "security_relevance", 0) or 0,
+        "metadata": {"score": float(getattr(doc, "security_relevance", 0) or 0)},
+    }
+
+
+async def _live_search_user_integrations(
+    db: Session,
+    user_id: str,
+    query: str,
+    limit: int,
+    integration_filter: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Search connected Confluence/Notion live (not Pinecone-only)."""
+    from app.credentials_service import UserIntegrationCredentialsService
+
+    results: List[Dict[str, Any]] = []
+    allowed = {s.lower() for s in (integration_filter or [])} if integration_filter else None
+
+    for info in UserIntegrationCredentialsService.list_active_integrations(db, user_id):
+        slug = (info.get("integration_name") or "").lower()
+        itype = (info.get("integration_type") or slug).lower()
+        if allowed is not None and slug not in allowed and itype not in allowed:
+            continue
+        creds = UserIntegrationCredentialsService.get_credentials(db, user_id, slug)
+        if not creds:
+            continue
+        integration = None
+        try:
+            if itype == "notion" or slug == "notion":
+                integration = NotionIntegration()
+                if not await integration.authenticate(creds):
+                    continue
+                docs = await integration.search_documents(query, limit)
+            elif itype == "confluence" or slug == "confluence":
+                integration = ConfluenceIntegration(creds.get("base_url", ""))
+                if not await integration.authenticate(creds):
+                    continue
+                docs = await integration.search_documents(query, limit)
+            else:
+                continue
+            for doc in docs:
+                results.append(_doc_to_search_result(doc))
+        except Exception as e:
+            logger.warning(f"Live search failed for {slug}: {e}")
+        finally:
+            if integration is not None:
+                try:
+                    await integration.close()
+                except Exception:
+                    pass
+
+    results.sort(key=lambda x: x.get("security_relevance", 0), reverse=True)
+    return results[:limit]
+
+
 @router.get("")
 async def list_integrations(
     db: Session = Depends(get_db),
@@ -241,16 +316,27 @@ def _query_indexed_documents(
 async def get_document_suggestions(
     query: str = "",
     limit: int = 10,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get autocomplete suggestions for document search"""
+    """Autocomplete suggestions from live Confluence/Notion search."""
     try:
         if not query or len(query) < 2:
             return {"suggestions": []}
-        
-        # Simple implementation - return empty for now
-        return {"suggestions": []}
-        
+        live = await _live_search_user_integrations(
+            db, current_user.id, query, min(int(limit) if limit else 10, 20)
+        )
+        suggestions = [
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "content": r.get("content") or "",
+                "source_type": r.get("source_type"),
+                "source_url": r.get("source_url"),
+            }
+            for r in live
+        ]
+        return {"suggestions": suggestions}
     except Exception as e:
         logger.error(f"Error getting document suggestions: {e}")
         return {"suggestions": []}
@@ -258,43 +344,23 @@ async def get_document_suggestions(
 @router.post("/search")
 async def search_documents(
     request: SearchRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Search documents across integrations and vector database"""
+    """Search documents across live integrations (Confluence/Notion) and Pinecone."""
     try:
-        query = request.query
-        limit = request.limit or 20
-        integration_filter = request.integrations
-        
-        # Search in vector database
-        from app.services.vector_service import VectorService
-        vector_service = VectorService()
-        
-        # Use appropriate namespace based on integration filter
-        namespace = integration_filter if integration_filter else "default"
-        
-        # Perform semantic search
-        results = await vector_service.query_similar_documents(
-            query=query,
-            top_k=limit,
-            namespace=namespace
+        query = (request.query or "").strip()
+        limit = min(int(request.limit or 20), 50)
+        live = await _live_search_user_integrations(
+            db,
+            current_user.id,
+            query,
+            limit,
+            integration_filter=request.integrations,
         )
-        
-        # Format results
-        formatted_results = []
-        for result in results:
-            formatted_results.append({
-                "id": result.get("id", ""),
-                "title": result.get("title", ""),
-                "content": result.get("content", ""),
-                "source": result.get("source", ""),
-                "score": result.get("score", 0.0)
-            })
-        
-        return formatted_results[:limit]
-        
+        return live[:limit]
     except Exception as e:
-        error_msg = f"Pinecone search failed: {e}"
+        error_msg = f"Integration search failed: {e}"
         logger.error(error_msg)
         raise HTTPException(status_code=503, detail=error_msg)
 
@@ -475,9 +541,10 @@ async def update_integration_spaces(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Update selected Confluence spaces for an integration."""
+    """Update selected spaces/databases and kick off a background reindex for that integration."""
     try:
         from app.credentials_service import UserIntegrationCredentialsService
+        from app.services.indexing_service import IndexingService
 
         slug = integration_name.strip().lower()
         ok = UserIntegrationCredentialsService.update_space_preferences(
@@ -488,7 +555,17 @@ async def update_integration_spaces(
                 status_code=404,
                 detail=f"Integration {integration_name} not found or update failed",
             )
-        return {"success": True, "integration_name": slug, "spaces": selected_spaces}
+
+        # Reindex in-process so search/KB pick up the new scope without waiting for restart
+        asyncio.create_task(
+            IndexingService.perform_startup_indexing()
+        )
+        return {
+            "success": True,
+            "integration_name": slug,
+            "spaces": selected_spaces,
+            "reindex_started": True,
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -503,61 +580,79 @@ async def get_engineering_documents(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get engineering documents from Pinecone vector search and integrations"""
+    """List/search engineering docs: live Confluence/Notion first, then Pinecone."""
     try:
         from app.credentials_service import UserIntegrationCredentialsService
         from app.services.vector_service import VectorService
 
-        vector_service = VectorService()
-        if not vector_service.enabled:
-            logger.warning("Pinecone not enabled, returning empty engineering documents")
-            return {"results": [], "total": 0}
-
-        # Use semantic search; for empty query use a broad term to surface recent docs
-        search_query = query.strip() if query and query.strip() else "technical document architecture design"
         search_limit = min(int(limit) if limit else 20, 50)
+        search_query = (query or "").strip()
 
-        namespaces = ["documents", "confluence-main", "url-fetches", "default"]
-        if current_user:
-            for i in UserIntegrationCredentialsService.list_active_integrations(db, current_user.id):
+        # Primary: live provider search (works even before Pinecone index is warm)
+        unique_results: List[Dict[str, Any]] = []
+        seen_ids: set = set()
+        try:
+            live = await _live_search_user_integrations(
+                db, current_user.id, search_query, search_limit
+            )
+            for item in live:
+                doc_id = item.get("id", "")
+                if doc_id and doc_id not in seen_ids:
+                    seen_ids.add(doc_id)
+                    unique_results.append(item)
+        except Exception as live_err:
+            logger.warning(f"Live engineering-documents search failed: {live_err}")
+
+        # Secondary: Pinecone semantic hits (indexed corpus)
+        vector_service = VectorService()
+        if vector_service.enabled and len(unique_results) < search_limit:
+            pinecone_query = (
+                search_query
+                if search_query
+                else "technical document architecture design"
+            )
+            namespaces = ["documents", "confluence-main", "url-fetches", "default"]
+            for i in UserIntegrationCredentialsService.list_active_integrations(
+                db, current_user.id
+            ):
                 namespaces.append(f"integrations_{i['scoped_integration_name']}")
-        all_results = []
+            for namespace in namespaces:
+                try:
+                    results = await vector_service.search_similar(
+                        query=pinecone_query,
+                        top_k=search_limit,
+                        namespace=namespace,
+                    )
+                except Exception as ns_error:
+                    logger.debug(f"Failed to search namespace {namespace}: {ns_error}")
+                    continue
+                for result in results:
+                    doc_id = result.get("id", "")
+                    if "_chunk_" in doc_id:
+                        doc_id = doc_id.rsplit("_chunk_", 1)[0]
+                    if not doc_id or doc_id in seen_ids:
+                        continue
+                    seen_ids.add(doc_id)
+                    unique_results.append(
+                        {
+                            "id": doc_id,
+                            "title": result.get("title", "Untitled"),
+                            "content": result.get("content", ""),
+                            "source_type": result.get("source_type", "integration"),
+                            "source_url": result.get("url", ""),
+                            "last_modified": result.get("created_at", ""),
+                            "tags": [],
+                            "document_type": result.get("document_type", "unknown"),
+                            "security_relevance": 0,
+                            "metadata": {"score": result.get("score", 0.0)},
+                        }
+                    )
+                    if len(unique_results) >= search_limit:
+                        break
+                if len(unique_results) >= search_limit:
+                    break
 
-        for namespace in namespaces:
-            try:
-                results = await vector_service.search_similar(
-                    query=search_query,
-                    top_k=search_limit,
-                    namespace=namespace
-                )
-                all_results.extend(results)
-            except Exception as ns_error:
-                logger.debug(f"Failed to search namespace {namespace}: {ns_error}")
-                continue
-
-        # Deduplicate by document ID
-        seen_ids = set()
-        unique_results = []
-        for result in all_results:
-            doc_id = result.get("id", "")
-            if "_chunk_" in doc_id:
-                doc_id = doc_id.rsplit("_chunk_", 1)[0]
-            if doc_id and doc_id not in seen_ids:
-                seen_ids.add(doc_id)
-                unique_results.append({
-                    "id": doc_id,
-                    "title": result.get("title", "Untitled"),
-                    "content": result.get("content", ""),
-                    "source_type": result.get("source_type", "integration"),
-                    "source_url": result.get("url", ""),
-                    "last_modified": result.get("created_at", ""),
-                    "tags": [],
-                    "metadata": {"score": result.get("score", 0.0)},
-                })
-
-        unique_results.sort(key=lambda x: x.get("metadata", {}).get("score", 0), reverse=True)
         unique_results = unique_results[:search_limit]
-
         return {"results": unique_results, "total": len(unique_results)}
     except Exception as e:
         logger.error(f"Engineering documents search failed: {e}", exc_info=True)
@@ -569,6 +664,117 @@ def _allow_confluence_env_credential_fallback() -> bool:
 
 def _allow_notion_env_credential_fallback() -> bool:
     return os.getenv("ALLOW_NOTION_ENV_CREDENTIAL_FALLBACK", "false").lower() == "true"
+
+
+async def _ingest_fetched_document_and_start_analysis(
+    *,
+    db: Session,
+    user_id: str,
+    title: str,
+    content: str,
+    url: str,
+    document_id: Optional[str] = None,
+    source_type: str = "document",
+    document_type: str = "external_url",
+    extra_fields: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Index a URL-fetched document (Pinecone + SQL metadata) and start auto-analysis.
+    Shared by Confluence and Notion fetch paths so analysis can load by document_id.
+    """
+    from app.database import DocumentTable
+    from app.services.vector_service import VectorService
+
+    doc_id = document_id or str(uuid.uuid4())
+    document: Dict[str, Any] = {
+        "id": doc_id,
+        "title": title,
+        "content": content,
+        "url": url,
+        "source_url": url,
+        "source_type": source_type,
+        "type": document_type,
+        "metadata": {
+            "content_length": len(content or ""),
+            "source_type": source_type,
+        },
+    }
+    if extra_fields:
+        document.update(extra_fields)
+
+    try:
+        vector_service = VectorService()
+        if vector_service.enabled and vector_service.index:
+            doc_data = {
+                "id": doc_id,
+                "content": content,
+                "source": "url_fetch",
+                "source_type": source_type,
+                "title": title,
+                "url": url,
+                "created_at": datetime.utcnow().isoformat(),
+                "document_type": document_type,
+            }
+            result = await vector_service.process_and_ingest_document(
+                doc_data,
+                namespace="documents",
+                process_images=False,
+                confluence_client=None,
+                pinecone_index=vector_service.index,
+                verify=False,
+            )
+            if not result.get("success"):
+                err = result.get("error", "Pinecone ingest failed")
+                raise RuntimeError(err)
+            logger.info(f"URL-fetched document indexed in Pinecone: {doc_id}")
+        else:
+            raise RuntimeError("Pinecone vector service not available")
+    except Exception as ingest_error:
+        logger.warning(f"Failed to index URL-fetched document in Pinecone: {ingest_error}")
+        document["auto_analysis"] = {
+            "started": False,
+            "error": str(ingest_error),
+            "message": "Document fetched but could not be indexed (Pinecone); analysis not started.",
+        }
+        return {"document": document, "auto_analysis": document["auto_analysis"]}
+
+    try:
+        new_document = DocumentTable(
+            id=doc_id,
+            filename=title,
+            content=None,
+            file_path=url,
+            document_type=document_type,
+            uploaded_at=datetime.utcnow(),
+            size_bytes=len((content or "").encode("utf-8")),
+            status="uploaded",
+            source_url=url,
+        )
+        db.add(new_document)
+        db.commit()
+    except Exception as db_error:
+        logger.warning(f"Failed to store minimal SQL metadata for URL document {doc_id}: {db_error}")
+        db.rollback()
+
+    try:
+        auto_analysis = await AutoAnalysisService.start_auto_analysis(
+            document_id=doc_id,
+            document_title=title,
+            db_session=db,
+            analysis_type="security_review",
+            user_id=str(user_id),
+        )
+        logger.info(f"Auto-analysis started for document {doc_id}: {auto_analysis}")
+        document["auto_analysis"] = auto_analysis
+    except Exception as analysis_error:
+        logger.warning(f"Failed to auto-start analysis for document: {analysis_error}")
+        document["auto_analysis"] = {
+            "started": False,
+            "error": str(analysis_error),
+            "message": "Document fetched and indexed but analysis failed to start",
+        }
+
+    return {"document": document, "auto_analysis": document.get("auto_analysis", {})}
 
 
 # Add the main fetch-document-by-url function
@@ -655,17 +861,28 @@ async def fetch_document_by_url(
                     status_code=404,
                     detail="Notion page not found or not shared with your integration",
                 )
-            # Shape aligned with Confluence fetch; keep success for IntegrationsDocumentSelector
+            # Ingest + auto-analysis (parity with Confluence URL fetch) so /analysis?documentId= works
+            ingested = await _ingest_fetched_document_and_start_analysis(
+                db=db,
+                user_id=str(current_user.id),
+                title=doc.title or "Notion page",
+                content=doc.content or "",
+                url=doc.source_url or url,
+                document_id=doc.id,
+                source_type="notion",
+                document_type="notion",
+            )
+            document = ingested["document"]
             return {
                 "success": True,
                 "document": {
-                    "id": doc.id,
-                    "title": doc.title,
-                    "content": doc.content,
-                    "source_url": doc.source_url or url,
+                    "id": document["id"],
+                    "title": document["title"],
+                    "content": document.get("content") or doc.content or "",
+                    "source_url": document.get("source_url") or doc.source_url or url,
                     "source_type": "notion",
                 },
-                "auto_analysis": {},
+                "auto_analysis": ingested.get("auto_analysis") or {},
             }
         
         # Special handling for Confluence URLs
