@@ -191,7 +191,22 @@ class TestNotionUrlFetch:
         with patch(
             "app.routers.knowledge_integrations.NotionIntegration",
             return_value=mock_notion,
-        ):
+        ), patch(
+            "app.routers.knowledge_integrations.AutoAnalysisService.start_auto_analysis",
+            new_callable=AsyncMock,
+            return_value={
+                "started": True,
+                "analysis_id": "analysis-notion-url",
+                "status": "started",
+                "message": "Security review started automatically",
+            },
+        ), patch(
+            "app.services.vector_service.VectorService",
+        ) as MockVS:
+            vs = MockVS.return_value
+            vs.enabled = True
+            vs.index = MagicMock()
+            vs.process_and_ingest_document = AsyncMock(return_value={"success": True})
             res = test_client.post(
                 "/api/integrations/fetch-document-by-url",
                 headers=auth_headers,
@@ -204,7 +219,8 @@ class TestNotionUrlFetch:
         assert data["success"] is True
         assert data["document"]["title"] == "Fetched Page"
         assert "Body from Notion" in data["document"]["content"]
-        assert "auto_analysis" in data
+        assert data["auto_analysis"]["started"] is True
+        assert data["auto_analysis"]["analysis_id"] == "analysis-notion-url"
 
 
 class TestNotionSaveApi:
