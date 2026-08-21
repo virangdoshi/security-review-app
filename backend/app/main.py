@@ -83,13 +83,28 @@ async def lifespan(app: FastAPI):
         logger.info("✅ Database initialized successfully")
 
         # Local-dev default admin (admin/admin) for frontend auto-login — skipped in prod.
+        bootstrap_admin_id = None
         try:
             from app.services import user_service
 
             with SessionLocal() as db:
-                user_service.ensure_dev_default_admin(db)
+                admin = user_service.ensure_dev_default_admin(db)
+                if admin is not None:
+                    bootstrap_admin_id = admin.id
         except Exception:
             logger.exception("Failed to ensure default admin user")
+
+        # Persist CONFLUENCE_*/NOTION_* into encrypted tables so startup indexing
+        # and Settings → Integrations see connected sources (UI rows win if present).
+        try:
+            from app.credentials_service import seed_env_knowledge_credentials
+
+            with SessionLocal() as db:
+                seed_stats = seed_env_knowledge_credentials(db, bootstrap_admin_id)
+            if seed_stats.get("seeded") or seed_stats.get("errors"):
+                logger.info("Env knowledge credential seed: %s", seed_stats)
+        except Exception:
+            logger.exception("Failed to seed knowledge credentials from environment")
 
         # Optional OpenTelemetry (no-op unless ENABLE_OTEL=true + packages installed)
         try:
@@ -335,7 +350,7 @@ async def log_requests(request: Request, call_next):
 # Import routers AFTER loading environment variables
 from app.routers import (analysis, auth, chat, confluence, documents, export,
                          jira, knowledge, knowledge_integrations, metrics,
-                         moderation, settings, user_management)
+                         moderation, notion, settings, user_management)
 from app.database import get_db
 from app.models import User
 from app.routers.auth import get_current_user
@@ -351,6 +366,7 @@ _API_ROUTERS = [
     (knowledge.router, "/knowledge", ["knowledge"]),
     (knowledge_integrations.router, "/integrations", ["integrations"]),
     (confluence.router, "/confluence", ["confluence"]),
+    (notion.router, "/notion", ["notion"]),
     (jira.router, "/jira", ["jira"]),
     (settings.router, "/settings", ["settings"]),
     (user_management.router, "/users", ["user-management"]),

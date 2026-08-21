@@ -467,7 +467,8 @@ class NotionIntegration(IntegrationsIntegration):
             # Clean up session if authentication failed
             if session:
                 await session.close()
-                sessi
+                session = None
+
     @log_performance("notion_search")
     async def search_documents(self, query: str, limit: int = 50) -> List[KnowledgeDocument]:
         """Search Notion pages with real block content and cursor pagination."""
@@ -514,9 +515,13 @@ class NotionIntegration(IntegrationsIntegration):
                         return None
                     parent = result.get("parent") or {}
                     parent_db = parent.get("database_id")
-                    if selected_databases and parent_db and parent_db not in selected_databases:
-                        # Also allow pages whose id is in selected_databases (rare)
-                        if result.get("id") not in selected_databases:
+                    if selected_databases:
+                        page_id = result.get("id")
+                        if parent_db:
+                            if parent_db not in selected_databases and page_id not in selected_databases:
+                                return None
+                        elif page_id not in selected_databases:
+                            # Scope is set: exclude non-database parents unless explicitly selected
                             return None
                     async with sem:
                         properties = result.get("properties", {})

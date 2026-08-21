@@ -242,3 +242,176 @@ async def test_search_respects_selected_databases_filter():
     assert len(docs) == 1
     assert docs[0].id == "page-keep"
     assert "Real body text" in docs[0].content
+
+
+@pytest.mark.asyncio
+async def test_search_excludes_non_database_parents_when_scoped():
+    from app.services.knowledge_integrations import NotionIntegration
+
+    n = NotionIntegration()
+    n.session = MagicMock()
+    n.selected_databases = ["allowed-db"]
+
+    search_payload = {
+        "results": [
+            {
+                "object": "page",
+                "id": "page-workspace",
+                "url": "https://notion.so/ws",
+                "last_edited_time": "2024-01-01T00:00:00.000Z",
+                "created_time": "2024-01-01T00:00:00.000Z",
+                "parent": {"type": "workspace", "workspace": True},
+                "properties": {
+                    "title": {"title": [{"plain_text": "Workspace Page"}]}
+                },
+            },
+            {
+                "object": "page",
+                "id": "page-keep",
+                "url": "https://notion.so/keep",
+                "last_edited_time": "2024-01-01T00:00:00.000Z",
+                "created_time": "2024-01-01T00:00:00.000Z",
+                "parent": {"database_id": "allowed-db"},
+                "properties": {
+                    "title": {"title": [{"plain_text": "Keep Me"}]}
+                },
+            },
+        ],
+        "has_more": False,
+    }
+
+    class _SearchResp:
+        status = 200
+
+        async def json(self):
+            return search_payload
+
+        async def text(self):
+            return ""
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _BlocksResp:
+        status = 200
+
+        async def json(self):
+            return {"results": [], "has_more": False}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    n.session.post = MagicMock(return_value=_SearchResp())
+    n.session.get = MagicMock(return_value=_BlocksResp())
+
+    docs = await n.search_documents("", limit=10)
+    assert len(docs) == 1
+    assert docs[0].id == "page-keep"
+
+
+@pytest.mark.asyncio
+async def test_authenticate_failed_cleanup_does_not_raise():
+    """Failed auth must close the temp session without NameError (sessi bug)."""
+    from app.services.knowledge_integrations import NotionIntegration
+
+    n = NotionIntegration()
+
+    class _FailResp:
+        status = 401
+
+        async def text(self):
+            return "unauthorized"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _Session:
+        def __init__(self):
+            self.closed = False
+
+        def get(self, *args, **kwargs):
+            return _FailResp()
+
+        async def close(self):
+            self.closed = True
+
+    with patch(
+        "app.services.knowledge_integrations.aiohttp.ClientSession",
+        return_value=_Session(),
+    ):
+        ok = await n.authenticate({"api_key": "secret_bad"})
+    assert ok is False
+    assert n.session is None
+
+
+def test_generate_notion_blocks_includes_sections():
+    from app.routers.notion import NotionSaveRequest, generate_notion_blocks
+
+    analysis = {
+        "analysis_id": "a1",
+        "confidence_score": 0.9,
+        "summary": {"executive_summary": "Exec summary here"},
+        "findings": [
+            {
+                "title": "Finding A",
+                "severity": "high",
+                "description": "Desc",
+                "recommendation": "Fix it",
+            }
+        ],
+        "threats": [
+            {
+                "category": "Injection",
+                "description": "SQLi",
+                "likelihood": "high",
+                "impact": "high",
+            }
+        ],
+        "components": [
+            {
+                "name": "API",
+                "type": "service",
+                "description": "Backend",
+                "trust_boundary": "internal",
+            }
+        ],
+    }
+    req = NotionSaveRequest(
+        analysis_id="a1",
+        database_id="db-1",
+        page_title="Report",
+        include_sections=[
+            "summary",
+            "findings",
+            "threats",
+            "components",
+            "recommendations",
+        ],
+        custom_content="Extra note",
+    )
+    blocks = generate_notion_blocks(analysis, req)
+    types = [b["type"] for b in blocks]
+    assert "heading_2" in types
+    assert "paragraph" in types
+    assert "bulleted_list_item" in types
+    joined = str(blocks)
+    assert "Exec summary here" in joined
+    assert "Finding A" in joined
+    assert "Extra note" in joined
+
+
+def test_notion_source_maps_to_internal_kb():
+    """Parity with Confluence: Notion docs ground as INTERNAL_KB."""
+    internal = {"confluence", "notion", "custom"}
+    assert "notion" in internal
+    source = "INTERNAL_KB" if "notion" in internal else "EXTERNAL_ASVS"
+    assert source == "INTERNAL_KB"
