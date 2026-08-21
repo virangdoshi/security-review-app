@@ -202,15 +202,24 @@ class LLMService:
             except Exception as e:
                 logger.error(f"Failed to initialize Gemini client: {e}")
         
-        # Ensure default_provider is one we actually have
-        if self.default_provider == "openai" and not self.openai_client:
-            self.default_provider = "gemini" if self.gemini_client else "anthropic" if self.anthropic_client else self.default_provider
-        elif self.default_provider == "anthropic" and not self.anthropic_client:
-            self.default_provider = "openai" if self.openai_client else "gemini" if self.gemini_client else self.default_provider
-        elif self.default_provider == "gemini" and not self.gemini_client:
-            self.default_provider = "openai" if self.openai_client else "anthropic" if self.anthropic_client else self.default_provider
+        # Do not remap default_provider across vendors — fail later if that client is missing.
         if not (self.openai_client or self.anthropic_client or self.gemini_client):
             logger.warning("No LLM provider available; add at least one API key")
+        elif self.default_provider == "openai" and not self.openai_client:
+            logger.warning(
+                "DEFAULT_LLM_PROVIDER=openai but OpenAI client is not configured; "
+                "requests will fail until an OpenAI key is added (no cross-provider fallback)"
+            )
+        elif self.default_provider == "anthropic" and not self.anthropic_client:
+            logger.warning(
+                "DEFAULT_LLM_PROVIDER=anthropic but Anthropic client is not configured; "
+                "requests will fail until an Anthropic key is added (no cross-provider fallback)"
+            )
+        elif self.default_provider == "gemini" and not self.gemini_client:
+            logger.warning(
+                "DEFAULT_LLM_PROVIDER=gemini but Gemini client is not configured; "
+                "requests will fail until a Gemini key is added (no cross-provider fallback)"
+            )
         
         # Initialize moderation service
         self.moderation_service = ModerationService(
@@ -339,20 +348,47 @@ class LLMService:
         except Exception as e:
             logger.error(f"Output moderation failed: {e}")
             return content
+
+    def _resolve_provider(self, provider: Optional[str]) -> str:
+        return (provider or self.default_provider or "openai").lower()
+
+    def _require_openai_for_provider(self, provider: str, operation: str) -> None:
+        """Fail closed: never silently run OpenAI when another provider was selected."""
+        if provider == "anthropic":
+            raise ValueError(
+                f"Anthropic provider is selected but Anthropic is not implemented for {operation}. "
+                "Switch the LLM provider to OpenAI or Gemini."
+            )
+        if provider == "gemini":
+            raise ValueError(
+                "Gemini provider is selected but Gemini client is not configured. "
+                "Add a Gemini API key or switch provider."
+            )
+        if provider not in ("openai", "gpt-5-mini"):
+            raise ValueError(
+                f"Unsupported LLM provider '{provider}' for {operation}. "
+                "Use openai, gemini, or gpt-5-mini."
+            )
+        if provider == "gpt-5-mini" and not self.openai_responses_client and not self.openai_client:
+            raise ValueError(
+                "OpenAI provider is selected but OpenAI client is not configured. "
+                "Add an OpenAI API key or switch provider."
+            )
+        if provider == "openai" and not self.openai_client:
+            raise ValueError(
+                "OpenAI provider is selected but OpenAI client is not configured. "
+                "Add an OpenAI API key or switch provider."
+            )
     
     async def extract_components(self, content: str, user_id: Optional[str] = None, provider: Optional[str] = None) -> List[Component]:
         """Extract system components using LLM"""
-        # Determine which provider to use
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         
         if provider == "gpt-5-mini" and self.openai_responses_client:
             return await self._extract_components_with_gpt5_mini(content, user_id)
         if provider == "gemini" and self.gemini_client:
             return await self._extract_components_with_gemini(content, user_id or "default")
-        if provider == "gemini" and not self.gemini_client:
-            raise ValueError("Gemini provider is selected but Gemini client is not configured. Add a Gemini API key or switch provider.")
-        if not self.openai_client:
-            raise ValueError("OpenAI provider is selected but OpenAI client is not configured. Add an OpenAI API key or switch provider.")
+        self._require_openai_for_provider(provider, "component extraction")
 
         logger.debug("Extracting components with OpenAI", {
             'content_length': len(content),
@@ -447,17 +483,13 @@ class LLMService:
     
     async def analyze_threats(self, components: List[Component], content: str, user_id: Optional[str] = None, provider: Optional[str] = None) -> List[Threat]:
         """Analyze threats using STRIDE framework with detailed analysis"""
-        # Determine which provider to use
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         
         if provider == "gpt-5-mini" and self.openai_responses_client:
             return await self._generate_threats_with_gpt5_mini(content, components, user_id)
         if provider == "gemini" and self.gemini_client:
             return await self._analyze_threats_with_gemini(components, content, user_id or "default")
-        if provider == "gemini" and not self.gemini_client:
-            raise ValueError("Gemini provider is selected but Gemini client is not configured. Add a Gemini API key or switch provider.")
-        if not self.openai_client:
-            raise ValueError("OpenAI provider is selected but OpenAI client is not configured. Add an OpenAI API key or switch provider.")
+        self._require_openai_for_provider(provider, "threat analysis")
 
         logger.debug("Analyzing threats with OpenAI", {
             'component_count': len(components),
@@ -515,8 +547,7 @@ class LLMService:
     
     async def analyze_security(self, components: List[Component], content: str, user_id: Optional[str] = None, context_chunks: Optional[List[Dict[str, Any]]] = None, provider: Optional[str] = None) -> Dict[str, Any]:
         """Analyze security requirements and generate findings with detailed analysis"""
-        # Determine which provider to use
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
 
         if provider == "openai" and not self.openai_client:
             raise ValueError("OpenAI client is not configured. Please add an OpenAI API key.")
@@ -527,7 +558,6 @@ class LLMService:
         elif provider == "gpt-5-mini" and not self.openai_responses_client:
             raise ValueError("GPT-5-mini is not configured. Please add an OpenAI API key.")
 
-        # Route to appropriate provider method - always skip document summary
         if provider == "gemini":
             return await self._analyze_security_with_gemini(
                 components, content, user_id, context_chunks, include_document_summary=False
@@ -539,6 +569,10 @@ class LLMService:
         if provider == "gpt-5-mini":
             return await self._analyze_security_with_gpt5_mini(
                 components, content, user_id, context_chunks, include_document_summary=False
+            )
+        if provider != "openai":
+            raise ValueError(
+                f"Unsupported LLM provider '{provider}'. Use openai, anthropic, gemini, or gpt-5-mini."
             )
         return await self._analyze_security_with_openai(
             components, content, user_id, context_chunks, include_document_summary=False
@@ -1261,31 +1295,22 @@ class LLMService:
         return None
 
     async def _analyze_security_with_anthropic(self, components: List[Component], content: str, user_id: Optional[str] = None, context_chunks: Optional[List[Dict[str, Any]]] = None, include_document_summary: bool = True) -> Dict[str, Any]:
-        """Analyze security using Anthropic Claude"""
-        # Fallback to OpenAI for now - can be implemented later
-        return await self._analyze_security_with_openai(components, content, user_id, context_chunks, include_document_summary)
+        """Analyze security using Anthropic Claude — not implemented; never fall back to OpenAI."""
+        raise NotImplementedError(
+            "Anthropic security analysis is not implemented. "
+            "Switch the LLM provider to OpenAI or Gemini (no cross-provider fallback)."
+        )
     
     async def analyze_gaps(self, components: List[Component], content: str, user_id: Optional[str] = None, provider: Optional[str] = None) -> Dict[str, List[str]]:
-        # Determine which provider to use
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         
         if provider == "gpt-5-mini" and self.openai_responses_client:
             return await self._analyze_gaps_with_gpt5_mini(components, content, user_id)
         if provider == "gemini" and self.gemini_client:
             return await self._analyze_gaps_with_gemini(components, content, user_id or "default")
-        if provider == "gemini" and not self.gemini_client:
-            raise ValueError("Gemini provider is selected but Gemini client is not configured. Add a Gemini API key or switch provider.")
+        self._require_openai_for_provider(provider, "gap analysis")
 
         try:
-            # Check if OpenAI client is available
-            if not self.openai_client:
-                logger.warning("OpenAI client not available, using fallback gap analysis")
-                return {
-                    "missing_information": ["OpenAI client not available"],
-                    "unclear_requirements": ["Unable to analyze without OpenAI"],
-                    "security_gaps": ["Gap analysis unavailable"]
-                }
-            
             # Apply input moderation
             moderated_content = await self._apply_moderation_if_enabled(
                 content=content,
@@ -1349,17 +1374,13 @@ class LLMService:
     
     async def generate_detailed_risk_analysis(self, finding_data: Dict[str, Any], components: List[Component], user_id: str = "default", provider: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Generate detailed risk analysis using LLM with comprehensive output"""
-        # Determine which provider to use
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         
         if provider == "gpt-5-mini" and self.openai_responses_client:
             return await self._generate_detailed_risk_analysis_with_gpt5_mini(finding_data, components, user_id)
         if provider == "gemini" and self.gemini_client:
             return await self._generate_detailed_risk_analysis_with_gemini(finding_data, components, user_id)
-        if provider == "gemini" and not self.gemini_client:
-            raise ValueError("Gemini provider is selected but Gemini client is not configured. Add a Gemini API key or switch provider.")
-        if not self.openai_client:
-            raise ValueError("OpenAI provider is selected but OpenAI client is not configured. Add an OpenAI API key or switch provider.")
+        self._require_openai_for_provider(provider, "detailed risk analysis")
 
         try:
             components_text = "\n".join([f"- {c.name} ({c.type}): {c.description}" for c in components])
@@ -1411,13 +1432,13 @@ class LLMService:
     
     async def generate_chat_response(self, message: str, analysis_context: Optional[dict] = None, chat_history: Optional[List[dict]] = None, provider: Optional[str] = None) -> str:
         """Generate a contextual response for chat about security analysis"""
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         if provider == "gemini" and self.gemini_client:
             return await self._generate_chat_response_with_gemini(message, analysis_context, chat_history)
-        if provider == "gemini" and not self.gemini_client:
-            return "Gemini provider is selected but Gemini client is not configured. Add a Gemini API key or switch provider."
-        if not self.openai_client:
-            return "OpenAI client not initialized"
+        try:
+            self._require_openai_for_provider(provider, "chat")
+        except ValueError as e:
+            return str(e)
         
         try:
             # Build comprehensive context from analysis data
@@ -1548,17 +1569,15 @@ class LLMService:
     
     async def generate_document_summary(self, document_content: str, document_title: str = "Document", provider: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Generate a comprehensive summary of document content using LLM"""
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         if provider == "gemini" and self.gemini_client:
             return await self._generate_document_summary_with_gemini(document_content, document_title)
-        if provider == "gemini" and not self.gemini_client:
-            logger.error("Gemini provider selected but Gemini client not configured")
+        try:
+            self._require_openai_for_provider(provider, "document summary")
+        except ValueError as e:
+            logger.error(str(e))
             return None
         try:
-            if not self.openai_client:
-                logger.error("OpenAI client not initialized")
-                return None
-            
             # Truncate content if too long (approximate token limit)
             max_content_length = 8000  # Leave room for prompt and response
             if len(document_content) > max_content_length:
@@ -1930,7 +1949,7 @@ class LLMService:
             - document_summary: Dict
             - analysis_metadata: Dict
         """
-        provider = provider or self.default_provider
+        provider = self._resolve_provider(provider)
         # Format context chunks if provided
         context_text = ""
         if context_chunks:
@@ -1952,11 +1971,8 @@ class LLMService:
                 raw_result = await self._perform_comprehensive_analysis_gemini_raw(
                     content, user_id, context_text, system_prompt, user_prompt
                 )
-            elif provider == "gemini" and not self.gemini_client:
-                raise ValueError("Gemini provider is selected but Gemini client is not configured. Add a Gemini API key or switch provider.")
             else:
-                if not self.openai_client:
-                    raise ValueError("OpenAI provider is selected but OpenAI client is not configured. Add an OpenAI API key or switch provider.")
+                self._require_openai_for_provider(provider, "comprehensive analysis")
                 logger.info(f"Making one-shot LLM request", {
                     'provider': provider,
                     'model': 'gpt-5.1',
