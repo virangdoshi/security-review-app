@@ -88,8 +88,14 @@ async def _live_search_user_integrations(
     query: str,
     limit: int,
     integration_filter: Optional[List[str]] = None,
+    *,
+    include_body: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Search connected Confluence/Notion live (not Pinecone-only)."""
+    """Search connected Confluence/Notion live (not Pinecone-only).
+
+    Set ``include_body=False`` for UI list/search so providers skip heavy
+    body expansion (Notion block crawl / Confluence storage expand).
+    """
     from app.credentials_service import UserIntegrationCredentialsService
 
     results: List[Dict[str, Any]] = []
@@ -109,12 +115,16 @@ async def _live_search_user_integrations(
                 integration = NotionIntegration()
                 if not await integration.authenticate(creds):
                     continue
-                docs = await integration.search_documents(query, limit)
+                docs = await integration.search_documents(
+                    query, limit, include_body=include_body
+                )
             elif itype == "confluence" or slug == "confluence":
                 integration = ConfluenceIntegration(creds.get("base_url", ""))
                 if not await integration.authenticate(creds):
                     continue
-                docs = await integration.search_documents(query, limit)
+                docs = await integration.search_documents(
+                    query, limit, include_body=include_body
+                )
             else:
                 continue
             for doc in docs:
@@ -323,9 +333,23 @@ async def get_document_suggestions(
     try:
         if not query or len(query) < 2:
             return {"suggestions": []}
-        live = await _live_search_user_integrations(
-            db, current_user.id, query, min(int(limit) if limit else 10, 20)
-        )
+        live_timeout = float(os.getenv("LIVE_SEARCH_TIMEOUT_SECONDS", "8"))
+        try:
+            live = await asyncio.wait_for(
+                _live_search_user_integrations(
+                    db,
+                    current_user.id,
+                    query,
+                    min(int(limit) if limit else 10, 20),
+                    include_body=False,
+                ),
+                timeout=live_timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"Document suggestions live search timed out after {live_timeout}s"
+            )
+            return {"suggestions": []}
         suggestions = [
             {
                 "id": r["id"],
@@ -351,13 +375,22 @@ async def search_documents(
     try:
         query = (request.query or "").strip()
         limit = min(int(request.limit or 20), 50)
-        live = await _live_search_user_integrations(
-            db,
-            current_user.id,
-            query,
-            limit,
-            integration_filter=request.integrations,
-        )
+        live_timeout = float(os.getenv("LIVE_SEARCH_TIMEOUT_SECONDS", "8"))
+        try:
+            live = await asyncio.wait_for(
+                _live_search_user_integrations(
+                    db,
+                    current_user.id,
+                    query,
+                    limit,
+                    integration_filter=request.integrations,
+                    include_body=False,
+                ),
+                timeout=live_timeout,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(f"Integration search timed out after {live_timeout}s")
+            return []
         return live[:limit]
     except Exception as e:
         error_msg = f"Integration search failed: {e}"
@@ -580,28 +613,67 @@ async def get_engineering_documents(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List/search engineering docs: live Confluence/Notion first, then Pinecone."""
+    """List/search engineering docs: SQL index, bounded live search, then Pinecone.
+
+    Must stay under the Next.js rewrite proxy budget (~30s) so the Documents UI
+    does not fail with a 500/Failed to fetch on page load.
+    """
     try:
         from app.credentials_service import UserIntegrationCredentialsService
         from app.services.vector_service import VectorService
 
         search_limit = min(int(limit) if limit else 20, 50)
         search_query = (query or "").strip()
+        live_timeout = float(os.getenv("LIVE_SEARCH_TIMEOUT_SECONDS", "8"))
 
-        # Primary: live provider search (works even before Pinecone index is warm)
         unique_results: List[Dict[str, Any]] = []
         seen_ids: set = set()
+
+        def _add(item: Dict[str, Any]) -> None:
+            doc_id = item.get("id", "")
+            if doc_id and doc_id not in seen_ids:
+                seen_ids.add(doc_id)
+                unique_results.append(item)
+
+        # Fast path: local SQL index (avoids waiting on Notion/Confluence body crawl)
         try:
-            live = await _live_search_user_integrations(
-                db, current_user.id, search_query, search_limit
+            q = db.query(DocumentIndexTable).filter(DocumentIndexTable.is_active == True)  # noqa: E712
+            if search_query:
+                like = f"%{search_query}%"
+                q = q.filter(DocumentIndexTable.title.ilike(like))
+            rows = (
+                q.order_by(DocumentIndexTable.last_updated.desc())
+                .limit(search_limit)
+                .all()
             )
-            for item in live:
-                doc_id = item.get("id", "")
-                if doc_id and doc_id not in seen_ids:
-                    seen_ids.add(doc_id)
-                    unique_results.append(item)
-        except Exception as live_err:
-            logger.warning(f"Live engineering-documents search failed: {live_err}")
+            for row in rows:
+                _add(_doc_index_row_to_result(row))
+        except Exception as sql_err:
+            logger.debug(f"DocumentIndexTable fast path skipped: {sql_err}")
+
+        # Live provider search (metadata-only) with hard timeout
+        if len(unique_results) < search_limit:
+            try:
+                live = await asyncio.wait_for(
+                    _live_search_user_integrations(
+                        db,
+                        current_user.id,
+                        search_query,
+                        search_limit,
+                        include_body=False,
+                    ),
+                    timeout=live_timeout,
+                )
+                for item in live:
+                    _add(item)
+                    if len(unique_results) >= search_limit:
+                        break
+            except asyncio.TimeoutError:
+                logger.warning(
+                    f"Live engineering-documents search timed out after {live_timeout}s"
+                )
+            except Exception as live_err:
+                logger.warning(f"Live engineering-documents search failed: {live_err}")
 
         # Secondary: Pinecone semantic hits (indexed corpus)
         vector_service = VectorService()
