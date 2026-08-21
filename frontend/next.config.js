@@ -34,7 +34,7 @@ const securityHeaders = [
       "img-src 'self' data: https:",
       "font-src 'self' data:",
       connectSrc,
-      "frame-src 'self' https://www.stackai.com https://stackai.com",
+      "frame-src 'self'",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
