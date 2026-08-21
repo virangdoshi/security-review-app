@@ -68,7 +68,18 @@ API:
 
 ## Indexing
 
-On startup (unless `SKIP_STARTUP_INDEXING`), connected Notion integrations are indexed up to `INTEGRATION_INDEX_DOC_LIMIT` pages into per-user Pinecone namespaces. Selected databases filter search results when configured.
+On startup (unless `SKIP_STARTUP_INDEXING`), connected Notion integrations are indexed up to `INTEGRATION_INDEX_DOC_LIMIT` pages into per-user Pinecone namespaces.
+
+When **selected databases** are configured (Settings → Configure databases → Save & reindex):
+
+- Pages are crawled with Notion `POST /v1/databases/{id}/query`.
+- Saving the selection triggers a background reindex.
+
+**Default (no databases selected):** index **all** databases shared with the integration (discovered via search), plus other shared pages. You do not need to pick databases for a full index.
+
+## Search (Integrations UI)
+
+`GET /api/integrations/engineering-documents` and document suggestions call **live** Notion/Confluence APIs first (so search works before Pinecone is warm), then merge optional Pinecone hits.
 
 ## Secrets rotation
 

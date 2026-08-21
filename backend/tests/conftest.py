@@ -14,6 +14,8 @@ if "SECRET_KEY" not in os.environ:
     os.environ["SECRET_KEY"] = "test_secret_key_32_characters_long_for_pytest"
 os.environ["TESTING"] = "true"
 os.environ["DISABLE_RATE_LIMIT"] = "true"
+# Avoid real Pinecone/Notion/Confluence indexing during TestClient lifespan
+os.environ["SKIP_STARTUP_INDEXING"] = "true"
 
 import pytest
 from app.database import Base, get_db
