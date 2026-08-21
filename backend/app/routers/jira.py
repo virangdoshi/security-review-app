@@ -14,30 +14,9 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _get_jira_credentials_with_fallback(db) -> Optional[Dict[str, Any]]:
-    jira_creds = IntegrationCredentialsService.get_credentials(db, "jira-main")
-    if jira_creds:
-        return jira_creds
-
-    # Fallback: reuse Confluence credentials if Jira credentials not configured
-    confluence_creds = IntegrationCredentialsService.get_credentials(db, "confluence-main")
-    if not confluence_creds:
-        return None
-
-    # Both Jira and Confluence use the same Atlassian account + API token.
-    # Try to infer Jira base_url from Confluence base_url.
-    base_url = confluence_creds.get("base_url")
-    username = confluence_creds.get("username")
-    api_token = confluence_creds.get("api_token")
-
-    if not all([base_url, username, api_token]):
-        return None
-
-    return {
-        "base_url": base_url,
-        "username": username,
-        "api_token": api_token,
-    }
+def _get_jira_credentials(db) -> Optional[Dict[str, Any]]:
+    """Return dedicated Jira credentials only (no Confluence credential reuse)."""
+    return IntegrationCredentialsService.get_credentials(db, "jira-main")
 
 class JiraTicketRequest(BaseModel):
     analysis_id: str
@@ -72,8 +51,8 @@ async def create_jira_tickets(
         if not analysis:
             raise HTTPException(status_code=404, detail="Analysis not found")
         
-        # Get Jira credentials (fallback to Confluence credentials)
-        jira_creds = _get_jira_credentials_with_fallback(db)
+        # Get Jira credentials (dedicated jira-main only; no Confluence reuse)
+        jira_creds = _get_jira_credentials(db)
         if not jira_creds:
             raise HTTPException(status_code=400, detail="Jira integration not configured")
         
@@ -129,8 +108,8 @@ async def get_available_jira_projects(
 ):
     """Get available Jira projects for ticket creation"""
     try:
-        # Get Jira credentials (fallback to Confluence credentials)
-        jira_creds = _get_jira_credentials_with_fallback(db)
+        # Get Jira credentials (dedicated jira-main only; no Confluence reuse)
+        jira_creds = _get_jira_credentials(db)
         if not jira_creds:
             raise HTTPException(status_code=400, detail="Jira integration not configured")
         
