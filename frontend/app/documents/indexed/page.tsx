@@ -32,6 +32,7 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   external_url: 'Web link',
   confluence: 'Confluence',
   confluence_page: 'Confluence',
+  notion: 'Notion',
   google_doc: 'Google Doc',
   indexed: 'Indexed',
   upload: 'Upload',
