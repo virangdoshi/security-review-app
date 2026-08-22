@@ -50,7 +50,7 @@ const helpCategories: HelpCategory[] = [
     icon: ShieldCheckIcon,
     items: [
       { title: 'Security analysis',     description: 'Threat modeling + findings',      action: '/documents' },
-      { title: 'AI assistant',          description: 'Embedded chat + full page',       action: '/managed-chat' },
+      { title: 'AI assistant',          description: 'In-app security chat',            action: '/managed-chat' },
       { title: 'Document search',       description: 'Search analyzed documents',       action: '/documents' },
       { title: 'Integration setup',     description: 'Confluence, Notion', action: '/integrations' },
       { title: 'Custom knowledge',      description: 'Add your own standards',          action: '/settings' },

@@ -110,25 +110,26 @@ The Security Design Review Assistant integrates with your company's internal int
 2. **Enter API Token**: Paste the secret token
 3. **Click "Connect"**
 
-### Advanced Notion Features
+### What the Notion adapter supports
 
-**Database Integration**:
-- Property extraction (select, multi-select, text, number)
-- Relation and rollup support
-- Filter and sort capabilities
+**Databases (scope)**:
+- List databases shared with the integration
+- Persist selected databases for search/index filtering
+- Extract tags from select / multi-select properties
+
+**Page content**:
+- Rich-text blocks (paragraphs, headings, lists, to-dos, code, quotes)
+- Recursive child block fetch (depth-limited)
+- Title extraction from common title property names
+
+**Not implemented** (ignore older docs that claimed these):
+- Relation / rollup properties
 - View-specific content
+- Embedded media / file downloads
+- Comments and discussion threads
+- Notion webhooks
 
-**Page Content**:
-- Block content parsing
-- Embedded media handling
-- Child page traversal
-- Comment and discussion extraction
-
-**Search Optimization**:
-- Property-based filtering
-- Content-based search
-- Tag and category matching
-- Date-based queries
+See also [NOTION_INTEGRATION_GUIDE.md](./NOTION_INTEGRATION_GUIDE.md) for URL import and Save to Notion.
 
 
 ## 🔍 Document Classification System

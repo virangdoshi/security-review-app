@@ -1,11 +1,11 @@
 # Expose all routers for easy importing
 from . import (analysis, auth, chat, confluence, documents, export, jira,
-               knowledge, knowledge_integrations, metrics, moderation, 
-               settings, user_management)
+               knowledge, knowledge_integrations, metrics, moderation,
+               notion, settings, user_management)
 
 __all__ = [
     "knowledge_integrations",
-    "knowledge", 
+    "knowledge",
     "analysis",
     "documents",
     "chat",
@@ -13,8 +13,9 @@ __all__ = [
     "export",
     "metrics",
     "confluence",
+    "notion",
     "jira",
     "settings",
     "moderation",
-    "user_management"
+    "user_management",
 ]

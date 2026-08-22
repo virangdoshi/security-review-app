@@ -969,7 +969,7 @@ class AnalysisService:
                     )
                     for doc in integration_docs:
                         context_chunks.append({
-                            'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'custom'] else 'EXTERNAL_ASVS',
+                            'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'notion', 'custom'] else 'EXTERNAL_ASVS',
                             'title': doc.title,
                             'url': doc.source_url,
                             'content': doc.content[:400],  # Limit content for token efficiency
@@ -1316,7 +1316,7 @@ class AnalysisService:
                     integration_docs = await self.integrations_manager.search_all(query, limit=5)
                     for doc in integration_docs:
                         context_chunks.append({
-                            'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'custom'] else 'EXTERNAL_ASVS',
+                            'source_type': 'INTERNAL_KB' if doc.source_type in ['confluence', 'notion', 'custom'] else 'EXTERNAL_ASVS',
                             'title': doc.title,
                             'url': doc.source_url,
                             'content': doc.content,

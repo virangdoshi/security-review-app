@@ -4,6 +4,7 @@ Fixed Credentials Service with proper database imports
 Resolves IntegrationCredentialsTable import error
 """
 
+import os
 import time
 import uuid
 import threading
@@ -827,3 +828,120 @@ def get_credentials_for_scoped_or_legacy_state(
         uid, slug = parsed
         return UserIntegrationCredentialsService.get_credentials(db, uid, slug)
     return IntegrationCredentialsService.get_credentials(db, state_integration_name)
+
+
+def _env_seed_enabled() -> bool:
+    """Gate env→DB credential seeding (local/dev by default; opt-in in prod)."""
+    from app.config import is_production_like
+
+    flag = os.getenv("SEED_ENV_INTEGRATION_CREDENTIALS", "").strip().lower()
+    if flag in ("0", "false", "no"):
+        return False
+    if flag in ("1", "true", "yes"):
+        return True
+    return not is_production_like()
+
+
+def _confluence_creds_from_env() -> Optional[Dict[str, Any]]:
+    base_url = (os.getenv("CONFLUENCE_URL") or "").strip()
+    username = (os.getenv("CONFLUENCE_USERNAME") or "").strip()
+    api_token = (os.getenv("CONFLUENCE_API_TOKEN") or "").strip()
+    if not (base_url and username and api_token):
+        return None
+    return {
+        "base_url": base_url.rstrip("/"),
+        "username": username,
+        "api_token": api_token,
+        "selected_spaces": [],
+    }
+
+
+def _notion_creds_from_env() -> Optional[Dict[str, Any]]:
+    api_key = (os.getenv("NOTION_API_KEY") or "").strip()
+    if not api_key:
+        return None
+    return {"api_key": api_key, "selected_databases": []}
+
+
+def seed_env_knowledge_credentials(
+    db: Session, user_id: Optional[str] = None
+) -> Dict[str, Any]:
+    """Persist CONFLUENCE_*/NOTION_* into encrypted credential tables when missing.
+
+    Prefer per-user ``user_integration_credentials`` (startup indexing + Settings UI).
+    If no ``user_id`` is available, fall back to legacy ``integration_credentials``
+    rows (``confluence-main`` / ``notion-main``) so indexing still has something to load.
+
+    Does not overwrite credentials already saved via the UI connect flow.
+    """
+    result: Dict[str, Any] = {"seeded": [], "skipped": [], "errors": []}
+    if not _env_seed_enabled():
+        result["skipped"].append("env_seed_disabled")
+        return result
+
+    candidates: List[Tuple[str, Optional[Dict[str, Any]]]] = [
+        ("confluence", _confluence_creds_from_env()),
+        ("notion", _notion_creds_from_env()),
+    ]
+
+    for slug, creds in candidates:
+        if not creds:
+            result["skipped"].append(f"{slug}_env_incomplete")
+            continue
+        try:
+            if user_id:
+                existing = UserIntegrationCredentialsService.get_credentials(
+                    db, user_id, slug
+                )
+                if existing:
+                    result["skipped"].append(f"{slug}_user_exists")
+                    continue
+                ok = UserIntegrationCredentialsService.store_credentials(
+                    db, user_id, slug, slug, creds
+                )
+                if not ok:
+                    result["errors"].append(f"{slug}_user_store_failed")
+                    continue
+                UserIntegrationCredentialsService.update_connection_status(
+                    db, user_id, slug, "connected"
+                )
+                result["seeded"].append(f"user:{slug}")
+                logger.info(
+                    "Seeded %s credentials from env into user_integration_credentials "
+                    "(user_id=%s)",
+                    slug,
+                    user_id,
+                )
+            else:
+                legacy_name = f"{slug}-main"
+                existing = IntegrationCredentialsService.get_credentials(db, legacy_name)
+                if existing:
+                    result["skipped"].append(f"{slug}_legacy_exists")
+                    continue
+                ok = IntegrationCredentialsService.store_credentials(
+                    db, legacy_name, slug, creds
+                )
+                if not ok:
+                    result["errors"].append(f"{slug}_legacy_store_failed")
+                    continue
+                row = (
+                    db.query(IntegrationCredentialsTable)
+                    .filter(IntegrationCredentialsTable.integration_name == legacy_name)
+                    .first()
+                )
+                if row:
+                    row.connection_status = "connected"
+                    row.last_tested = datetime.utcnow()
+                    db.commit()
+                result["seeded"].append(f"legacy:{slug}")
+                logger.info(
+                    "Seeded %s credentials from env into legacy integration_credentials "
+                    "(%s)",
+                    slug,
+                    legacy_name,
+                )
+        except Exception as e:
+            logger.exception("Failed seeding %s credentials from env: %s", slug, e)
+            result["errors"].append(f"{slug}:{e}")
+
+    return result

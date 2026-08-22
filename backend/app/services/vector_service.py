@@ -713,18 +713,20 @@ class VectorService:
             raise
 
     def _resolve_embedding_provider(self) -> Optional[str]:
-        """Resolve which embedding provider to use. Works with or without LLMService."""
+        """Resolve embedding provider from the configured LLM provider only (no cross-vendor fallback)."""
         if self.llm_service:
-            p = self.llm_service.default_provider
-            if p == "gemini" and os.getenv("GEMINI_API_KEY"):
-                return "gemini"
-            if p == "openai" and self.openai_client:
-                return "openai"
-        # Standalone (no llm_service or no match): try env-based order
-        if os.getenv("GEMINI_API_KEY"):
-            return "gemini"
-        if self.openai_client:
-            return "openai"
+            p = (self.llm_service.default_provider or "openai").lower()
+            if p == "gemini":
+                return "gemini" if os.getenv("GEMINI_API_KEY") else None
+            if p in ("openai", "gpt-5-mini"):
+                return "openai" if self.openai_client else None
+            # Anthropic and others have no embedding path here
+            return None
+        default = os.getenv("DEFAULT_LLM_PROVIDER", "openai").lower()
+        if default == "gemini":
+            return "gemini" if os.getenv("GEMINI_API_KEY") else None
+        if default in ("openai", "gpt-5-mini"):
+            return "openai" if self.openai_client else None
         return None
 
     async def create_embeddings(self, texts: List[str]) -> List[List[float]]:
@@ -735,7 +737,10 @@ class VectorService:
                 return await self._create_gemini_embeddings(texts)
             if provider == "openai":
                 return await self._create_openai_embeddings(texts)
-            logger.warning("No embedding service available (set GEMINI_API_KEY or OPENAI_API_KEY)")
+            logger.warning(
+                "No embedding service for the configured provider "
+                "(set matching GEMINI_API_KEY or OPENAI_API_KEY; no cross-provider fallback)"
+            )
             return []
         except Exception as e:
             logger.error(f"Error creating embeddings: {str(e)}", exc_info=True)
@@ -775,9 +780,7 @@ class VectorService:
             gemini_key = os.getenv("GEMINI_API_KEY")
             
             if not gemini_key:
-                logger.warning("Gemini API key not found, falling back to OpenAI")
-                if self.openai_client:
-                    return await self._create_openai_embeddings(texts)
+                logger.warning("Gemini API key not found for embeddings (no OpenAI fallback)")
                 return []
             
             # Initialize Gemini client
@@ -851,14 +854,9 @@ class VectorService:
             
         except Exception as e:
             logger.error(f"Error creating Gemini embeddings: {str(e)}")
-            # Fall back to OpenAI if available
-            if self.openai_client:
-                logger.info("Gemini embeddings failed, falling back to OpenAI")
-                return await self._create_openai_embeddings(texts)
-            else:
-                logger.warning("Gemini embeddings failed and OpenAI client not available")
-                return []
-
+            # Do not fall back to OpenAI — same-provider only
+            return []
+    
     async def upsert_documents(
         self,
         documents: List[Dict[str, Any]],
