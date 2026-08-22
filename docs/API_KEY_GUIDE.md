@@ -126,8 +126,8 @@ The system validates API keys before saving them:
 - **Performance**: Response times and token usage
 
 ### Key Rotation
-- **Multiple Keys**: Add multiple keys for redundancy
-- **Automatic Fallback**: System tries keys in order of last used
+- **Multiple Keys**: Add multiple keys per provider for redundancy
+- **Same-provider key selection**: The active key for the selected provider is used (no automatic hop to another vendor)
 - **Manual Rotation**: Delete and re-add keys as needed
 
 ### Budget Control
@@ -135,17 +135,18 @@ The system validates API keys before saving them:
 - **Rate Limits**: Track API rate limits
 - **Cost Alerts**: Set up notifications for usage thresholds
 
-## 🔐 Environment Key Fallback
+## 🔐 Environment Key Fallback (same provider only)
 
-If personal API keys are not configured or fail, the system automatically falls back to environment variables:
+If a personal API key is not configured for the **selected** provider, the system uses that provider's environment variable:
 
 ```python
-# Priority order:
-1. User's personal API key (if configured and valid)
-2. Environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY)
-3. Error state with appropriate messaging
+# Priority order (per provider — never switches OpenAI ↔ Gemini ↔ Anthropic):
+1. User's personal API key for the selected provider
+2. Matching env var (OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY)
+3. Error — configure that provider or switch provider in Settings
 ```
 
+OpenAI model retries (e.g. empty completion → `OPENAI_SECURITY_FALLBACK_MODEL`) stay on OpenAI.
 ## 🚨 Best Practices
 
 ### Key Security

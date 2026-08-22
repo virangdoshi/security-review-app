@@ -176,20 +176,28 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
   }
 
   const handleSearch = async () => {
-    if (!searchQuery.trim() && !securityRelevantOnly) return
-
     setIsSearching(true)
     try {
       const params = new URLSearchParams()
-      if (searchQuery.trim()) params.append('query', searchQuery)
-      if (selectedDocType) params.append('document_type', selectedDocType)
-      if (securityRelevantOnly) params.append('security_relevant_only', 'true')
+      if (searchQuery.trim()) params.append('query', searchQuery.trim())
       params.append('limit', '20')
 
       const response = await apiClient(`/api/integrations/engineering-documents?${params}`)
 
       const data = await response.json()
-      setSearchResults(data.results || [])
+      let results = data.results || []
+      if (selectedDocType) {
+        results = results.filter(
+          (r: { document_type?: string }) =>
+            (r.document_type || '').toLowerCase() === selectedDocType.toLowerCase()
+        )
+      }
+      if (securityRelevantOnly) {
+        results = results.filter(
+          (r: { security_relevance?: number }) => (r.security_relevance || 0) >= 5
+        )
+      }
+      setSearchResults(results)
     } catch (error) {
       console.error('Search failed:', error)
     } finally {
@@ -216,11 +224,15 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
         setShowSpaceConfigModal(false)
         setSelectedIntegrationForSpaces('')
         loadIntegrations()
+        alert(
+          'Scope saved. Reindex started in the background — search should refresh shortly.'
+        )
       } else {
         throw new Error('Failed to update space configuration')
       }
     } catch (error) {
       console.error('Failed to update space configuration:', error)
+      alert(error instanceof Error ? error.message : 'Failed to update scope')
     }
   }
 
@@ -508,18 +520,18 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
                           <h5 className="text-sm font-medium text-fg truncate">{result.title}</h5>
                           <span
                             className={`badge ${
-                              result.security_relevance >= 8
+                              (result.security_relevance || 0) >= 8
                                 ? 'badge-bad'
-                                : result.security_relevance >= 5
+                                : (result.security_relevance || 0) >= 5
                                 ? 'badge-warn'
                                 : 'badge-neutral'
                             }`}
                           >
-                            {result.document_type
+                            {(result.document_type || 'unknown')
                               .replace('_', ' ')
                               .replace(/\b\w/g, (l) => l.toUpperCase())}
                           </span>
-                          {result.security_relevance >= 7 && (
+                          {(result.security_relevance || 0) >= 7 && (
                             <span className="badge badge-accent">Security relevant</span>
                           )}
                         </div>
@@ -573,7 +585,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
                                   className="w-1.5 h-1.5 rounded-full"
                                   style={{
                                     backgroundColor:
-                                      i < result.security_relevance
+                                      i < (result.security_relevance || 0)
                                         ? 'rgb(var(--ok))'
                                         : 'rgb(var(--border))',
                                   }}
@@ -710,10 +722,7 @@ export default function KnowledgeIntegrations({ layout = 'full' }: KnowledgeInte
         >
           <ConfluenceSpaceSelector
             integrationName={selectedIntegrationForSpaces}
-            onSpaceSelected={() => {}}
-            onIndexSpace={(spaceKey: string) => {
-              handleSpaceConfigUpdate([spaceKey])
-            }}
+            onSaveSelection={handleSpaceConfigUpdate}
           />
 
           <div className="mt-4 flex justify-end">
