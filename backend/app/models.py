@@ -12,6 +12,7 @@ class DocumentType(str, Enum):
     EXTERNAL_URL = "external_url"
     TEXT = "text"
     CONFLUENCE = "confluence"
+    NOTION = "notion"
     DOCUMENT = "document"
 
 class Priority(str, Enum):

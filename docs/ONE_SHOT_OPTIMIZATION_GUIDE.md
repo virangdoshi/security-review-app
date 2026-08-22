@@ -112,9 +112,12 @@ Analysis responses now include optimization metadata:
 ## Configuration
 
 ### Environment Variables
-- `USE_OPTIMIZED_ANALYSIS`: No longer needed (always true)
-- `OPENAI_API_KEY`: Required for GPT-4o access
-- `ANTHROPIC_API_KEY`: Optional fallback
+- `OPENAI_API_KEY`: Required when `DEFAULT_LLM_PROVIDER=openai`
+- `GEMINI_API_KEY`: Required when `DEFAULT_LLM_PROVIDER=gemini`
+- `ANTHROPIC_API_KEY`: Reserved; Anthropic analysis is not implemented (no silent OpenAI fallback)
+- `OPENAI_SECURITY_FALLBACK_MODEL`: Same-provider OpenAI model retry only (default `gpt-4o`)
+
+There is **no** cross-provider fallback (OpenAI will not switch to Gemini, or vice versa).
 
 ### Service Initialization
 ```python

@@ -45,8 +45,14 @@ async def save_analysis_to_confluence(
         if not analysis:
             raise HTTPException(status_code=404, detail="Analysis not found")
         
-        # Get Confluence credentials
-        confluence_creds = IntegrationCredentialsService.get_credentials(db, "confluence-main")
+        # Prefer per-user credentials (Settings → Integrations); legacy global fallback.
+        confluence_creds = UserIntegrationCredentialsService.get_credentials(
+            db, current_user.id, "confluence"
+        )
+        if not confluence_creds:
+            confluence_creds = IntegrationCredentialsService.get_credentials(
+                db, "confluence-main"
+            )
         if not confluence_creds:
             raise HTTPException(status_code=400, detail="Confluence integration not configured")
         
