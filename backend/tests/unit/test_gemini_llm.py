@@ -182,15 +182,22 @@ class TestGeminiLLMService:
             
             mock_method.assert_called_once_with(components, "test content", None)
     
-    def test_gemini_feature_flag(self):
-        """Test that USE_GEMINI_DEFAULT feature flag works"""
-        with patch.dict('os.environ', {
-            'GEMINI_API_KEY': 'test-key',
-            'USE_GEMINI_DEFAULT': 'true'
-        }):
+    def test_default_provider_not_remapped_across_vendors(self):
+        """OpenAI default must not silently switch to Gemini/Anthropic when OpenAI key is missing."""
+        with patch.dict(
+            "os.environ",
+            {
+                "DEFAULT_LLM_PROVIDER": "openai",
+                "OPENAI_API_KEY": "",
+                "GEMINI_API_KEY": "test-gemini-key",
+            },
+            clear=False,
+        ):
             service = LLMService()
-            assert service.default_provider == "gemini"
-    
+            assert service.default_provider == "openai"
+            # Gemini may be configured, but we must not remap default_provider to it
+            assert service.default_provider != "gemini"
+
     def test_provider_specific_default_models(self):
         """Test that different providers get appropriate default models"""
         with patch.dict('os.environ', {'GEMINI_API_KEY': 'test-key'}):

@@ -14,7 +14,9 @@ export default function ReviewsPage() {
       description="Browse past security reviews and their findings."
     >
       <PreviousReviews
-        onAnalysisSelected={(analysis) => router.push(`/reviews/${analysis.analysis_id}`)}
+        onAnalysisSelected={(analysis) =>
+          router.push(`/managed-chat?analysis_id=${encodeURIComponent(analysis.analysis_id)}`)
+        }
       />
     </PageShell>
   )

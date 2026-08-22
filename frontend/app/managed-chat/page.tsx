@@ -1,9 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { ArrowTopRightOnSquareIcon, ChatBubbleLeftRightIcon } from '@heroicons/react/24/outline'
+import { Suspense, useEffect, useState } from 'react'
 import PageShell from '@/components/PageShell'
-import { STACK_AI_PROJECT_URL } from '@/components/StackAiEmbed'
+import SecurityAssistantChat from '@/components/SecurityAssistantChat'
 
 export default function ManagedChatPage() {
   const [mounted, setMounted] = useState(false)
@@ -14,36 +13,28 @@ export default function ManagedChatPage() {
     <PageShell
       crumbs={[{ label: 'Assistant' }]}
       title="AI assistant"
-      description="Primary security assistant (StackAI)."
+      description="Chat with the security assistant using your configured LLM provider."
     >
-      <div className="panel p-5">
-        <div className="flex items-start gap-3 mb-4">
-          <div
-            className="w-8 h-8 rounded-md flex items-center justify-center flex-shrink-0"
-            style={{ background: 'rgb(var(--accent) / 0.15)', color: 'rgb(var(--accent))' }}
-          >
-            <ChatBubbleLeftRightIcon className="w-4 h-4" />
-          </div>
-          <div className="space-y-2">
-            <p className="text-sm text-fg">
-              The AI assistant is the <strong>floating chat</strong> pinned to the{' '}
-              <strong>bottom-right</strong> of every page. Click it to open or collapse the StackAI
-              panel.
-            </p>
-            <p className="text-xs text-fg-muted">
-              If it doesn&apos;t appear or fails to load, open the same project in a new tab.
-            </p>
-          </div>
-        </div>
-        <a
-          href={STACK_AI_PROJECT_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-primary"
+      <div
+        className="flex items-start gap-3 rounded-md border border-[rgb(var(--warn)/0.35)] bg-[rgb(var(--warn)/0.1)] px-4 py-3"
+        role="status"
+        data-testid="chat-coming-soon"
+      >
+        <span className="badge badge-warn flex-shrink-0">Coming soon</span>
+        <p className="text-sm text-fg">
+          The in-app security assistant is under construction. You can preview the UI below; messaging
+          will be enabled when this feature ships.
+        </p>
+      </div>
+
+      <div className="pointer-events-none opacity-60 select-none" aria-disabled="true">
+        <Suspense
+          fallback={
+            <div className="panel p-5 text-sm text-fg-muted">Loading assistant…</div>
+          }
         >
-          Open in new tab
-          <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5" />
-        </a>
+          <SecurityAssistantChat />
+        </Suspense>
       </div>
     </PageShell>
   )

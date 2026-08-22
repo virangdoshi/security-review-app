@@ -2,7 +2,7 @@ export interface Document {
   id: string
   filename?: string
   title?: string
-  document_type: 'pdf' | 'markdown' | 'google_doc' | 'external_url' | 'indexed' | 'upload' | 'confluence' | 'document'
+  document_type: 'pdf' | 'markdown' | 'google_doc' | 'external_url' | 'indexed' | 'upload' | 'confluence' | 'notion' | 'document'
   content?: string
   file_path?: string
   uploaded_at?: string
