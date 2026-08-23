@@ -36,7 +36,9 @@ You can seed defaults without the UI (model must still be selected/saved for the
 LOCAL_LLM_BASE_URL=http://127.0.0.1:11434/v1
 LOCAL_LLM_MODEL=llama3.2:latest
 LOCAL_LLM_API_KEY=ollama
-LOCAL_LLM_TIMEOUT_SECONDS=300
+LOCAL_LLM_TIMEOUT_SECONDS=900
+# Optional: cap security-analysis completion tokens (default 8192)
+# LOCAL_LLM_SECURITY_MAX_TOKENS=8192
 DEFAULT_LLM_PROVIDER=local
 ```
 
@@ -45,5 +47,6 @@ Per-user Settings override these values.
 ## Notes
 
 - Chat Completions go to `{base_url}/chat/completions` with your selected model.
+- Hybrid security review can take many minutes on mid-size local models. Default HTTP timeout is **900s**; avoid restarting the API (`--reload`) mid-run or the job will die while the UI still shows “processing” and Ollama will unload once idle.
 - If the local server rejects `response_format=json_object`, the backend retries without it and still expects JSON in the reply for analysis tasks.
 - Knowledge-base embeddings do not run on the local model; configure an OpenAI or Gemini API key if you need RAG.
