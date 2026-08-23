@@ -116,6 +116,67 @@ async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
         })
 
 
+async def _fail_in_flight_analyses_after_restart():
+    """Mark any pending/processing analyses failed after process restart.
+
+    BackgroundTasks / asyncio tasks do not survive uvicorn --reload. Leaving
+    them as processing makes the UI hang while Ollama goes idle.
+    """
+    bg_logger = get_request_aware_logger(__name__ + ".restart_cleanup")
+    db = SessionLocal()
+    try:
+        from app.database import AnalysisTable
+
+        in_flight = (
+            db.query(AnalysisTable)
+            .filter(AnalysisTable.status.in_(["pending", "processing"]))
+            .all()
+        )
+        if not in_flight:
+            bg_logger.info("No in-flight analyses to clear after restart")
+            return
+
+        now = datetime.utcnow()
+        for analysis in in_flight:
+            analysis.status = "failed"
+            analysis.completed_at = now
+            analysis.findings = [
+                {
+                    "title": "Analysis Failed",
+                    "description": (
+                        "Analysis was interrupted when the API process restarted "
+                        "(e.g. uvicorn --reload). Re-run the review."
+                    ),
+                    "severity": "medium",
+                    "priority": "P2",
+                    "type": "process_restart",
+                    "timestamp": now.isoformat(),
+                }
+            ]
+            meta = (
+                analysis.analysis_metadata
+                if isinstance(analysis.analysis_metadata, dict)
+                else {}
+            )
+            meta["error_type"] = "process_restart"
+            meta["failed_at"] = now.isoformat()
+            analysis.analysis_metadata = meta
+
+        db.commit()
+        bg_logger.warning(
+            "Marked in-flight analyses failed after process restart",
+            {"count": len(in_flight), "ids": [a.id for a in in_flight[:20]]},
+        )
+    except Exception as e:
+        bg_logger.error(
+            "Failed to clear in-flight analyses after restart",
+            {"error": str(e), "error_type": type(e).__name__},
+        )
+        db.rollback()
+    finally:
+        db.close()
+
+
 async def _mark_stuck_analyses_as_failed():
     """Mark analyses that have been stuck too long as failed"""
     bg_logger = get_request_aware_logger(__name__ + ".stuck_analysis_monitor")
@@ -126,8 +187,9 @@ async def _mark_stuck_analyses_as_failed():
     try:
         from app.database import AnalysisTable
         
-        # Find analyses stuck in pending/processing for more than 10 minutes
-        cutoff_time = datetime.utcnow() - timedelta(minutes=10)
+        # Find analyses stuck in pending/processing for more than 20 minutes
+        # (local Ollama hybrid reviews commonly exceed 10 minutes).
+        cutoff_time = datetime.utcnow() - timedelta(minutes=20)
         
         stuck_analyses = db.query(AnalysisTable).filter(
             AnalysisTable.status.in_(["pending", "processing"]),

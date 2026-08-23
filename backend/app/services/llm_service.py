@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from openai import AsyncOpenAI
+import httpx
 
 try:
     import anthropic
@@ -183,7 +184,7 @@ class LLMService:
             self._gemini_key_source = None
         
         self.default_provider = _s.default_llm_provider or os.getenv("DEFAULT_LLM_PROVIDER", "openai")
-        self.default_model = os.getenv("DEFAULT_LLM_MODEL", "gpt-5.6-luna")
+        self.default_model = os.getenv("DEFAULT_LLM_MODEL", "gpt-5.4")
         
         # Initialize every provider for which we have a key (so UI/DB provider choice works)
         self.openai_client = None
@@ -196,10 +197,18 @@ class LLMService:
         
         if openai_key:
             try:
-                self.openai_client = AsyncOpenAI(api_key=openai_key)
+                # Long read timeout: security reviews with reasoning models can
+                # sit silent >60s before headers; the previous default caused
+                # RemoteProtocolError / "Connection error" mid-analysis.
+                openai_timeout = httpx.Timeout(600.0, connect=30.0)
+                self.openai_client = AsyncOpenAI(
+                    api_key=openai_key, timeout=openai_timeout
+                )
                 try:
                     from openai import OpenAI
-                    self.openai_responses_client = OpenAI(api_key=openai_key)
+                    self.openai_responses_client = OpenAI(
+                        api_key=openai_key, timeout=openai_timeout
+                    )
                 except Exception as e:
                     logger.debug(f"OpenAI Responses client skip: {e}")
                 logger.info("OpenAI client initialized")
@@ -795,7 +804,7 @@ class LLMService:
             provider_key = "local" if use_local else "openai"
             client, model_name, is_local, provider_label = self._openai_compat_runtime(
                 provider_key,
-                self.default_model or "gpt-5.6-luna",
+                self.default_model or "gpt-5.4",
             )
             if use_local:
                 model_name = self.local_model
@@ -819,7 +828,7 @@ class LLMService:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": moderated_content},
             ]
-            # Reasoning models (e.g. gpt-5.6-luna) spend completion tokens on
+            # Reasoning models spend completion tokens on
             # reasoning first; a low cap can yield finish_reason=length with
             # empty message.content. Budget generously, then fall back.
             max_completion_tokens = int(
@@ -828,17 +837,66 @@ class LLMService:
             # Local models: keep output bounded so generation finishes inside
             # LOCAL_LLM_TIMEOUT_SECONDS (16k tokens on a 14B model often exceeds 5–10 min).
             if is_local:
-                local_cap = int(os.getenv("LOCAL_LLM_SECURITY_MAX_TOKENS", "8192"))
+                local_cap = int(os.getenv("LOCAL_LLM_SECURITY_MAX_TOKENS", "4096"))
                 max_completion_tokens = min(max_completion_tokens, max(1024, local_cap))
+            else:
+                # Chat Completions + huge budgets (e.g. 64k) on preview reasoning
+                # models frequently disconnect mid-stream; keep a safer cap unless
+                # the operator explicitly raises the env var above this.
+                cloud_cap = int(
+                    os.getenv("OPENAI_SECURITY_CHAT_MAX_COMPLETION_TOKENS", "16384")
+                )
+                max_completion_tokens = min(max_completion_tokens, max(2048, cloud_cap))
 
-            response = await self._chat_completions_create(
-                client=client,
-                model=model_name,
-                messages=messages,
-                max_tokens=max_completion_tokens,
-                is_local=is_local,
-                json_object=True,
-            )
+            async def _run_security_completion(active_model: str):
+                return await self._chat_completions_create(
+                    client=client,
+                    model=active_model,
+                    messages=messages,
+                    max_tokens=max_completion_tokens,
+                    is_local=is_local,
+                    json_object=True,
+                )
+
+            try:
+                response = await _run_security_completion(model_name)
+            except Exception as first_err:
+                err_name = type(first_err).__name__
+                err_l = str(first_err).lower()
+                is_conn = (
+                    "connection" in err_l
+                    or "disconnect" in err_l
+                    or "timeout" in err_l
+                    or "remoteprotocol" in err_name.lower()
+                    or err_name
+                    in (
+                        "APIConnectionError",
+                        "APITimeoutError",
+                        "RemoteProtocolError",
+                        "ReadTimeout",
+                        "ConnectTimeout",
+                    )
+                )
+                fallback_model = os.getenv("OPENAI_SECURITY_FALLBACK_MODEL", "gpt-4o")
+                if (
+                    not is_local
+                    and is_conn
+                    and fallback_model
+                    and fallback_model != model_name
+                ):
+                    logger.warning(
+                        "Security analysis connection failure; retrying with fallback model",
+                        {
+                            "model": model_name,
+                            "fallback_model": fallback_model,
+                            "error": str(first_err),
+                            "error_type": err_name,
+                        },
+                    )
+                    model_name = fallback_model
+                    response = await _run_security_completion(model_name)
+                else:
+                    raise
 
             choice = response.choices[0] if response.choices else None
             raw = (choice.message.content if choice and choice.message else None) or ""
@@ -862,14 +920,7 @@ class LLMService:
                     },
                 )
                 if fallback_model and fallback_model != model_name:
-                    response = await self._chat_completions_create(
-                        client=client,
-                        model=fallback_model,
-                        messages=messages,
-                        max_tokens=max_completion_tokens,
-                        is_local=False,
-                        json_object=True,
-                    )
+                    response = await _run_security_completion(fallback_model)
                     choice = response.choices[0] if response.choices else None
                     raw = (choice.message.content if choice and choice.message else None) or ""
                     finish_reason = getattr(choice, "finish_reason", None) if choice else None
