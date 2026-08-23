@@ -139,6 +139,40 @@ class AutoAnalysisService:
                     )
                 )
 
+                # Mirror /analyze watchdog so auto-started reviews don't hang forever
+                # if the worker dies (reload) or the LLM never returns.
+                try:
+                    from app.config import get_settings
+                    from app.database import UserSettingsTable
+                    from app.routers.analysis import _monitor_analysis_timeout
+
+                    analysis_timeout = 900
+                    provider_row = (
+                        db_session.query(UserSettingsTable)
+                        .filter(
+                            UserSettingsTable.user_id == user_id,
+                            UserSettingsTable.setting_key == "llm_provider",
+                        )
+                        .first()
+                    )
+                    if (
+                        provider_row
+                        and (provider_row.setting_value or "").strip().lower()
+                        == "local"
+                    ):
+                        analysis_timeout = max(
+                            900,
+                            int(get_settings().local_llm_timeout_seconds or 900) + 120,
+                        )
+                    asyncio.create_task(
+                        _monitor_analysis_timeout(analysis_id, analysis_timeout)
+                    )
+                except Exception as mon_err:
+                    logger.warning(
+                        "Failed to schedule auto-analysis timeout monitor: %s",
+                        mon_err,
+                    )
+
                 logger.info(f"Background analysis scheduled for: {document_id}")
 
                 return {
