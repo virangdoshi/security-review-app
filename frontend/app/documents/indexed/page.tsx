@@ -53,7 +53,6 @@ function humanizeDocumentType(raw: string | undefined | null): string {
 }
 
 export default function IndexedDocumentsPage() {
-  const [mounted, setMounted] = useState(false)
   const [skip, setSkip] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -139,12 +138,9 @@ export default function IndexedDocumentsPage() {
     }
   }, [])
 
-  useEffect(() => setMounted(true), [])
   useEffect(() => {
-    if (mounted) load()
-  }, [mounted, load])
-
-  if (!mounted) return null
+    void load()
+  }, [load])
 
   const total = payload?.total ?? 0
   const hasPrev = skip > 0
@@ -152,7 +148,7 @@ export default function IndexedDocumentsPage() {
 
   return (
     <PageShell
-      crumbs={[{ label: 'Reviews' }, { label: 'Documents' }]}
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'Documents' }]}
       title="Documents"
       description={total > 0 ? `${total} indexed documents` : 'Uploads, integrations, and fetched content in the search index.'}
       actions={
