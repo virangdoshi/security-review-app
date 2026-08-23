@@ -128,8 +128,22 @@ def capture_raw_output(
     return raw_output_capture
 
 class LLMService:
-    def __init__(self, user_openai_key: Optional[str] = None, user_anthropic_key: Optional[str] = None, user_gemini_key: Optional[str] = None, moderation_policy: Optional[ModerationPolicy] = None):
+    def __init__(
+        self,
+        user_openai_key: Optional[str] = None,
+        user_anthropic_key: Optional[str] = None,
+        user_gemini_key: Optional[str] = None,
+        moderation_policy: Optional[ModerationPolicy] = None,
+        local_base_url: Optional[str] = None,
+        local_model: Optional[str] = None,
+        local_api_key: Optional[str] = None,
+    ):
         from app.config import get_settings
+        from app.services.local_llm import (
+            openai_compat_base_url,
+            resolve_local_llm_config,
+            validate_local_llm_base_url,
+        )
 
         _s = get_settings()
         # Check database first for OpenAI key
@@ -176,6 +190,9 @@ class LLMService:
         self.anthropic_client = None
         self.gemini_client = None
         self.openai_responses_client = None
+        self.local_client = None
+        self.local_model = None
+        self.local_base_url = None
         
         if openai_key:
             try:
@@ -201,10 +218,38 @@ class LLMService:
                 logger.info("Gemini client initialized")
             except Exception as e:
                 logger.error(f"Failed to initialize Gemini client: {e}")
+
+        local_cfg = resolve_local_llm_config(
+            user_base_url=local_base_url,
+            user_model=local_model,
+            user_api_key=local_api_key,
+        )
+        if local_cfg["configured"]:
+            try:
+                validated = validate_local_llm_base_url(local_cfg["base_url"])
+                self.local_base_url = validated
+                self.local_model = local_cfg["model"]
+                self.local_client = AsyncOpenAI(
+                    api_key=local_cfg["api_key"],
+                    base_url=openai_compat_base_url(validated),
+                    timeout=local_cfg["timeout_seconds"],
+                )
+                logger.info(
+                    "Local LLM client initialized",
+                    {"base_url": validated, "model": self.local_model},
+                )
+            except Exception as e:
+                logger.error(f"Failed to initialize local LLM client: {e}")
+                self.local_client = None
         
         # Do not remap default_provider across vendors — fail later if that client is missing.
-        if not (self.openai_client or self.anthropic_client or self.gemini_client):
-            logger.warning("No LLM provider available; add at least one API key")
+        if not (
+            self.openai_client
+            or self.anthropic_client
+            or self.gemini_client
+            or self.local_client
+        ):
+            logger.warning("No LLM provider available; add at least one API key or configure local LLM")
         elif self.default_provider == "openai" and not self.openai_client:
             logger.warning(
                 "DEFAULT_LLM_PROVIDER=openai but OpenAI client is not configured; "
@@ -219,6 +264,11 @@ class LLMService:
             logger.warning(
                 "DEFAULT_LLM_PROVIDER=gemini but Gemini client is not configured; "
                 "requests will fail until a Gemini key is added (no cross-provider fallback)"
+            )
+        elif self.default_provider == "local" and not self.local_client:
+            logger.warning(
+                "DEFAULT_LLM_PROVIDER=local but local LLM client is not configured; "
+                "set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL (or Settings)"
             )
         
         # Initialize moderation service
@@ -235,11 +285,51 @@ class LLMService:
             'anthropic_source': getattr(self, '_anthropic_key_source', None),
             'gemini_configured': bool(self.gemini_client),
             'gemini_source': getattr(self, '_gemini_key_source', None),
+            'local_configured': bool(self.local_client),
+            'local_model': self.local_model,
             'openai_responses_configured': bool(self.openai_responses_client),
             'default_provider': self.default_provider,
-            'using_user_keys': bool(self.openai_client or self.anthropic_client or self.gemini_client),
+            'using_user_keys': bool(
+                self.openai_client or self.anthropic_client or self.gemini_client or self.local_client
+            ),
             'moderation_enabled': bool(self.moderation_service)
         })
+
+    def configure_local(
+        self,
+        base_url: Optional[str] = None,
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+    ) -> None:
+        """(Re)configure the OpenAI-compatible local client from settings."""
+        from app.services.local_llm import (
+            openai_compat_base_url,
+            resolve_local_llm_config,
+            validate_local_llm_base_url,
+        )
+
+        local_cfg = resolve_local_llm_config(
+            user_base_url=base_url,
+            user_model=model,
+            user_api_key=api_key,
+        )
+        self.local_client = None
+        self.local_model = None
+        self.local_base_url = None
+        if not local_cfg["configured"]:
+            return
+        try:
+            validated = validate_local_llm_base_url(local_cfg["base_url"])
+            self.local_base_url = validated
+            self.local_model = local_cfg["model"]
+            self.local_client = AsyncOpenAI(
+                api_key=local_cfg["api_key"],
+                base_url=openai_compat_base_url(validated),
+                timeout=local_cfg["timeout_seconds"],
+            )
+        except Exception as e:
+            logger.error(f"Failed to configure local LLM client: {e}")
+            self.local_client = None
     
     def _get_openai_key_from_database(self) -> Optional[str]:
         """Get OpenAI API key from database"""
@@ -352,6 +442,68 @@ class LLMService:
     def _resolve_provider(self, provider: Optional[str]) -> str:
         return (provider or self.default_provider or "openai").lower()
 
+    def _openai_compat_runtime(
+        self, provider: str, default_cloud_model: str
+    ) -> tuple:
+        """
+        Return (client, model, is_local, provider_label) for OpenAI Chat Completions
+        or an OpenAI-compatible local harness.
+        """
+        if provider == "local":
+            if not self.local_client or not self.local_model:
+                raise ValueError(
+                    "Local LLM is selected but not configured. "
+                    "Set base URL and model in Settings."
+                )
+            return self.local_client, self.local_model, True, "local"
+        if not self.openai_client:
+            raise ValueError(
+                "OpenAI provider is selected but OpenAI client is not configured. "
+                "Add an OpenAI API key or switch provider."
+            )
+        return self.openai_client, default_cloud_model, False, "openai"
+
+    async def _chat_completions_create(
+        self,
+        *,
+        client,
+        model: str,
+        messages: List[Dict[str, str]],
+        max_tokens: int,
+        is_local: bool = False,
+        json_object: bool = False,
+        temperature: Optional[float] = None,
+    ):
+        """Chat Completions with local-friendly kwargs (max_tokens, optional json_object)."""
+        kwargs: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+        }
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        if is_local:
+            kwargs["max_tokens"] = max_tokens
+        else:
+            kwargs["max_completion_tokens"] = max_tokens
+
+        if json_object and not is_local:
+            kwargs["response_format"] = {"type": "json_object"}
+            return await client.chat.completions.create(**kwargs)
+
+        if json_object and is_local:
+            try:
+                return await client.chat.completions.create(
+                    **kwargs, response_format={"type": "json_object"}
+                )
+            except Exception as e:
+                logger.debug(
+                    "Local LLM rejected response_format=json_object; retrying without: %s",
+                    e,
+                )
+                return await client.chat.completions.create(**kwargs)
+
+        return await client.chat.completions.create(**kwargs)
+
     def _require_openai_for_provider(self, provider: str, operation: str) -> None:
         """Fail closed: never silently run OpenAI when another provider was selected."""
         if provider == "anthropic":
@@ -364,10 +516,17 @@ class LLMService:
                 "Gemini provider is selected but Gemini client is not configured. "
                 "Add a Gemini API key or switch provider."
             )
+        if provider == "local":
+            if not self.local_client or not self.local_model:
+                raise ValueError(
+                    "Local LLM is selected but not configured. "
+                    "Set base URL and model in Settings."
+                )
+            return
         if provider not in ("openai", "gpt-5-mini"):
             raise ValueError(
                 f"Unsupported LLM provider '{provider}' for {operation}. "
-                "Use openai, gemini, or gpt-5-mini."
+                "Use openai, gemini, local, or gpt-5-mini."
             )
         if provider == "gpt-5-mini" and not self.openai_responses_client and not self.openai_client:
             raise ValueError(
@@ -389,8 +548,11 @@ class LLMService:
         if provider == "gemini" and self.gemini_client:
             return await self._extract_components_with_gemini(content, user_id or "default")
         self._require_openai_for_provider(provider, "component extraction")
+        client, model_name, is_local, provider_label = self._openai_compat_runtime(
+            provider, "gpt-4o-mini"
+        )
 
-        logger.debug("Extracting components with OpenAI", {
+        logger.debug(f"Extracting components with {provider_label}", {
             'content_length': len(content),
             'content_preview': content[:200] + "..." if len(content) > 200 else content
         })
@@ -408,8 +570,8 @@ class LLMService:
 
             if trace_llm:
                 logger.info("LLM request: extract_components", {
-                    'provider': 'openai',
-                    'model': 'gpt-4o-mini',
+                    'provider': provider_label,
+                    'model': model_name,
                     'user_id': user_id,
                     'input_length': len(moderated_content)
                 })
@@ -421,14 +583,16 @@ class LLMService:
 
             transaction_id = str(uuid.uuid4())
             api_started = datetime.utcnow()
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-4o-mini",
+            response = await self._chat_completions_create(
+                client=client,
+                model=model_name,
                 messages=[
                     {"role": "system", "content": get_component_extraction_system_prompt()},
                     {"role": "user", "content": moderated_content},
                 ],
-                response_format={"type": "json_object"},
-                max_completion_tokens=4000
+                max_tokens=4000,
+                is_local=is_local,
+                json_object=True,
             )
             api_call_duration = int((datetime.utcnow() - api_started).total_seconds() * 1000)
             
@@ -440,15 +604,15 @@ class LLMService:
             raw_output_capture = capture_raw_output(
                 transaction_id=transaction_id,
                 operation='extract_components',
-                provider='openai',
-                model='gpt-4o-mini',
+                provider=provider_label,
+                model=model_name,
                 raw_response=raw_result,
                 usage=usage,
                 api_duration_ms=api_call_duration,
                 finish_reason=response.choices[0].finish_reason if response.choices and len(response.choices) > 0 else None
             )
             
-            logger.info(f"LLM component extraction response - Model: gpt-4o-mini, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM component extraction response - Model: {model_name}, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             
             if trace_llm_full:
                 logger.info(" LLM Full Response Content", {
@@ -467,7 +631,7 @@ class LLMService:
                 Component(**comp) for comp in result.get("components", [])
             ]
             
-            logger.info(f"Components extracted with OpenAI", {
+            logger.info(f"Components extracted with {provider_label}", {
                 'component_count': len(components),
                 'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown',
                 'raw_output_captured': True,
@@ -478,7 +642,7 @@ class LLMService:
             return components, raw_result
             
         except Exception as e:
-            logger.error(f"Failed to extract components with OpenAI: {e}")
+            logger.error(f"Failed to extract components with {provider_label}: {e}")
             raise
     
     async def analyze_threats(self, components: List[Component], content: str, user_id: Optional[str] = None, provider: Optional[str] = None) -> List[Threat]:
@@ -490,8 +654,11 @@ class LLMService:
         if provider == "gemini" and self.gemini_client:
             return await self._analyze_threats_with_gemini(components, content, user_id or "default")
         self._require_openai_for_provider(provider, "threat analysis")
+        client, model_name, is_local, provider_label = self._openai_compat_runtime(
+            provider, "gpt-5.1"
+        )
 
-        logger.debug("Analyzing threats with OpenAI", {
+        logger.debug(f"Analyzing threats with {provider_label}", {
             'component_count': len(components),
             'content_length': len(content)
         })
@@ -508,18 +675,20 @@ class LLMService:
             system_prompt = get_stride_threat_system_prompt()
             user_prompt = prepare_stride_threat_user_prompt(components_text, moderated_content, max_content_length=3000)
             
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-5.1",
+            response = await self._chat_completions_create(
+                client=client,
+                model=model_name,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                response_format={"type": "json_object"},
-                max_completion_tokens=6000
+                max_tokens=6000,
+                is_local=is_local,
+                json_object=True,
             )
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
-            logger.info(f"LLM STRIDE threat analysis response - Model: gpt-4o, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM STRIDE threat analysis response - Model: {model_name}, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw_result,
                 context="threat_analysis_result",
@@ -531,7 +700,7 @@ class LLMService:
                 Threat(**threat) for threat in result.get("threats", [])
             ]
             
-            logger.info(f"Threats analyzed with OpenAI", {
+            logger.info(f"Threats analyzed with {provider_label}", {
                 'threat_count': len(threats),
                 'tokens_used': response.usage.total_tokens if hasattr(response, 'usage') else 'unknown',
                 'raw_output_captured': True,
@@ -542,7 +711,7 @@ class LLMService:
             return threats, raw_result
             
         except Exception as e:
-            logger.error(f"Failed to analyze threats with OpenAI: {e}")
+            logger.error(f"Failed to analyze threats with {provider_label}: {e}")
             raise
     
     async def analyze_security(self, components: List[Component], content: str, user_id: Optional[str] = None, context_chunks: Optional[List[Dict[str, Any]]] = None, provider: Optional[str] = None) -> Dict[str, Any]:
@@ -557,6 +726,8 @@ class LLMService:
             raise ValueError("Gemini client is not configured. Please add a Google API key.")
         elif provider == "gpt-5-mini" and not self.openai_responses_client:
             raise ValueError("GPT-5-mini is not configured. Please add an OpenAI API key.")
+        elif provider == "local" and (not self.local_client or not self.local_model):
+            raise ValueError("Local LLM is not configured. Set base URL and model in Settings.")
 
         if provider == "gemini":
             return await self._analyze_security_with_gemini(
@@ -570,16 +741,25 @@ class LLMService:
             return await self._analyze_security_with_gpt5_mini(
                 components, content, user_id, context_chunks, include_document_summary=False
             )
-        if provider != "openai":
+        if provider not in ("openai", "local"):
             raise ValueError(
-                f"Unsupported LLM provider '{provider}'. Use openai, anthropic, gemini, or gpt-5-mini."
+                f"Unsupported LLM provider '{provider}'. Use openai, anthropic, gemini, local, or gpt-5-mini."
             )
         return await self._analyze_security_with_openai(
-            components, content, user_id, context_chunks, include_document_summary=False
+            components, content, user_id, context_chunks, include_document_summary=False,
+            use_local=(provider == "local"),
         )
     
-    async def _analyze_security_with_openai(self, components: List[Component], content: str, user_id: Optional[str] = None, context_chunks: Optional[List[Dict[str, Any]]] = None, include_document_summary: bool = True) -> Dict[str, Any]:
-        """Analyze security using OpenAI"""
+    async def _analyze_security_with_openai(
+        self,
+        components: List[Component],
+        content: str,
+        user_id: Optional[str] = None,
+        context_chunks: Optional[List[Dict[str, Any]]] = None,
+        include_document_summary: bool = True,
+        use_local: bool = False,
+    ) -> Dict[str, Any]:
+        """Analyze security using OpenAI or an OpenAI-compatible local LLM."""
         components_text = "\n".join([f"- {c.name} ({c.type}): {c.description}" for c in components])
         context_text = ""
         if context_chunks:
@@ -608,10 +788,18 @@ class LLMService:
             trace_llm = os.getenv("TRACE_LLM", "false").lower() == "true"
             trace_llm_context = os.getenv("TRACE_LLM_CONTEXT", "false").lower() == "true"
 
+            provider_key = "local" if use_local else "openai"
+            client, model_name, is_local, provider_label = self._openai_compat_runtime(
+                provider_key,
+                self.default_model or "gpt-5.6-luna",
+            )
+            if use_local:
+                model_name = self.local_model
+
             if trace_llm:
                 logger.info("LLM request: analyze_security", {
-                    'provider': 'openai',
-                    'model': 'gpt-4o',
+                    'provider': provider_label,
+                    'model': model_name,
                     'user_id': user_id,
                     'input_length': len(moderated_content),
                     'document_chars_in_prompt': len(content),
@@ -623,7 +811,6 @@ class LLMService:
                     'content': moderated_content[:1000]
                 })
 
-            model_name = self.default_model or "gpt-5.6-luna"
             messages = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": moderated_content},
@@ -634,11 +821,17 @@ class LLMService:
             max_completion_tokens = int(
                 os.getenv("OPENAI_SECURITY_MAX_COMPLETION_TOKENS", "64000")
             )
-            response = await self.openai_client.chat.completions.create(
+            # Local models rarely need / support such a huge budget
+            if is_local:
+                max_completion_tokens = min(max_completion_tokens, 16000)
+
+            response = await self._chat_completions_create(
+                client=client,
                 model=model_name,
                 messages=messages,
-                response_format={"type": "json_object"},
-                max_completion_tokens=max_completion_tokens,
+                max_tokens=max_completion_tokens,
+                is_local=is_local,
+                json_object=True,
             )
 
             choice = response.choices[0] if response.choices else None
@@ -650,7 +843,7 @@ class LLMService:
                 details = getattr(usage, "completion_tokens_details", None)
                 reasoning_tokens = getattr(details, "reasoning_tokens", None) if details else None
 
-            if not raw.strip():
+            if not raw.strip() and not is_local:
                 fallback_model = os.getenv("OPENAI_SECURITY_FALLBACK_MODEL", "gpt-4o")
                 logger.warning(
                     "Security analysis returned empty content; retrying with fallback model",
@@ -663,11 +856,13 @@ class LLMService:
                     },
                 )
                 if fallback_model and fallback_model != model_name:
-                    response = await self.openai_client.chat.completions.create(
+                    response = await self._chat_completions_create(
+                        client=client,
                         model=fallback_model,
                         messages=messages,
-                        response_format={"type": "json_object"},
-                        max_completion_tokens=max_completion_tokens,
+                        max_tokens=max_completion_tokens,
+                        is_local=False,
+                        json_object=True,
                     )
                     choice = response.choices[0] if response.choices else None
                     raw = (choice.message.content if choice and choice.message else None) or ""
@@ -1309,6 +1504,9 @@ class LLMService:
         if provider == "gemini" and self.gemini_client:
             return await self._analyze_gaps_with_gemini(components, content, user_id or "default")
         self._require_openai_for_provider(provider, "gap analysis")
+        client, model_name, is_local, provider_label = self._openai_compat_runtime(
+            provider, "gpt-4o-mini"
+        )
 
         try:
             # Apply input moderation
@@ -1321,27 +1519,20 @@ class LLMService:
             # Convert components to text format
             components_text = "\n".join([f"- {comp.name} ({comp.type}): {comp.description}" for comp in components])
 
-            # Check if OpenAI client is available
-            if not self.openai_client:
-                logger.warning("OpenAI client not available, skipping gap analysis")
-                return {
-                    "missing_information": [],
-                    "unclear_requirements": [],
-                    "security_gaps": []
-                }
-
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-4o-mini",
-                max_completion_tokens=2000,
+            response = await self._chat_completions_create(
+                client=client,
+                model=model_name,
                 messages=[
                     {"role": "system", "content": get_gap_analysis_system_prompt()},
                     {"role": "user", "content": prepare_gap_analysis_user_prompt(components_text, moderated_content, max_content_length=2000)},
                 ],
-                response_format={"type": "json_object"}
+                max_tokens=2000,
+                is_local=is_local,
+                json_object=True,
             )
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
-            logger.info(f"LLM gap analysis response - Model: gpt-4o-mini, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
+            logger.info(f"LLM gap analysis response - Model: {model_name}, Length: {len(raw_result)}, User: {user_id}, Preview: {raw_result[:200] + '...' if len(raw_result) > 200 else raw_result}")
             moderated_result = await self._apply_output_moderation_if_enabled(
                 content=raw_result,
                 context="gap_analysis_result",
@@ -1381,6 +1572,9 @@ class LLMService:
         if provider == "gemini" and self.gemini_client:
             return await self._generate_detailed_risk_analysis_with_gemini(finding_data, components, user_id)
         self._require_openai_for_provider(provider, "detailed risk analysis")
+        client, model_name, is_local, provider_label = self._openai_compat_runtime(
+            provider, "gpt-5.1"
+        )
 
         try:
             components_text = "\n".join([f"- {c.name} ({c.type}): {c.description}" for c in components])
@@ -1393,14 +1587,16 @@ class LLMService:
                 user_id=user_id
             )
 
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-5.1",
-                max_completion_tokens=8000,
+            response = await self._chat_completions_create(
+                client=client,
+                model=model_name,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": moderated_content}
                 ],
-                response_format={"type": "json_object"}
+                max_tokens=8000,
+                is_local=is_local,
+                json_object=True,
             )
             
             raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
@@ -1490,14 +1686,20 @@ class LLMService:
             
             system_prompt = get_chat_system_prompt()
             user_prompt = prepare_chat_user_prompt(full_context, message)
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-4o-mini",
+            client, model_name, is_local, _provider_label = self._openai_compat_runtime(
+                provider, "gpt-4o-mini"
+            )
+            response = await self._chat_completions_create(
+                client=client,
+                model=model_name,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                max_completion_tokens=1500,
-                temperature=0.7
+                max_tokens=1500,
+                is_local=is_local,
+                json_object=False,
+                temperature=0.7,
             )
             
             return response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
@@ -1585,13 +1787,19 @@ class LLMService:
             
             system_prompt = get_document_summary_system_prompt()
             user_prompt = prepare_document_summary_user_prompt(document_title, document_content)
-            response = await self.openai_client.chat.completions.create(
-                model="gpt-4o-mini",
+            client, model_name, is_local, _provider_label = self._openai_compat_runtime(
+                provider, "gpt-4o-mini"
+            )
+            response = await self._chat_completions_create(
+                client=client,
+                model=model_name,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                max_completion_tokens=2000
+                max_tokens=2000,
+                is_local=is_local,
+                json_object=False,
             )
             
             if response.choices and len(response.choices) > 0:
@@ -1973,9 +2181,12 @@ class LLMService:
                 )
             else:
                 self._require_openai_for_provider(provider, "comprehensive analysis")
+                client, model_name, is_local, provider_label = self._openai_compat_runtime(
+                    provider, "gpt-5.1"
+                )
                 logger.info(f"Making one-shot LLM request", {
-                    'provider': provider,
-                    'model': 'gpt-5.1',
+                    'provider': provider_label,
+                    'model': model_name,
                     'content_length': len(content),
                     'context_length': len(context_text),
                     'user_id': user_id
@@ -1987,15 +2198,17 @@ class LLMService:
                     'response_format': 'json_object',
                     'max_tokens': 8000
                 })
-                response = await self.openai_client.chat.completions.create(
-                    model="gpt-5.1",
+                response = await self._chat_completions_create(
+                    client=client,
+                    model=model_name,
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt}
                     ],
-                    response_format={"type": "json_object"},
-                    max_completion_tokens=8000,
-                    temperature=0.1
+                    max_tokens=8000,
+                    is_local=is_local,
+                    json_object=True,
+                    temperature=0.1,
                 )
                 raw_result = response.choices[0].message.content
             logger.info(f"One-shot LLM analysis completed", {

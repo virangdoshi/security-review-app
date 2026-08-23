@@ -9,7 +9,7 @@ export default function ReviewsPage() {
 
   return (
     <PageShell
-      crumbs={[{ label: 'Reviews' }, { label: 'History' }]}
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'History' }]}
       title="Review history"
       description="Browse past security reviews and their findings."
     >

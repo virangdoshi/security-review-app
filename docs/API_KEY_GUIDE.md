@@ -143,7 +143,8 @@ If a personal API key is not configured for the **selected** provider, the syste
 # Priority order (per provider — never switches OpenAI ↔ Gemini ↔ Anthropic):
 1. User's personal API key for the selected provider
 2. Matching env var (OPENAI_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY)
-3. Error — configure that provider or switch provider in Settings
+3. For **local / Ollama**, configure base URL and model in Settings (see [LOCAL_LLM_GUIDE.md](LOCAL_LLM_GUIDE.md)); no cloud API key required
+4. Error — configure that provider or switch provider in Settings
 ```
 
 OpenAI model retries (e.g. empty completion → `OPENAI_SECURITY_FALLBACK_MODEL`) stay on OpenAI.

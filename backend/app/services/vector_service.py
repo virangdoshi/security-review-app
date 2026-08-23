@@ -720,6 +720,13 @@ class VectorService:
                 return "gemini" if os.getenv("GEMINI_API_KEY") else None
             if p in ("openai", "gpt-5-mini"):
                 return "openai" if self.openai_client else None
+            if p == "local":
+                # Local chat models have no embedding path; keep cloud embeddings if keys exist
+                if self.openai_client or os.getenv("OPENAI_API_KEY"):
+                    return "openai"
+                if os.getenv("GEMINI_API_KEY"):
+                    return "gemini"
+                return None
             # Anthropic and others have no embedding path here
             return None
         default = os.getenv("DEFAULT_LLM_PROVIDER", "openai").lower()
@@ -727,6 +734,12 @@ class VectorService:
             return "gemini" if os.getenv("GEMINI_API_KEY") else None
         if default in ("openai", "gpt-5-mini"):
             return "openai" if self.openai_client else None
+        if default == "local":
+            if self.openai_client or os.getenv("OPENAI_API_KEY"):
+                return "openai"
+            if os.getenv("GEMINI_API_KEY"):
+                return "gemini"
+            return None
         return None
 
     async def create_embeddings(self, texts: List[str]) -> List[List[float]]:

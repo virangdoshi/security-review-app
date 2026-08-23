@@ -127,7 +127,7 @@ function titleFor(activeItem: string | undefined): { section: string; page: stri
     case 'dashboard':
       return { section: 'Overview', page: 'Dashboard' }
     case 'analysis':
-      return { section: 'Reviews', page: 'Analysis' }
+      return { section: 'Reviews', page: 'New review' }
     case 'documents-list':
       return { section: 'Reviews', page: 'Documents' }
     case 'upload':

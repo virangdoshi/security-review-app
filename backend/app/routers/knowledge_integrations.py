@@ -872,9 +872,16 @@ async def fetch_document_by_url(
         if not parsed_url.scheme or not parsed_url.netloc:
             raise HTTPException(status_code=400, detail="Invalid URL format")
 
-        # Notion URL handling (parity with Confluence fetch)
+        # Notion URL handling (parity with Confluence fetch).
+        # Covers notion.so, notion.site, and app.notion.com / www.notion.com share links.
         host = parsed_url.netloc.lower()
-        if "notion.so" in host or "notion.site" in host:
+        is_notion_url = (
+            "notion.so" in host
+            or "notion.site" in host
+            or host == "notion.com"
+            or host.endswith(".notion.com")
+        )
+        if is_notion_url:
             from app.credentials_service import UserIntegrationCredentialsService
 
             page_id = None
