@@ -56,7 +56,7 @@ const navSections: NavSection[] = [
     id: 'knowledge',
     label: 'Knowledge',
     items: [
-      { id: 'search', label: 'Search', href: '/search', icon: MagnifyingGlassIcon },
+      { id: 'search', label: 'Search', href: '/documents?mode=search', icon: MagnifyingGlassIcon },
       { id: 'integrations', label: 'Integrations', href: '/integrations', icon: LinkIcon, dotClass: 'sev-dot-ok' },
     ],
   },
