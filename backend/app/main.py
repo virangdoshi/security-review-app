@@ -130,6 +130,15 @@ async def lifespan(app: FastAPI):
                 "🔄 Startup indexing running in background — API ready (set SKIP_STARTUP_INDEXING=true to skip entirely)"
             )
 
+        # uvicorn --reload kills in-flight background analyses; clear zombies so UI
+        # does not sit at "processing" forever after a restart.
+        try:
+            from app.routers.analysis import _fail_in_flight_analyses_after_restart
+
+            await _fail_in_flight_analyses_after_restart()
+        except Exception:
+            logger.exception("In-flight analysis cleanup on startup failed (continuing)")
+
         logger.info("🌐 Application ready to serve requests")
         
     except Exception as e:

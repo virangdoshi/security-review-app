@@ -216,7 +216,7 @@ async def get_llm_providers_status(
                 "name": "OpenAI",
                 "available": True,
                 "status": "Connected",
-                "model": "gpt-4o",
+                "model": getattr(llm_service, "default_model", None) or "gpt-5.4",
                 "error": None
             })
         else:
