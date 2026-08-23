@@ -37,8 +37,8 @@ LOCAL_LLM_BASE_URL=http://127.0.0.1:11434/v1
 LOCAL_LLM_MODEL=llama3.2:latest
 LOCAL_LLM_API_KEY=ollama
 LOCAL_LLM_TIMEOUT_SECONDS=900
-# Optional: cap security-analysis completion tokens (default 8192)
-# LOCAL_LLM_SECURITY_MAX_TOKENS=8192
+# Optional: cap security-analysis completion tokens (default 4096)
+# LOCAL_LLM_SECURITY_MAX_TOKENS=4096
 DEFAULT_LLM_PROVIDER=local
 ```
 
