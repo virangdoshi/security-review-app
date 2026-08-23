@@ -30,6 +30,7 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | [THREAT_MODELING_GUIDE.md](THREAT_MODELING_GUIDE.md) | Threat modeling frameworks |
 | [ONE_SHOT_OPTIMIZATION_GUIDE.md](ONE_SHOT_OPTIMIZATION_GUIDE.md) | One-shot analysis mode |
 | [GEMINI_CONFIGURATION_GUIDE.md](GEMINI_CONFIGURATION_GUIDE.md) | Gemini provider setup |
+| [LOCAL_LLM_GUIDE.md](LOCAL_LLM_GUIDE.md) | Local / Ollama OpenAI-compatible provider |
 | [GEMINI_SECURITY_REVIEW_OVERVIEW.md](GEMINI_SECURITY_REVIEW_OVERVIEW.md) | Hybrid / Gemini runtime path |
 
 ## Integrations and knowledge

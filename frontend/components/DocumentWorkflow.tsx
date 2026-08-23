@@ -6,6 +6,7 @@ import { useDropzone } from 'react-dropzone'
 import {
   CloudArrowUpIcon,
   MagnifyingGlassIcon,
+  LinkIcon,
   ArrowRightIcon,
   ArrowLeftIcon,
 } from '@heroicons/react/24/outline'
@@ -25,6 +26,129 @@ interface DocumentWorkflowProps {
 
 type FlowMode = 'upload' | 'search' | 'fetch' | 'idle'
 
+type RecentDoc = {
+  id: string
+  title: string
+  content?: string
+  source_type?: string
+  source_url?: string
+  last_modified?: string
+  tags?: string[]
+  metadata?: Record<string, unknown>
+}
+
+const LAST5_KEY = 'last5_integrations'
+
+function readLast5(): RecentDoc[] {
+  try {
+    const raw = localStorage.getItem(LAST5_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeLast5(docs: RecentDoc[]) {
+  try {
+    localStorage.setItem(LAST5_KEY, JSON.stringify(docs.slice(0, 5)))
+  } catch {
+    /* ignore */
+  }
+}
+
+async function hydrateKnowledgeDoc(doc: RecentDoc): Promise<RecentDoc> {
+  const source = (doc.source_type || '').toLowerCase()
+  let url = (doc.source_url || '').trim()
+
+  if (source.includes('notion') && doc.id) {
+    const raw = String(doc.id).replace(/-/g, '')
+    if (/^[0-9a-fA-F]{32}$/.test(raw)) {
+      url = `https://www.notion.so/${raw}`
+    }
+  }
+
+  const needsFullFetch =
+    Boolean(url) &&
+    (source.includes('notion') ||
+      source.includes('confluence') ||
+      !(doc.content || '').trim())
+
+  if (!needsFullFetch) {
+    const body = doc.content || ''
+    if (!body.trim()) {
+      throw new Error(
+        'This document has no content loaded and no source URL to fetch. Paste its URL, or reindex the integration.'
+      )
+    }
+    return { ...doc, content: body }
+  }
+
+  const response = await apiClient('/api/integrations/fetch-document-by-url', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  })
+  if (!response.ok) {
+    const fallback = (doc.content || '').trim()
+    if (fallback) return { ...doc, content: doc.content || '' }
+    let detail = `Failed to load full document: ${response.status}`
+    try {
+      const errBody = await response.json()
+      const fromDetail =
+        typeof errBody?.detail === 'string'
+          ? errBody.detail
+          : typeof errBody?.error?.message === 'string'
+            ? errBody.error.message
+            : null
+      if (fromDetail?.trim()) detail = fromDetail
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail)
+  }
+
+  const data = await response.json()
+  const full = data.document
+  if (!full?.content) {
+    const fallback = (doc.content || '').trim()
+    if (fallback) return { ...doc, content: doc.content || '' }
+    throw new Error('Document fetch succeeded but returned empty content.')
+  }
+
+  return {
+    ...doc,
+    id: full.id || doc.id,
+    title: full.title || doc.title,
+    content: full.content,
+    source_type: full.source_type || doc.source_type,
+    source_url: full.source_url || url || doc.source_url,
+    last_modified: full.last_modified || doc.last_modified,
+    tags: full.tags || doc.tags,
+    metadata: full.metadata || doc.metadata,
+  }
+}
+
+function toDocument(full: RecentDoc, auto_analysis?: Document['auto_analysis']): Document {
+  const body = full.content || ''
+  return {
+    id: full.id,
+    filename: full.title,
+    document_type: 'markdown',
+    uploaded_at: full.last_modified || new Date().toISOString(),
+    size_bytes: body.length,
+    status: 'uploaded',
+    content: body,
+    auto_analysis,
+    metadata: {
+      source_url: full.source_url,
+      source_type: full.source_type,
+      tags: full.tags,
+      title: full.title,
+    },
+  }
+}
+
 export default function DocumentWorkflow({
   onDocumentReady,
   onAnalysisStarted,
@@ -36,14 +160,33 @@ export default function DocumentWorkflow({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<Document[]>([])
+  const [searchResults, setSearchResults] = useState<RecentDoc[]>([])
   const [urlInput, setUrlInput] = useState('')
+  const [last5, setLast5] = useState<RecentDoc[]>([])
 
   useEffect(() => {
     if (inlineMode && initialMode !== 'idle') {
       setMode(initialMode)
     }
   }, [inlineMode, initialMode])
+
+  useEffect(() => {
+    setLast5(readLast5())
+  }, [])
+
+  const upsertLast5 = (doc: RecentDoc) => {
+    const next = [doc, ...readLast5().filter((d) => d.id !== doc.id)].slice(0, 5)
+    writeLast5(next)
+    setLast5(next)
+  }
+
+  const finishWithDoc = useCallback(
+    (document: Document, recent?: RecentDoc) => {
+      if (recent) upsertLast5(recent)
+      onDocumentReady(document)
+    },
+    [onDocumentReady]
+  )
 
   const handleUpload = useCallback(
     async (acceptedFiles: File[]) => {
@@ -75,14 +218,20 @@ export default function DocumentWorkflow({
         }
 
         const document: Document = await response.json()
-        onDocumentReady(document)
+        finishWithDoc(document, {
+          id: document.id,
+          title: document.filename || document.title || file.name,
+          content: document.content,
+          source_type: 'upload',
+          last_modified: document.uploaded_at,
+        })
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Upload failed')
       } finally {
         setLoading(false)
       }
     },
-    [onDocumentReady]
+    [finishWithDoc]
   )
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -110,33 +259,38 @@ export default function DocumentWorkflow({
 
       if (response.ok) {
         const data = await response.json()
-        const documents: Document[] = (data.results || []).map((doc: any) => ({
+        const documents: RecentDoc[] = (data.results || []).map((doc: any) => ({
           id: doc.id,
-          filename: doc.title || 'Unknown Document',
-          document_type: doc.document_type || 'document',
+          title: doc.title || 'Unknown Document',
           content: doc.content || '',
-          uploaded_at: doc.last_modified || new Date().toISOString(),
-          size_bytes: doc.content?.length || 0,
-          status: 'processed',
-          metadata: {
-            source_url: doc.source_url,
-            source_type: doc.source_type,
-            title: doc.title,
-          },
+          source_type: doc.source_type || doc.document_type,
+          source_url: doc.source_url,
+          last_modified: doc.last_modified,
+          tags: doc.tags,
+          metadata: doc.metadata,
         }))
         setSearchResults(documents)
       } else {
         setError('Search failed. Please try again.')
       }
-    } catch (err) {
+    } catch {
       setError('Network error. Please try again.')
     } finally {
       setLoading(false)
     }
   }
 
-  const handleDocumentSelect = (document: Document) => {
-    onDocumentReady(document)
+  const handleKnowledgeSelect = async (doc: RecentDoc) => {
+    setLoading(true)
+    setError(null)
+    try {
+      const full = await hydrateKnowledgeDoc(doc)
+      finishWithDoc(toDocument(full), full)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load document')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleFetchFromUrl = async () => {
@@ -159,20 +313,27 @@ export default function DocumentWorkflow({
       }
 
       const data = await response.json()
-      if (data.document) {
-        const document: Document = {
-          ...data.document,
-          auto_analysis: data.auto_analysis ?? data.document.auto_analysis,
-        }
-
-        if (data.auto_analysis && data.auto_analysis.started && onAnalysisStarted) {
-          onAnalysisStarted(data.auto_analysis)
-        }
-
-        onDocumentReady(document)
-      } else {
+      if (!data.document) {
         throw new Error('Invalid response from server')
       }
+
+      const document: Document = {
+        ...data.document,
+        auto_analysis: data.auto_analysis ?? data.document.auto_analysis,
+      }
+
+      if (data.auto_analysis?.started && onAnalysisStarted) {
+        onAnalysisStarted(data.auto_analysis)
+      }
+
+      finishWithDoc(document, {
+        id: document.id,
+        title: document.title || document.filename || 'Fetched document',
+        content: document.content,
+        source_type: document.metadata?.source_type || document.document_type,
+        source_url: document.source_url || document.metadata?.source_url,
+        last_modified: document.uploaded_at || document.last_modified,
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fetch failed')
     } finally {
@@ -229,35 +390,61 @@ export default function DocumentWorkflow({
         <div className="mb-5">
           <h2 className="text-sm font-semibold text-fg">Start a security review</h2>
           <p className="text-xs text-fg-muted mt-0.5">
-            Pick how you want to provide a document. Analysis starts automatically once the document
-            is ready.
+            Upload a file, search the knowledge base, or paste a document link.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <Option
             icon={CloudArrowUpIcon}
-            title="Upload document"
-            description="Upload a PDF or Markdown file from your machine."
+            title="Upload"
+            description="PDF or Markdown from your machine."
             onClick={() =>
               inlineMode ? setMode('upload') : router.push('/documents?mode=upload')
             }
           />
           <Option
             icon={MagnifyingGlassIcon}
-            title="Search documents"
-            description="Find an existing document in your indexed library."
+            title="Search KB"
+            description="Find a document in your integrated knowledge bases."
             onClick={() =>
               inlineMode ? setMode('search') : router.push('/documents?mode=search')
             }
           />
           <Option
-            icon={ArrowRightIcon}
-            title="Fetch from URL"
-            description="Import a document from a Confluence, GDocs, or web URL."
+            icon={LinkIcon}
+            title="Doc link"
+            description="Paste a Confluence, Notion, GDocs, or web URL."
             onClick={() => (inlineMode ? setMode('fetch') : router.push('/documents?mode=fetch'))}
           />
         </div>
+
+        {last5.length > 0 && (
+          <div className="mt-6">
+            <div className="nav-section-label mb-2">Recent</div>
+            <div className="flex flex-wrap gap-1.5">
+              {last5.map((doc) => (
+                <button
+                  key={doc.id}
+                  onClick={() => void handleKnowledgeSelect(doc)}
+                  disabled={loading}
+                  className="text-2xs px-2 py-1 rounded border border-border bg-panel hover:bg-panel-2 hover:border-border-strong text-fg-muted hover:text-fg transition-colors truncate max-w-[220px] disabled:opacity-50"
+                  title={doc.title}
+                >
+                  {doc.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {loading && (
+          <div className="flex items-center justify-center gap-2 py-4 text-xs text-fg-muted">
+            <div className="w-3.5 h-3.5 rounded-full border-2 border-border border-t-accent animate-spin" />
+            Preparing document…
+          </div>
+        )}
+        <ErrorBanner />
       </div>
     )
   }
@@ -273,8 +460,8 @@ export default function DocumentWorkflow({
             isDragActive
               ? 'border-accent bg-[rgb(var(--accent)/0.08)]'
               : loading
-              ? 'border-border bg-panel-2 cursor-not-allowed'
-              : 'border-border bg-panel hover:border-border-strong'
+                ? 'border-border bg-panel-2 cursor-not-allowed'
+                : 'border-border bg-panel hover:border-border-strong'
           }`}
         >
           <input {...getInputProps()} />
@@ -309,6 +496,13 @@ export default function DocumentWorkflow({
       <div className="p-5">
         <BackButton />
 
+        <div className="mb-4">
+          <h2 className="text-sm font-semibold text-fg">Search knowledge base</h2>
+          <p className="text-xs text-fg-muted mt-0.5">
+            Search integrated engineering documents, then pick one to analyze.
+          </p>
+        </div>
+
         <div className="relative">
           <input
             type="text"
@@ -331,23 +525,22 @@ export default function DocumentWorkflow({
         {loading && (
           <div className="flex items-center justify-center gap-2 py-6 text-xs text-fg-muted">
             <div className="w-3.5 h-3.5 rounded-full border-2 border-border border-t-accent animate-spin" />
-            Searching…
+            Working…
           </div>
         )}
 
-        {searchResults.length > 0 && (
+        {searchResults.length > 0 && !loading && (
           <div className="mt-4 space-y-1.5 max-h-96 overflow-y-auto">
             {searchResults.map((doc) => (
               <button
                 key={doc.id}
-                onClick={() => handleDocumentSelect(doc)}
+                onClick={() => void handleKnowledgeSelect(doc)}
                 className="w-full text-left p-3 rounded border border-border bg-panel hover:bg-panel-2 hover:border-border-strong transition-colors"
               >
-                <h4 className="text-sm font-medium text-fg">
-                  {doc.metadata?.title || doc.filename}
-                </h4>
+                <h4 className="text-sm font-medium text-fg">{doc.title}</h4>
                 <p className="text-xs text-fg-muted truncate mt-0.5">
-                  {doc.content?.substring(0, 120)}…
+                  {(doc.content || '').substring(0, 120)}
+                  {(doc.content || '').length > 120 ? '…' : ''}
                 </p>
               </button>
             ))}
@@ -365,10 +558,10 @@ export default function DocumentWorkflow({
         <BackButton />
 
         <div className="mb-4">
-          <h2 className="text-sm font-semibold text-fg">Fetch document from URL</h2>
+          <h2 className="text-sm font-semibold text-fg">Fetch from document link</h2>
           <p className="text-xs text-fg-muted mt-0.5">
-            Paste a URL to import and analyze a document. Security analysis starts automatically
-            after fetching.
+            Paste a URL to import and analyze. Security analysis starts automatically after
+            fetching.
           </p>
         </div>
 

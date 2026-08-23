@@ -121,7 +121,7 @@ export default function HelpPage() {
 
   return (
     <PageShell
-      crumbs={[{ label: 'System' }, { label: 'Help' }]}
+      crumbs={[{ label: 'System', href: '/settings' }, { label: 'Help' }]}
       title="Help & support"
       description="Find answers and learn how to get the most out of the platform."
       maxWidth={1100}

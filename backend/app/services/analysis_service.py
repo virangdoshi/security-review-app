@@ -244,24 +244,57 @@ class AnalysisService:
         self._llm_initialized = True
 
     async def _init_llm_service(self):
-        """Initialize LLM service with user's API keys"""
+        """Initialize LLM service with user's API keys and local LLM settings"""
         try:
+            from app.services.local_llm import (
+                SETTING_API_KEY,
+                SETTING_BASE_URL,
+                SETTING_MODEL,
+                resolve_local_llm_config,
+            )
+
             # Get user's API keys
             openai_key = await ApiKeyService.get_latest_api_key(self.user_id, "openai")
             anthropic_key = await ApiKeyService.get_latest_api_key(self.user_id, "anthropic")
             gemini_key = await ApiKeyService.get_latest_api_key(self.user_id, "gemini")
+
+            local_base = None
+            local_model = None
+            local_api_key = None
+            try:
+                def _sv(key: str):
+                    row = self.db.query(UserSettingsTable).filter(
+                        UserSettingsTable.user_id == self.user_id,
+                        UserSettingsTable.setting_key == key,
+                    ).first()
+                    return row.setting_value if row else None
+
+                local_cfg = resolve_local_llm_config(
+                    user_base_url=_sv(SETTING_BASE_URL),
+                    user_model=_sv(SETTING_MODEL),
+                    user_api_key=_sv(SETTING_API_KEY),
+                )
+                local_base = local_cfg["base_url"] or None
+                local_model = local_cfg["model"] or None
+                local_api_key = local_cfg["api_key"] or None
+            except Exception as e:
+                self._logger.debug(f"Could not load local LLM settings: {e}")
             
             # Initialize LLM service with user keys
             self.llm_service = LLMService(
                 user_openai_key=openai_key,
                 user_anthropic_key=anthropic_key,
-                user_gemini_key=gemini_key
+                user_gemini_key=gemini_key,
+                local_base_url=local_base,
+                local_model=local_model,
+                local_api_key=local_api_key,
             )
             
             logger.info(f"LLM service initialized for user {self.user_id}", {
                 'has_openai_key': bool(openai_key),
                 'has_anthropic_key': bool(anthropic_key),
                 'has_gemini_key': bool(gemini_key),
+                'local_configured': bool(self.llm_service.local_client),
                 'default_provider': getattr(self.llm_service, 'default_provider', None)
             })
             
@@ -362,22 +395,15 @@ class AnalysisService:
 
             # Apply provider from DB (user selection in UI) so analysis uses chosen LLM
             try:
-                setting = self.db.query(UserSettingsTable).filter(
-                    UserSettingsTable.user_id == "default",
-                    UserSettingsTable.setting_key == "llm_provider"
-                ).first()
-                if setting and setting.setting_value:
-                    chosen = setting.setting_value.strip().lower()
-                    if chosen in ("openai", "anthropic", "gemini"):
-                        has_client = (chosen == "openai" and self.llm_service.openai_client) or (
-                            chosen == "anthropic" and self.llm_service.anthropic_client) or (
-                            chosen == "gemini" and self.llm_service.gemini_client)
-                        if has_client:
-                            self.llm_service.default_provider = chosen
-                            self._logger.info("Using LLM provider from settings", {
-                                'analysis_id': analysis_id,
-                                'provider': chosen
-                            })
+                from app.services.local_llm import apply_user_llm_settings
+
+                settings_user_id = self.user_id or "default"
+                apply_user_llm_settings(self.llm_service, self.db, settings_user_id)
+                self._logger.info("Using LLM provider from settings", {
+                    'analysis_id': analysis_id,
+                    'provider': getattr(self.llm_service, 'default_provider', None),
+                    'user_id': settings_user_id,
+                })
             except Exception as e:
                 self._logger.warning("Could not read llm_provider from settings", {
                     'analysis_id': analysis_id,

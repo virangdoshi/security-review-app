@@ -8,9 +8,15 @@ import {
   CheckCircleIcon,
 } from '@heroicons/react/24/outline'
 import { apiClient } from '@/lib/apiClient'
-import { LLM_API_KEY_PROVIDERS, type LlmApiKeyProviderId } from '@/lib/integrationsCatalog'
+import {
+  LLM_API_KEY_PROVIDERS,
+  type LlmApiKeyProviderId,
+  type LlmSelectableProviderId,
+} from '@/lib/integrationsCatalog'
+import LocalLlmSettings from '@/components/settings/LocalLlmSettings'
 
 type ProviderId = LlmApiKeyProviderId
+type SelectableProviderId = LlmSelectableProviderId
 
 export interface LlmProviderRow {
   provider: string
@@ -40,7 +46,7 @@ interface ApiKeysSettingsProps {
     current_provider: string
     timestamp?: string
   } | null
-  onActiveProviderChange?: (providerId: ProviderId) => void
+  onActiveProviderChange?: (providerId: SelectableProviderId) => void
   activeProviderUpdating?: boolean
 }
 
@@ -266,7 +272,9 @@ export default function ApiKeysSettings({
                   className="input w-auto min-w-[12rem] max-w-md"
                   value={current}
                   disabled={!!activeProviderUpdating || authError}
-                  onChange={(e) => onActiveProviderChange(e.target.value as ProviderId)}
+                  onChange={(e) =>
+                    onActiveProviderChange(e.target.value as SelectableProviderId)
+                  }
                 >
                   {llmProviders.providers.map((row) => (
                     <option key={row.provider} value={row.provider} disabled={!row.available}>
@@ -282,6 +290,13 @@ export default function ApiKeysSettings({
             </div>
           </div>
         )}
+
+        <LocalLlmSettings
+          disabled={authError}
+          onConfigChanged={() => {
+            onKeysChanged?.()
+          }}
+        />
 
         {loading ? (
           <p className="text-xs text-fg-muted">Loading keys…</p>

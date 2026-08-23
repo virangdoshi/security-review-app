@@ -1,75 +1,53 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import PageShell from '@/components/PageShell'
-import IntegrationsDocumentSelector from '@/components/IntegrationsDocumentSelector'
 import DocumentWorkflow from '@/components/DocumentWorkflow'
-import { apiClient } from '@/lib/apiClient'
 import { Document } from '@/types'
 
 type DocumentMode = 'upload' | 'search' | 'fetch' | 'idle'
 
-export default function DocumentsPage() {
+function DocumentsPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [mounted, setMounted] = useState(false)
+  const [handoffError, setHandoffError] = useState<string | null>(null)
 
   const modeParam = searchParams.get('mode')
   const initialMode: DocumentMode =
     modeParam === 'upload' || modeParam === 'search' || modeParam === 'fetch' ? modeParam : 'idle'
 
-  useEffect(() => setMounted(true), [])
-
   const redirectToAnalysis = (document: Document) => {
-    if (document.id) {
-      const params = new URLSearchParams({ documentId: document.id })
-      const auto = document.auto_analysis
-      if (auto?.started && auto.analysis_id) {
-        params.set('analysisId', auto.analysis_id)
-      }
-      router.push(`/analysis?${params.toString()}`)
-    } else {
-      const fetchDocumentId = async () => {
-        try {
-          const response = await apiClient('/api/documents/documents?limit=10')
-          if (response.ok) {
-            const documents = await response.json()
-            const matchingDoc = documents.find(
-              (doc: Document) =>
-                doc.filename === document.filename || doc.title === document.title
-            )
-            if (matchingDoc?.id) {
-              router.push(`/analysis?documentId=${matchingDoc.id}`)
-              return
-            }
-          }
-        } catch (error) {
-          console.warn('Failed to fetch document ID:', error)
-        }
-        console.warn('Document ID not found, please select the document again')
-      }
-      fetchDocumentId()
+    if (!document.id || document.id === 'undefined' || document.id === 'null') {
+      setHandoffError('Document was ready but no ID was returned. Please try again.')
+      return
     }
-  }
 
-  const handleDocumentSelected = (document: Document) => {
-    redirectToAnalysis(document)
+    setHandoffError(null)
+    const params = new URLSearchParams({ documentId: document.id })
+    const auto = document.auto_analysis
+    if (auto?.started && auto.analysis_id) {
+      params.set('analysisId', auto.analysis_id)
+    }
+    router.push(`/analysis?${params.toString()}`)
   }
-
-  if (!mounted) return null
 
   return (
     <PageShell
-      crumbs={[{ label: 'Reviews' }, { label: 'New review' }]}
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'New review' }]}
       title="Start a review"
-      description="Add a document (upload, search, or fetch) or pick one from your existing collection."
+      description="Upload a file, search the knowledge base, or paste a document link. Analysis starts automatically."
     >
       <div className="panel">
         <div className="panel-header">
           <span>Add a document</span>
         </div>
         <div className="panel-body">
+          {handoffError ? (
+            <div className="mx-5 mt-4 px-3 py-2 rounded border border-[rgb(var(--bad)/0.3)] bg-[rgb(var(--bad)/0.1)]">
+              <p className="text-xs text-[rgb(var(--bad))]">{handoffError}</p>
+            </div>
+          ) : null}
           <DocumentWorkflow
             inlineMode={true}
             initialMode={initialMode}
@@ -77,15 +55,34 @@ export default function DocumentsPage() {
           />
         </div>
       </div>
+    </PageShell>
+  )
+}
 
+function DocumentsPageFallback() {
+  return (
+    <PageShell
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'New review' }]}
+      title="Start a review"
+      description="Upload a file, search the knowledge base, or paste a document link. Analysis starts automatically."
+    >
       <div className="panel">
         <div className="panel-header">
-          <span>Browse existing documents</span>
+          <span>Add a document</span>
         </div>
-        <div className="panel-body">
-          <IntegrationsDocumentSelector onDocumentSelected={handleDocumentSelected} />
+        <div className="panel-body p-8 flex items-center justify-center gap-2 text-xs text-fg-muted">
+          <div className="w-3.5 h-3.5 rounded-full border-2 border-border border-t-accent animate-spin" />
+          Loading…
         </div>
       </div>
     </PageShell>
+  )
+}
+
+export default function DocumentsPage() {
+  return (
+    <Suspense fallback={<DocumentsPageFallback />}>
+      <DocumentsPageInner />
+    </Suspense>
   )
 }
