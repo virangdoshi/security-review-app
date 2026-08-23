@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timedelta
 from typing import List
 
-from app.database import SessionLocal, get_db
+from app.database import SessionLocal, UserSettingsTable, get_db
 from app.logging_config import get_request_aware_logger
 from app.models import AnalysisRequest, AnalysisResponse, User
 from app.routers.auth import get_current_user, require_superuser
@@ -401,17 +401,35 @@ async def analyze_document(
             })
             raise HTTPException(status_code=500, detail=f"Failed to schedule analysis: {str(task_err)}")
         
-        # Add timeout monitoring for failed analyses
+        # Wall-clock watchdog. Local/Ollama hybrid reviews often exceed 5 minutes.
+        from app.config import get_settings
+
+        analysis_timeout = 900
+        try:
+            provider = (
+                db.query(UserSettingsTable)
+                .filter(
+                    UserSettingsTable.user_id == _user_id(current_user),
+                    UserSettingsTable.setting_key == "llm_provider",
+                )
+                .first()
+            )
+            if provider and (provider.setting_value or "").strip().lower() == "local":
+                analysis_timeout = max(
+                    900, int(get_settings().local_llm_timeout_seconds or 900) + 120
+                )
+        except Exception:
+            analysis_timeout = 900
+
         logger.info("Setting up analysis timeout monitoring", {
             "analysis_id": analysis_id,
-            "timeout_seconds": 300  # 5 minutes
+            "timeout_seconds": analysis_timeout,
         })
-        
-        # Schedule a timeout check task
+
         background_tasks.add_task(
             _monitor_analysis_timeout,
             analysis_id,
-            300  # 5 minute timeout
+            analysis_timeout,
         )
         
         # Return initial response
