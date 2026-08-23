@@ -392,21 +392,9 @@ async def generate_document_summary(
         llm_service = LLMService()
         # Apply user's saved LLM provider from settings (parity with analysis)
         try:
-            from app.database import UserSettingsTable
-            setting = db.query(UserSettingsTable).filter(
-                UserSettingsTable.user_id == "default",
-                UserSettingsTable.setting_key == "llm_provider"
-            ).first()
-            if setting and setting.setting_value:
-                chosen = setting.setting_value.strip().lower()
-                if chosen in ("openai", "anthropic", "gemini"):
-                    has_client = (
-                        (chosen == "openai" and llm_service.openai_client) or
-                        (chosen == "anthropic" and llm_service.anthropic_client) or
-                        (chosen == "gemini" and llm_service.gemini_client)
-                    )
-                    if has_client:
-                        llm_service.default_provider = chosen
+            from app.services.local_llm import apply_user_llm_settings
+
+            apply_user_llm_settings(llm_service, db, current_user.id)
         except Exception:
             pass
         summary = await llm_service.generate_document_summary(content, document_title)
