@@ -6,7 +6,6 @@ import {
   ShieldCheckIcon,
   DocumentTextIcon,
   ChartBarIcon,
-  ArrowUpTrayIcon,
   MagnifyingGlassIcon,
   LinkIcon,
   Cog6ToothIcon,
@@ -50,7 +49,6 @@ const navSections: NavSection[] = [
     items: [
       { id: 'analysis', label: 'New review', href: '/documents', icon: ShieldCheckIcon },
       { id: 'documents-list', label: 'Documents', href: '/documents/indexed', icon: DocumentTextIcon },
-      { id: 'upload', label: 'Upload', href: '/upload', icon: ArrowUpTrayIcon },
       { id: 'reviews', label: 'History', href: '/reviews', icon: EyeIcon },
     ],
   },

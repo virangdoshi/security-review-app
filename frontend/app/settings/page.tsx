@@ -11,7 +11,7 @@ import ApiKeysSettings from '@/components/settings/ApiKeysSettings'
 import type { LlmProviderRow } from '@/components/settings/ApiKeysSettings'
 import AdminUsersSettings from '@/components/settings/AdminUsersSettings'
 import KnowledgeIntegrations from '@/components/KnowledgeIntegrations'
-import type { LlmApiKeyProviderId } from '@/lib/integrationsCatalog'
+import type { LlmSelectableProviderId } from '@/lib/integrationsCatalog'
 import { apiClient, apiJson } from '@/lib/apiClient'
 import { fetchCurrentUser, logoutSession, type SessionUser } from '@/lib/sessionAuth'
 import { formatToLocalDateTime } from '../../lib/dateUtils'
@@ -35,10 +35,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null)
   const [updating, setUpdating] = useState(false)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
-  const [mounted, setMounted] = useState(false)
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null)
-
-  useEffect(() => setMounted(true), [])
 
   useEffect(() => {
     void fetchCurrentUser().then(setSessionUser)
@@ -79,7 +76,7 @@ export default function SettingsPage() {
     void fetchProviders()
   }, [fetchProviders])
 
-  const handleProviderChange = async (provider: LlmApiKeyProviderId) => {
+  const handleProviderChange = async (provider: LlmSelectableProviderId) => {
     if (!providers?.providers.find((p) => p.provider === provider && p.available)) return
     try {
       setUpdating(true)
@@ -104,11 +101,9 @@ export default function SettingsPage() {
     router.replace('/login')
   }
 
-  if (!mounted) return null
-
   return (
     <PageShell
-      crumbs={[{ label: 'System' }, { label: 'Settings' }]}
+      crumbs={[{ label: 'System', href: '/settings' }, { label: 'Settings' }]}
       title="Settings"
       description="Language models, API keys, and knowledge integrations."
       showBack
