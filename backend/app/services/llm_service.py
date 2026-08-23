@@ -229,10 +229,13 @@ class LLMService:
                 validated = validate_local_llm_base_url(local_cfg["base_url"])
                 self.local_base_url = validated
                 self.local_model = local_cfg["model"]
+                # Long read timeout for slow local generation; no retries so a
+                # ReadTimeout does not restart a multi-minute Ollama job.
                 self.local_client = AsyncOpenAI(
                     api_key=local_cfg["api_key"],
                     base_url=openai_compat_base_url(validated),
-                    timeout=local_cfg["timeout_seconds"],
+                    timeout=float(local_cfg["timeout_seconds"]),
+                    max_retries=0,
                 )
                 logger.info(
                     "Local LLM client initialized",
@@ -325,7 +328,8 @@ class LLMService:
             self.local_client = AsyncOpenAI(
                 api_key=local_cfg["api_key"],
                 base_url=openai_compat_base_url(validated),
-                timeout=local_cfg["timeout_seconds"],
+                timeout=float(local_cfg["timeout_seconds"]),
+                max_retries=0,
             )
         except Exception as e:
             logger.error(f"Failed to configure local LLM client: {e}")
@@ -821,9 +825,11 @@ class LLMService:
             max_completion_tokens = int(
                 os.getenv("OPENAI_SECURITY_MAX_COMPLETION_TOKENS", "64000")
             )
-            # Local models rarely need / support such a huge budget
+            # Local models: keep output bounded so generation finishes inside
+            # LOCAL_LLM_TIMEOUT_SECONDS (16k tokens on a 14B model often exceeds 5–10 min).
             if is_local:
-                max_completion_tokens = min(max_completion_tokens, 16000)
+                local_cap = int(os.getenv("LOCAL_LLM_SECURITY_MAX_TOKENS", "8192"))
+                max_completion_tokens = min(max_completion_tokens, max(1024, local_cap))
 
             response = await self._chat_completions_create(
                 client=client,

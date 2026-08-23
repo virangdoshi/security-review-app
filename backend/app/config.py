@@ -97,8 +97,10 @@ class Settings(BaseSettings):
     )
     local_llm_model: str = Field(default="", alias="LOCAL_LLM_MODEL")
     local_llm_api_key: str = Field(default="ollama", alias="LOCAL_LLM_API_KEY")
+    # Hybrid security review asks for large JSON; 14B+ local models often need
+    # well over 5 minutes. Keep listing/test probes on shorter callers.
     local_llm_timeout_seconds: float = Field(
-        default=300.0, alias="LOCAL_LLM_TIMEOUT_SECONDS"
+        default=900.0, alias="LOCAL_LLM_TIMEOUT_SECONDS"
     )
 
     @field_validator("max_file_size", mode="before")
