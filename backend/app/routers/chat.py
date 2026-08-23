@@ -2,7 +2,7 @@ import logging
 from datetime import datetime
 from typing import List, Optional
 
-from app.database import get_db, UserSettingsTable
+from app.database import get_db
 from app.models import ChatMessage, User
 from app.routers.auth import get_current_user
 from app.rate_limit import limiter
@@ -67,20 +67,9 @@ async def chat_with_assistant(
             )
         # Apply user's saved LLM provider from settings (parity with analysis)
         try:
-            setting = db.query(UserSettingsTable).filter(
-                UserSettingsTable.user_id == "default",
-                UserSettingsTable.setting_key == "llm_provider"
-            ).first()
-            if setting and setting.setting_value:
-                chosen = setting.setting_value.strip().lower()
-                if chosen in ("openai", "anthropic", "gemini"):
-                    has_client = (
-                        (chosen == "openai" and llm_service.openai_client) or
-                        (chosen == "anthropic" and llm_service.anthropic_client) or
-                        (chosen == "gemini" and llm_service.gemini_client)
-                    )
-                    if has_client:
-                        llm_service.default_provider = chosen
+            from app.services.local_llm import apply_user_llm_settings
+
+            apply_user_llm_settings(llm_service, db, current_user.id)
         except Exception as e:
             logger.debug(f"Could not apply llm_provider from settings: {e}")
         

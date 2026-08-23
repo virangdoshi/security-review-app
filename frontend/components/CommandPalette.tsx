@@ -81,7 +81,7 @@ export default function CommandPalette() {
       { id: 'nav-dashboard',    title: 'Go to Dashboard',     icon: Squares2X2Icon,          group: 'Navigate', shortcut: 'G D', run: () => go('/') },
       { id: 'nav-new-review',   title: 'Start new review',    icon: ShieldCheckIcon,         group: 'Navigate', shortcut: 'G N', run: () => go('/documents') },
       { id: 'nav-documents',    title: 'Browse documents',    icon: DocumentTextIcon,        group: 'Navigate', shortcut: 'G C', run: () => go('/documents/indexed') },
-      { id: 'nav-upload',       title: 'Upload document',     icon: ArrowUpTrayIcon,         group: 'Navigate', shortcut: 'G U', run: () => go('/upload') },
+      { id: 'nav-upload',       title: 'Upload document',     icon: ArrowUpTrayIcon,         group: 'Navigate', shortcut: 'G U', run: () => go('/documents?mode=upload') },
       { id: 'nav-history',      title: 'Review history',      icon: ClockIcon,               group: 'Navigate', shortcut: 'G H', run: () => go('/reviews') },
       { id: 'nav-integrations', title: 'Integrations',        icon: LinkIcon,                group: 'Navigate', shortcut: 'G I', run: () => go('/integrations') },
       { id: 'nav-metrics',      title: 'Metrics',             icon: ChartBarIcon,            group: 'Navigate', shortcut: 'G M', run: () => go('/metrics') },
