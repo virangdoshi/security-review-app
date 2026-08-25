@@ -118,7 +118,7 @@ backend/uploads/*
 backend/encryption.key
 backend/app.db
 backend/*.db
-backend/coverage.xml
+coverage.xml
 backend/htmlcov/
 backend.log
 backend.pid
