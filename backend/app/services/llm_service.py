@@ -6,6 +6,7 @@ Includes traditional multi-call analysis and optimized one-shot analysis capabil
 
 import json
 import os
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -51,6 +52,55 @@ from app.services.prompts.llm_unified_prompts import (
 )
 
 logger = get_logger(__name__)
+
+
+def parse_llm_json_object(raw: str) -> Dict[str, Any]:
+    """Parse LLM JSON with fence stripping and json_repair fallback.
+
+    Local models (and some cloud models) often return markdown fences,
+    trailing commas, or truncated objects. Bare ``json.loads`` fails those
+    and aborts the whole security review.
+    """
+    if raw is None:
+        raise ValueError("Empty LLM JSON response")
+    text = str(raw).strip()
+    if not text:
+        raise ValueError("Empty LLM JSON response")
+
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json|JSON)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+        text = text.strip()
+
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+        raise ValueError(f"LLM JSON root must be an object, got {type(parsed).__name__}")
+    except json.JSONDecodeError:
+        pass
+
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
+    try:
+        from json_repair import repair_json
+
+        repaired = repair_json(text)
+        parsed = json.loads(repaired) if isinstance(repaired, str) else repaired
+        if isinstance(parsed, dict):
+            logger.info("LLM JSON repaired successfully (json_repair)")
+            return parsed
+        raise ValueError(f"Repaired LLM JSON root must be an object, got {type(parsed).__name__}")
+    except Exception as exc:
+        raise ValueError(f"Failed to parse LLM JSON: {exc}") from exc
+
 
 def capture_raw_output(
     transaction_id: str,
@@ -496,6 +546,23 @@ class LLMService:
             kwargs["temperature"] = temperature
         if is_local:
             kwargs["max_tokens"] = max_tokens
+            # Ollama OpenAI-compat extras (keep model hot; disable thinking so
+            # reasoning models don't burn max_tokens and leave content empty).
+            # Native /api/chat uses think=false; /v1 honors reasoning_effort.
+            extra_body: Dict[str, Any] = {}
+            keep_alive = os.getenv("LOCAL_LLM_KEEP_ALIVE", "2h").strip()
+            if keep_alive:
+                extra_body["keep_alive"] = keep_alive
+            reasoning_effort = os.getenv(
+                "LOCAL_LLM_REASONING_EFFORT", "none"
+            ).strip()
+            if reasoning_effort:
+                extra_body["reasoning_effort"] = reasoning_effort
+            if extra_body:
+                kwargs["extra_body"] = extra_body
+            # Prefer deterministic JSON from small local models.
+            if temperature is None:
+                kwargs["temperature"] = 0
         else:
             kwargs["max_completion_tokens"] = max_tokens
 
@@ -504,8 +571,11 @@ class LLMService:
             return await client.chat.completions.create(**kwargs)
 
         if json_object and is_local:
+            # Some Ollama models accept response_format but still return empty
+            # message.content (e.g. when thinking isn't disabled). Retry without
+            # the format constraint when that happens.
             try:
-                return await client.chat.completions.create(
+                response = await client.chat.completions.create(
                     **kwargs, response_format={"type": "json_object"}
                 )
             except Exception as e:
@@ -515,7 +585,34 @@ class LLMService:
                 )
                 return await client.chat.completions.create(**kwargs)
 
+            if self._assistant_text(response):
+                return response
+            logger.warning(
+                "Local LLM returned empty content with response_format=json_object; "
+                "retrying without format constraint (model=%s)",
+                model,
+            )
+            return await client.chat.completions.create(**kwargs)
+
         return await client.chat.completions.create(**kwargs)
+
+    @staticmethod
+    def _assistant_text(response) -> str:
+        """Extract assistant text; fall back to reasoning if content is empty."""
+        try:
+            if not response or not getattr(response, "choices", None):
+                return ""
+            message = response.choices[0].message
+        except Exception:
+            return ""
+        content = (getattr(message, "content", None) or "").strip()
+        if content:
+            return content
+        for attr in ("reasoning", "reasoning_content"):
+            alt = getattr(message, attr, None)
+            if isinstance(alt, str) and alt.strip():
+                return alt.strip()
+        return ""
 
     def _require_openai_for_provider(self, provider: str, operation: str) -> None:
         """Fail closed: never silently run OpenAI when another provider was selected."""
@@ -609,7 +706,7 @@ class LLMService:
             )
             api_call_duration = int((datetime.utcnow() - api_started).total_seconds() * 1000)
             
-            raw_result = response.choices[0].message.content if response.choices and len(response.choices) > 0 else ""
+            raw_result = self._assistant_text(response)
             usage = getattr(response, "usage", None)
             trace_llm_full = os.getenv("TRACE_LLM_FULL", "false").lower() == "true"
             
@@ -639,7 +736,7 @@ class LLMService:
                 user_id=user_id
             )
             
-            result = json.loads(moderated_result)
+            result = parse_llm_json_object(moderated_result)
             components = [
                 Component(**comp) for comp in result.get("components", [])
             ]
@@ -708,7 +805,7 @@ class LLMService:
                 user_id=user_id
             )
             
-            result = json.loads(moderated_result)
+            result = parse_llm_json_object(moderated_result)
             threats = [
                 Threat(**threat) for threat in result.get("threats", [])
             ]
@@ -899,7 +996,7 @@ class LLMService:
                     raise
 
             choice = response.choices[0] if response.choices else None
-            raw = (choice.message.content if choice and choice.message else None) or ""
+            raw = self._assistant_text(response)
             finish_reason = getattr(choice, "finish_reason", None) if choice else None
             usage = getattr(response, "usage", None)
             reasoning_tokens = None
@@ -922,7 +1019,7 @@ class LLMService:
                 if fallback_model and fallback_model != model_name:
                     response = await _run_security_completion(fallback_model)
                     choice = response.choices[0] if response.choices else None
-                    raw = (choice.message.content if choice and choice.message else None) or ""
+                    raw = self._assistant_text(response)
                     finish_reason = getattr(choice, "finish_reason", None) if choice else None
                     model_name = fallback_model
 
@@ -945,7 +1042,7 @@ class LLMService:
                 user_id=user_id
             )
             
-            result = json.loads(moderated_result)
+            result = parse_llm_json_object(moderated_result)
             parsed_threats = result.get("threats", []) or []
             findings = []
             
@@ -1598,13 +1695,13 @@ class LLMService:
             
             # Parse the response into structured format
             try:
-                result = json.loads(raw_result)
+                result = parse_llm_json_object(moderated_result or raw_result)
                 return {
                     "missing_information": result.get("missing_information", []),
                     "unclear_requirements": result.get("unclear_requirements", []),
                     "security_gaps": result.get("security_gaps", [])
                 }
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, ValueError):
                 logger.warning("Failed to parse gap analysis JSON response")
                 return {
                     "missing_information": ["Unable to parse analysis results"],
@@ -1669,7 +1766,7 @@ class LLMService:
                 cleaned_result = cleaned_result.strip("`")
                 cleaned_result = cleaned_result.replace("json", "", 1).strip()
 
-            result = json.loads(cleaned_result)
+            result = parse_llm_json_object(cleaned_result)
             
             logger.info(f"Generated detailed risk analysis", {
                 'risk_id': result.get('risk_id'),

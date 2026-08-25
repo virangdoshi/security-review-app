@@ -43,6 +43,24 @@ def test_ollama_origin_strips_v1():
     assert ollama_origin_from_base_url("http://127.0.0.1:11434") == "http://127.0.0.1:11434"
 
 
+def test_parse_llm_json_object_repairs_trailing_comma_and_fences():
+    from app.services.llm_service import parse_llm_json_object
+
+    raw = """```json
+    {"findings": [{"title": "x",}], "threats": []}
+    ```"""
+    parsed = parse_llm_json_object(raw)
+    assert parsed["findings"][0]["title"] == "x"
+    assert parsed["threats"] == []
+
+
+def test_parse_llm_json_object_rejects_empty():
+    from app.services.llm_service import parse_llm_json_object
+
+    with pytest.raises(ValueError, match="Empty"):
+        parse_llm_json_object("   ")
+
+
 @pytest.mark.asyncio
 async def test_list_local_models_prefers_ollama_tags():
     from app.services.local_llm import list_local_models
@@ -110,6 +128,50 @@ async def test_extract_components_local_uses_local_client_not_openai():
     assert call_kw["model"] == "llama3.2:latest"
     assert call_kw["is_local"] is True
     assert call_kw["client"] is service.local_client
+
+
+@pytest.mark.asyncio
+async def test_local_chat_completions_sets_reasoning_effort_none():
+    """Ollama /v1 ignores think=false; reasoning_effort=none prevents empty content."""
+    from app.services.llm_service import LLMService
+
+    service = LLMService.__new__(LLMService)
+    client = MagicMock()
+    mock_response = MagicMock()
+    mock_response.choices = [
+        MagicMock(message=MagicMock(content='{"ok": true}'), finish_reason="stop")
+    ]
+    client.chat.completions.create = AsyncMock(return_value=mock_response)
+
+    with patch.dict(
+        "os.environ",
+        {"LOCAL_LLM_KEEP_ALIVE": "2h", "LOCAL_LLM_REASONING_EFFORT": "none"},
+        clear=False,
+    ):
+        await service._chat_completions_create(
+            client=client,
+            model="nemotron-3.5-lightning:30b",
+            messages=[{"role": "user", "content": "hi"}],
+            max_tokens=128,
+            is_local=True,
+            json_object=True,
+        )
+
+    kwargs = client.chat.completions.create.await_args.kwargs
+    assert kwargs["extra_body"]["reasoning_effort"] == "none"
+    assert kwargs["extra_body"]["keep_alive"] == "2h"
+    assert kwargs.get("response_format") == {"type": "json_object"}
+
+
+def test_assistant_text_falls_back_to_reasoning():
+    from app.services.llm_service import LLMService
+
+    response = MagicMock()
+    response.choices = [
+        MagicMock(message=MagicMock(content="", reasoning='{"components": []}'))
+    ]
+    assert LLMService._assistant_text(response) == '{"components": []}'
+
 
 
 @pytest.mark.asyncio
