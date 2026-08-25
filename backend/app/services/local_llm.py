@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 SETTING_BASE_URL = "local_llm_base_url"
 SETTING_MODEL = "local_llm_model"
-SETTING_API_KEY = "local_llm_api_key"
+# DB settings row key name, not a credential value.
+SETTING_API_KEY = "local_llm_api_key"  # guardrails-disable-line
 
 _ALLOWED_HOSTNAMES = frozenset(
     {
