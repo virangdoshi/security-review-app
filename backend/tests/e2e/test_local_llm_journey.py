@@ -257,7 +257,7 @@ class TestE2ELocalLlmSettingsJourney:
         mock_llm.default_provider = "openai"
 
         with patch("app.routers.chat.LLMService", return_value=mock_llm), patch(
-            "app.routers.chat.apply_user_llm_settings", side_effect=fake_apply
+            "app.services.local_llm.apply_user_llm_settings", side_effect=fake_apply
         ):
             chat = test_client.post(
                 "/api/chat",
