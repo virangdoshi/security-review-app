@@ -337,6 +337,8 @@ The Next.js rewrite proxies **`/api/*`** to the backend. Prefer browsing via **`
 
 ### Production and enterprise deployment
 
+**Full runbook:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md) (Compose on a VM: env, build, verify, admin, TLS, day-2).
+
 - **Backend**: Run **`uvicorn app.main:app`** (not `backend/main.py`). The **`backend/Dockerfile`** uses **`docker-entrypoint.sh`**: single worker by default, or set **`UVICORN_WORKERS`** > 1 to run **gunicorn** with Uvicorn workers. Image runs as a non-root user; uploads use a volume in **`docker-compose.prod.yml`**.
 - **Frontend**: The **`frontend/Dockerfile`** builds **Next.js `standalone`** and runs **`node server.js`** (not `next dev`). Set **`INTERNAL_API_URL`** in Compose so server-side rewrites reach the API by Docker DNS (e.g. `http://backend:8000`); set **`NEXT_PUBLIC_API_URL`** / **`PUBLIC_WEB_URL`** to the browser-facing origin.
 - **Compose**: **`docker-compose.yml`** uses **`frontend/Dockerfile.dev`** for hot reload with bind mounts. Use **`docker-compose.prod.yml`** with **`frontend/Dockerfile`** for a **production-style** stack without source mounts:  
@@ -479,6 +481,7 @@ Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, ra
 | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | API (paths under `/api` and `/api/v1`) |
 | [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md) | System design |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues |
+| [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
 | [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md) | Prod-ready checklist (Phases 1–4) |
 | [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes |
 | [docs/ops/ADMIN_BOOTSTRAP.md](docs/ops/ADMIN_BOOTSTRAP.md) | First admin user |
