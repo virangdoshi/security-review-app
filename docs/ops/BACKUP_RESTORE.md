@@ -8,12 +8,18 @@ This runbook covers the Compose Postgres service used by this app
 ## Backup (logical dump)
 
 ```bash
-# Local compose
+# Dev compose (docker-compose.yml)
 docker compose exec -T db pg_dump -U postgres -Fc security_review > backup-$(date +%Y%m%d).dump
+
+# Production-style compose
+docker compose -f docker-compose.prod.yml --env-file .env exec -T db \
+  pg_dump -U postgres -Fc security_review > backup-$(date +%Y%m%d).dump
 
 # Or plain SQL
 docker compose exec -T db pg_dump -U postgres security_review > backup-$(date +%Y%m%d).sql
 ```
+
+Full deploy context: [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md).
 
 Store dumps off-host (object storage). Retain at least 7 daily + 4 weekly.
 
