@@ -220,8 +220,9 @@ export default function IntegrationsDocumentSelector({
   ): Promise<KnowledgeDocument> => {
     const source = (doc.source_type || '').toLowerCase()
     let url = (doc.source_url || '').trim()
-    // Notion search hits may omit url; build a fetchable page URL from the page id
-    if (!url && source.includes('notion') && doc.id) {
+    // Always prefer a notion.so page-id URL for Notion. Share links on
+    // app.notion.com must not be fetched over raw HTTP (CSP headers blow up).
+    if (source.includes('notion') && doc.id) {
       const raw = String(doc.id).replace(/-/g, '')
       if (/^[0-9a-fA-F]{32}$/.test(raw)) {
         url = `https://www.notion.so/${raw}`
@@ -253,7 +254,20 @@ export default function IntegrationsDocumentSelector({
       if (fallback) {
         return { ...doc, content: doc.content || '' }
       }
-      throw new Error(`Failed to load full document: ${response.status}`)
+      let detail = `Failed to load full document: ${response.status}`
+      try {
+        const errBody = await response.json()
+        const fromDetail =
+          typeof errBody?.detail === 'string'
+            ? errBody.detail
+            : typeof errBody?.error?.message === 'string'
+              ? errBody.error.message
+              : null
+        if (fromDetail?.trim()) detail = fromDetail
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail)
     }
     const data = await response.json()
     const full = data.document

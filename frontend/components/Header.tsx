@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { usePathname } from 'next/navigation'
 import {
   MagnifyingGlassIcon,
   BellIcon,
@@ -9,11 +10,11 @@ import {
   BoltIcon,
 } from '@heroicons/react/24/outline'
 import { useDarkMode } from '@/contexts/DarkModeContext'
-import { useNavigation } from '@/contexts/NavigationContext'
+import { titleForPath } from '@/lib/routeTitles'
 
 export default function Header() {
   const { darkMode, toggleDarkMode } = useDarkMode()
-  const { activeItem } = useNavigation()
+  const pathname = usePathname() || '/'
   const [now, setNow] = useState<string>('')
 
   // Live clock — a small bit of "system running" signal that dashboards use.
@@ -33,11 +34,11 @@ export default function Header() {
     return () => clearInterval(id)
   }, [])
 
-  const pageTitle = titleFor(activeItem)
+  const pageTitle = titleForPath(pathname)
 
   return (
     <header className="flex items-center h-12 border-b border-border bg-panel/80 backdrop-blur-sm px-4 gap-4">
-      {/* Context label */}
+      {/* Context label — mirrors PageShell section / page */}
       <div className="flex items-center gap-2 min-w-0" suppressHydrationWarning>
         <span
           className="text-xs font-semibold uppercase tracking-wider text-fg-subtle"
@@ -120,33 +121,4 @@ function StatusPill() {
       <span className="sev-dot sev-dot-ok" />
     </span>
   )
-}
-
-function titleFor(activeItem: string | undefined): { section: string; page: string } {
-  switch (activeItem) {
-    case 'dashboard':
-      return { section: 'Overview', page: 'Dashboard' }
-    case 'analysis':
-      return { section: 'Reviews', page: 'Analysis' }
-    case 'documents-list':
-      return { section: 'Reviews', page: 'Documents' }
-    case 'upload':
-      return { section: 'Reviews', page: 'Upload' }
-    case 'search':
-      return { section: 'Knowledge', page: 'Search' }
-    case 'integrations':
-      return { section: 'Knowledge', page: 'Integrations' }
-    case 'managed-chat':
-      return { section: 'Reviews', page: 'AI assistant' }
-    case 'reviews':
-      return { section: 'Reviews', page: 'History' }
-    case 'metrics':
-      return { section: 'Overview', page: 'Metrics' }
-    case 'settings':
-      return { section: 'System', page: 'Settings' }
-    case 'help':
-      return { section: 'System', page: 'Help' }
-    default:
-      return { section: 'Overview', page: 'Dashboard' }
-  }
 }

@@ -175,7 +175,7 @@
 - Personal identifiers
 
 ### Q: Can I run this on-premises?
-**A:** Yes! The system is designed for on-premises deployment with Docker Compose or Kubernetes.
+**A:** Yes. Supported path is Docker Compose on a VM — see [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md). Kubernetes is possible by mapping the same services; charts are not shipped.
 
 ### Q: Are my documents shared with third parties?
 **A:** No. Documents are processed locally. Only anonymized content is sent to LLM providers with zero data retention policies.
