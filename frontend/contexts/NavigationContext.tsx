@@ -39,6 +39,7 @@ interface NavigationProviderProps {
   children: ReactNode
 }
 
+/** Sidebar highlight ids — keep aligned with SidebarNavigation item ids. */
 const PATH_TO_ITEM: Record<string, string> = {
   '': 'dashboard',
   app: 'analysis',
@@ -46,7 +47,7 @@ const PATH_TO_ITEM: Record<string, string> = {
   documents: 'analysis',
   chat: 'managed-chat',
   'managed-chat': 'managed-chat',
-  upload: 'upload',
+  upload: 'analysis',
   search: 'search',
   fetch: 'analysis',
   integrations: 'integrations',
@@ -55,22 +56,6 @@ const PATH_TO_ITEM: Record<string, string> = {
   metrics: 'metrics',
   settings: 'settings',
   help: 'help',
-}
-
-const SECTION_LABELS: Record<string, string> = {
-  app: 'Documents',
-  documents: 'Documents',
-  chat: 'AI assistant',
-  'managed-chat': 'AI assistant',
-  upload: 'Documents',
-  search: 'Documents',
-  fetch: 'Documents',
-  integrations: 'Integrations',
-  review: 'Reviews',
-  reviews: 'Reviews',
-  metrics: 'Metrics',
-  settings: 'Settings',
-  help: 'Help',
 }
 
 function resolveActiveItem(pathname: string): string {
@@ -83,19 +68,114 @@ function resolveActiveItem(pathname: string): string {
   return item
 }
 
+/** Keep in sync with PageShell crumbs + Header titleForPath. */
 function resolveBreadcrumbs(pathname: string): BreadcrumbItem[] {
   const pathSegments = pathname.split('/').filter(Boolean)
-  const mainSection = pathSegments[0] || ''
   const items: BreadcrumbItem[] = [{ label: 'Home', href: '/' }]
 
-  if (!mainSection) return items
+  if (!pathSegments.length) return items
 
-  const href = `/${mainSection}`
-  const label =
-    SECTION_LABELS[mainSection] ||
-    mainSection.charAt(0).toUpperCase() + mainSection.slice(1)
+  const root = pathSegments[0]
 
-  items.push({ label, href, active: true })
+  if (root === 'metrics') {
+    items.push({ label: 'Overview', href: '/' }, { label: 'Metrics', active: true })
+    return items
+  }
+
+  if (root === 'documents') {
+    if (pathSegments[1] === 'indexed') {
+      items.push(
+        { label: 'Reviews', href: '/reviews' },
+        { label: 'Documents', active: true }
+      )
+    } else {
+      items.push(
+        { label: 'Reviews', href: '/reviews' },
+        { label: 'New review', active: true }
+      )
+    }
+    return items
+  }
+
+  if (root === 'analysis' || root === 'fetch' || root === 'upload') {
+    items.push(
+      { label: 'Reviews', href: '/reviews' },
+      {
+        label: root === 'upload' ? 'New review' : 'Analysis',
+        active: true,
+      }
+    )
+    return items
+  }
+
+  if (root === 'reviews' || root === 'review') {
+    if (pathSegments[1]) {
+      items.push(
+        { label: 'Reviews', href: '/reviews' },
+        { label: 'Review', active: true }
+      )
+    } else {
+      items.push(
+        { label: 'Reviews', href: '/reviews' },
+        { label: 'History', active: true }
+      )
+    }
+    return items
+  }
+
+  if (root === 'integrations') {
+    items.push(
+      { label: 'Knowledge', href: '/integrations' },
+      { label: 'Integrations', active: true }
+    )
+    return items
+  }
+
+  if (root === 'search') {
+    items.push(
+      { label: 'Knowledge', href: '/integrations' },
+      { label: 'Search', active: true }
+    )
+    return items
+  }
+
+  if (root === 'managed-chat' || root === 'chat') {
+    items.push(
+      { label: 'Reviews', href: '/reviews' },
+      { label: 'AI assistant', active: true }
+    )
+    return items
+  }
+
+  if (root === 'settings') {
+    items.push(
+      { label: 'System', href: '/settings' },
+      { label: 'Settings', active: true }
+    )
+    return items
+  }
+
+  if (root === 'help') {
+    items.push(
+      { label: 'System', href: '/settings' },
+      { label: 'Help', active: true }
+    )
+    return items
+  }
+
+  if (root === 'app') {
+    items.push(
+      { label: 'Reviews', href: '/reviews' },
+      { label: 'New review', active: true }
+    )
+    return items
+  }
+
+  items.push({
+    label: root.charAt(0).toUpperCase() + root.slice(1),
+    href: `/${root}`,
+    active: true,
+  })
   return items
 }
 

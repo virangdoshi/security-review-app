@@ -1,17 +1,13 @@
 'use client'
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense } from 'react'
 import PageShell from '@/components/PageShell'
 import SecurityAssistantChat from '@/components/SecurityAssistantChat'
 
 export default function ManagedChatPage() {
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => setMounted(true), [])
-  if (!mounted) return null
-
   return (
     <PageShell
-      crumbs={[{ label: 'Assistant' }]}
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'AI assistant' }]}
       title="AI assistant"
       description="Chat with the security assistant using your configured LLM provider."
     >

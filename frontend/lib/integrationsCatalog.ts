@@ -18,6 +18,15 @@ export const KNOWLEDGE_INTEGRATIONS: { id: KnowledgeIntegrationSlug; label: stri
 export const LLM_API_KEY_PROVIDER_IDS = ['openai', 'anthropic', 'gemini'] as const;
 export type LlmApiKeyProviderId = (typeof LLM_API_KEY_PROVIDER_IDS)[number];
 
+/** Providers that can be selected as the default analysis LLM (includes local). */
+export const LLM_SELECTABLE_PROVIDER_IDS = [
+  'openai',
+  'anthropic',
+  'gemini',
+  'local',
+] as const;
+export type LlmSelectableProviderId = (typeof LLM_SELECTABLE_PROVIDER_IDS)[number];
+
 export const LLM_API_KEY_PROVIDERS: {
   id: LlmApiKeyProviderId;
   label: string;
