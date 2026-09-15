@@ -1,16 +1,99 @@
-# Environment variables
+# ---------------------------------------------------------------------------
+# Environment / secrets — never commit real credentials
+# ---------------------------------------------------------------------------
 .env
 .env.*
 !.env.example
+!**/.env.example
+.envrc
+.direnv/
 
-# IDE and editor files
+# Encryption keys, TLS material, SSH keys
+*.key
+*.pem
+*.crt
+*.cer
+*.p12
+*.pfx
+*.p8
+*.keystore
+*.jks
+encryption.key
+**/encryption.key
+id_rsa
+id_rsa.*
+id_dsa
+id_dsa.*
+id_ecdsa
+id_ecdsa.*
+id_ed25519
+id_ed25519.*
+*.ppk
+
+# Cloud / SaaS credential files
+credentials.json
+*-credentials.json
+client_secret*.json
+service-account.json
+service-account*.json
+google-credentials.json
+application_default_credentials.json
+.gcloud/
+.aws/credentials
+.aws/config
+**/secrets/
+.secrets/
+secrets.yaml
+secrets.yml
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# Paths previously leaked into git (keep ignored even if patterns change).
+# History scrub alone is not enough for new checkouts — see docs/ops/SECRETS_ROTATION.md.
+backend/encryption.key
+backend/app.db
+backend/security_analysis.db
+backend/test_db_leaks.db
+backend/test_verification.db
+backend/*.db
+
+# ---------------------------------------------------------------------------
+# Local runtime / data stores
+# ---------------------------------------------------------------------------
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.rdb
+dump.rdb
+
+# Uploaded documents (runtime; keep directory with .gitkeep only)
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Logs and process IDs
+*.log
+logs/
+*.pid
+backend.log
+backend.pid
+backend/backend.pid
+cloud-sql-proxy.log
+cloud-sql-proxy.pid
+
+# ---------------------------------------------------------------------------
+# IDE / OS
+# ---------------------------------------------------------------------------
 .vscode/
 .idea/
+.windsurf/
 *.swp
 *.swo
 *~
-
-# OS generated files
 .DS_Store
 .DS_Store?
 ._*
@@ -19,14 +102,25 @@
 ehthumbs.db
 Thumbs.db
 
-# Node.js
+# ---------------------------------------------------------------------------
+# Node / frontend
+# ---------------------------------------------------------------------------
 node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+.pnpm-debug.log*
+.next/
+frontend/.next/
+out/
+*.tsbuildinfo
+frontend/tsconfig.tsbuildinfo
 
-# Python
+# ---------------------------------------------------------------------------
+# Python / backend
+# ---------------------------------------------------------------------------
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 *.so
@@ -47,102 +141,42 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-
-# Virtual environments
 .venv/
 venv/
 env/
 ENV/
 env.bak/
 venv.bak/
-
-# Database files
-*.db
-*.sqlite
-*.sqlite3
-
-# Logs
-*.log
-logs/
-
-# Cache
-.cache/
-*.cache
-
-# Docker
-.dockerignore
-
-# Test coverage
-coverage/
-.nyc_output/
-.coverage
-htmlcov/
-
-# Build outputs
-build/
-dist/
-out/
-
-# Next.js
-.next/
-
-# TypeScript
-*.tsbuildinfo
-
-# Temporary files
-tmp/
-temp/
-*.tmp
-*.temp
-
-# Process ID files
-*.pid
-
-# Redis dump (local dev)
-dump.rdb
-
-# Uploaded documents (runtime; keep directory with .gitkeep only)
-backend/uploads/*
-!backend/uploads/.gitkeep
-
-# Encryption keys and certificates
-*.key
-*.pem
-*.crt
-*.p12
-
-# Explicitly deny known-sensitive artifacts that were previously tracked.
-# Removing them from the index alone is not enough once they've been committed;
-# a history scrub (git-filter-repo / BFG) is still required — see
-# docs/ops/SECRETS_ROTATION.md.
-backend/encryption.key
-backend/app.db
-backend/*.db
-coverage.xml
-backend/htmlcov/
-backend.log
-backend.pid
-cloud-sql-proxy.log
-cloud-sql-proxy.pid
-service-account.json
-service-account*.json
-google-credentials.json
-
-# Build / IDE artefacts that should not be committed
-**/__pycache__/
 **/.pytest_cache/
 **/.mypy_cache/
 **/.ruff_cache/
-frontend/.next/
-frontend/tsconfig.tsbuildinfo
 
-# Test results and reports
+# ---------------------------------------------------------------------------
+# Test / coverage / benchmarks
+# ---------------------------------------------------------------------------
+coverage/
+.nyc_output/
+.coverage
+.coverage.*
+htmlcov/
+backend/htmlcov/
+coverage.xml
+**/coverage.xml
+.benchmarks/
 *_test_results.json
 *_test_report.json
 test_results*.json
 test_report*.json
 
-# Debug and temporary scripts
+# ---------------------------------------------------------------------------
+# Scratch / temporary / caches
+# ---------------------------------------------------------------------------
+.cache/
+*.cache
+tmp/
+temp/
+*.tmp
+*.temp
 debug_*.py
 # Scratch one-off scripts at repo root only (not backend/tests)
 /test_*.py
