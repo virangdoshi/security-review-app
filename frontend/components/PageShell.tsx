@@ -104,23 +104,41 @@ export default function PageShell({
   )
 }
 
+/** Default destinations for section crumbs when a page omits `href`. */
+const SECTION_HREFS: Record<string, string> = {
+  Overview: '/',
+  Reviews: '/reviews',
+  Knowledge: '/integrations',
+  System: '/settings',
+  Assistant: '/managed-chat',
+}
+
+function crumbHref(item: Crumb, isLast: boolean): string | undefined {
+  if (isLast) return undefined
+  if (item.href) return item.href
+  return SECTION_HREFS[item.label]
+}
+
 function Breadcrumbs({ items }: { items: Crumb[] }) {
   return (
-    <nav className="flex items-center gap-1.5 text-xs text-fg-subtle">
+    <nav className="flex items-center gap-1.5 text-xs text-fg-subtle" aria-label="Breadcrumb">
       <Link href="/" className="hover:text-fg transition-colors" aria-label="Home">
         <HomeIcon className="w-3.5 h-3.5" />
       </Link>
       {items.map((item, i) => {
         const isLast = i === items.length - 1
+        const href = crumbHref(item, isLast)
         return (
-          <span key={i} className="flex items-center gap-1.5">
+          <span key={`${item.label}-${i}`} className="flex items-center gap-1.5">
             <ChevronRightIcon className="w-3 h-3" />
-            {item.href && !isLast ? (
-              <Link href={item.href} className="hover:text-fg transition-colors">
+            {href ? (
+              <Link href={href} className="hover:text-fg transition-colors">
                 {item.label}
               </Link>
             ) : (
-              <span className={isLast ? 'text-fg font-medium' : ''}>{item.label}</span>
+              <span className={isLast ? 'text-fg font-medium' : ''} aria-current={isLast ? 'page' : undefined}>
+                {item.label}
+              </span>
             )}
           </span>
         )

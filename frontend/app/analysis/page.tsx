@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ShieldCheckIcon } from '@heroicons/react/24/outline'
 import PageShell from '@/components/PageShell'
@@ -8,18 +8,18 @@ import AnalysisResults from '@/components/AnalysisResults'
 import { apiClient } from '@/lib/apiClient'
 import { Analysis, Document } from '@/types'
 
-export default function AnalysisPage() {
+function AnalysisPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [mounted, setMounted] = useState(false)
   const [currentDocument, setCurrentDocument] = useState<Document | null>(null)
   const [, setCurrentAnalysis] = useState<Analysis | null>(null)
 
   useEffect(() => {
-    setMounted(true)
     const documentId = searchParams.get('documentId')
     if (documentId && documentId !== 'undefined' && documentId !== 'null') {
-      fetchDocument(documentId)
+      void fetchDocument(documentId)
+    } else {
+      setCurrentDocument(null)
     }
   }, [searchParams])
 
@@ -42,11 +42,9 @@ export default function AnalysisPage() {
     router.push('/reviews')
   }
 
-  if (!mounted) return null
-
   return (
     <PageShell
-      crumbs={[{ label: 'Reviews' }, { label: 'Analysis' }]}
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'Analysis' }]}
       title={currentDocument?.filename || currentDocument?.title || 'Security analysis'}
       description={
         currentDocument
@@ -54,7 +52,7 @@ export default function AnalysisPage() {
           : 'Select a document to start an analysis.'
       }
       showBack
-      backHref="/documents/indexed"
+      backHref="/documents"
     >
       {currentDocument ? (
         <AnalysisResults
@@ -80,5 +78,30 @@ export default function AnalysisPage() {
         </div>
       )}
     </PageShell>
+  )
+}
+
+function AnalysisPageFallback() {
+  return (
+    <PageShell
+      crumbs={[{ label: 'Reviews', href: '/reviews' }, { label: 'Analysis' }]}
+      title="Security analysis"
+      description="Loading…"
+      showBack
+      backHref="/documents"
+    >
+      <div className="panel p-8 flex items-center justify-center gap-2 text-xs text-fg-muted">
+        <div className="w-3.5 h-3.5 rounded-full border-2 border-border border-t-accent animate-spin" />
+        Loading…
+      </div>
+    </PageShell>
+  )
+}
+
+export default function AnalysisPage() {
+  return (
+    <Suspense fallback={<AnalysisPageFallback />}>
+      <AnalysisPageInner />
+    </Suspense>
   )
 }

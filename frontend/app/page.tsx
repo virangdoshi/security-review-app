@@ -12,6 +12,8 @@ import {
   ArrowUpRightIcon,
   ArrowDownRightIcon,
   LinkIcon,
+  HomeIcon,
+  ChevronRightIcon,
 } from '@heroicons/react/24/outline'
 import Header from '@/components/Header'
 import SidebarNavigation from '@/components/SidebarNavigation'
@@ -149,6 +151,17 @@ export default function Home() {
 
         <main className="flex-1 overflow-y-auto">
           <div className="max-w-[1400px] mx-auto px-4 lg:px-6 py-4 space-y-4">
+            <nav
+              className="flex items-center gap-1.5 text-xs text-fg-subtle"
+              aria-label="Breadcrumb"
+            >
+              <HomeIcon className="w-3.5 h-3.5" aria-hidden />
+              <ChevronRightIcon className="w-3 h-3" aria-hidden />
+              <span className="text-fg font-medium" aria-current="page">
+                Dashboard
+              </span>
+            </nav>
+
             {/* ---------- Page title row ---------- */}
             <div className="flex items-center justify-between gap-3">
               <div>

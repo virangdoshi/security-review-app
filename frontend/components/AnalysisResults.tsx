@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Document, Analysis } from '@/types'
 import {
-  PlayIcon,
   CheckCircleIcon,
   ClockIcon,
   ArrowLeftIcon,
   ExclamationTriangleIcon,
 } from '@heroicons/react/24/outline'
+
+/** Avoid double POST /analyze under React Strict Mode remounts; keep analysis id to resume poll. */
+const autoStartedRuns = new Map<string, { analysisId: string } | 'pending'>()
 import ExportOptions from './ExportOptions'
 import ConfluenceSaveOptions from './ConfluenceSaveOptions'
 import NotionSaveOptions from './NotionSaveOptions'
@@ -190,21 +192,6 @@ export default function AnalysisResults({
     return cleanup
   }
 
-  useEffect(() => {
-    const aid = existingAnalysisId?.trim()
-    if (!aid) return
-    setAnalyzing(true)
-    setAnalysis(null)
-    setError(null)
-    setProgress(0)
-    const cleanup = scheduleStatusPolling(aid)
-    return () => {
-      cleanup()
-      pollCleanupRef.current = null
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only follow analysis id from URL when it appears
-  }, [existingAnalysisId])
-
   const startAnalysis = async () => {
     stopPolling()
     setAnalyzing(true)
@@ -213,6 +200,7 @@ export default function AnalysisResults({
     setProgress(0)
     setLiveStatus(null)
 
+    const docId = document.id?.trim()
     try {
       const response = await apiClient('/api/analysis/analyze', {
         method: 'POST',
@@ -230,14 +218,68 @@ export default function AnalysisResults({
       if (!analysisId) {
         throw new Error('Analysis failed to start: missing analysis id')
       }
+      if (docId) autoStartedRuns.set(docId, { analysisId })
       // Keep placeholder out of the "complete" UI — only poll until terminal status.
       scheduleStatusPolling(analysisId)
     } catch (err) {
       console.error('Analysis start error:', err)
       setError(err instanceof Error ? err.message : 'Analysis failed')
       setAnalyzing(false)
+      if (docId) autoStartedRuns.delete(docId)
     }
   }
+
+  useEffect(() => {
+    const aid = existingAnalysisId?.trim()
+    if (aid) {
+      setAnalyzing(true)
+      setAnalysis(null)
+      setError(null)
+      setProgress(0)
+      const cleanup = scheduleStatusPolling(aid)
+      return () => {
+        cleanup()
+        pollCleanupRef.current = null
+      }
+    }
+
+    const docId = document.id?.trim()
+    if (!docId) return
+
+    const existingRun = autoStartedRuns.get(docId)
+    if (existingRun && existingRun !== 'pending') {
+      setAnalyzing(true)
+      setError(null)
+      const cleanup = scheduleStatusPolling(existingRun.analysisId)
+      return () => {
+        cleanup()
+        pollCleanupRef.current = null
+      }
+    }
+
+    if (existingRun === 'pending') {
+      setAnalyzing(true)
+      const wait = setInterval(() => {
+        const run = autoStartedRuns.get(docId)
+        if (run && run !== 'pending') {
+          clearInterval(wait)
+          scheduleStatusPolling(run.analysisId)
+        }
+        if (!autoStartedRuns.has(docId)) {
+          clearInterval(wait)
+        }
+      }, 250)
+      return () => clearInterval(wait)
+    }
+
+    autoStartedRuns.set(docId, 'pending')
+    void startAnalysis()
+    return () => {
+      stopPolling()
+      pollCleanupRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- bootstrap once per document / existing analysis id
+  }, [existingAnalysisId, document.id])
 
   // Only set once status is completed — never treat start placeholders as done.
   const analysisComplete = !!analysis && !analyzing
@@ -391,29 +433,10 @@ export default function AnalysisResults({
                 : 'Size unknown'}
             </div>
           </div>
-          {!analyzing && (
-            <button onClick={startAnalysis} className="btn btn-primary">
-              <PlayIcon className="w-3.5 h-3.5" />
-              Start analysis
-            </button>
-          )}
         </div>
       </div>
 
-      {!analyzing ? (
-        <div className="panel p-4">
-          <div className="text-2xs font-semibold uppercase tracking-wider text-fg-muted mb-2">
-            Analysis checklist
-          </div>
-          <ul className="text-sm text-fg-muted space-y-1.5">
-            <li>• System components and architecture</li>
-            <li>• Security controls and mechanisms</li>
-            <li>• STRIDE-based threat modeling</li>
-            <li>• Compliance with security policies</li>
-            <li>• Missing security requirements</li>
-          </ul>
-        </div>
-      ) : (
+      {analyzing || !error ? (
         <div className="space-y-3">
           {liveStatus ? (
             <AnalysisStatusPanel live={liveStatus} />
@@ -423,10 +446,10 @@ export default function AnalysisResults({
                 <div className="w-3 h-3 rounded-full border-2 border-border border-t-accent animate-spin" />
                 <div>
                   <div className="text-sm font-medium text-fg">
-                    Security review in progress…
+                    {analyzing ? 'Security review in progress…' : 'Starting security review…'}
                   </div>
                   <div className="text-2xs text-fg-muted">
-                    Waiting for the first status update…
+                    Analysis starts automatically — waiting for the first status update…
                   </div>
                 </div>
               </div>
@@ -434,7 +457,7 @@ export default function AnalysisResults({
                 <div
                   className="h-full transition-all duration-500"
                   style={{
-                    width: `${progress}%`,
+                    width: `${Math.max(progress, analyzing ? 8 : 4)}%`,
                     background: 'rgb(var(--accent))',
                   }}
                 />
@@ -443,12 +466,11 @@ export default function AnalysisResults({
           )}
           {existingAnalysisId?.trim() ? (
             <p className="text-2xs text-fg-subtle px-1">
-              A security review was started automatically for this document. Tracking
-              that run — no second analysis will be started.
+              Tracking the review that was started automatically for this document.
             </p>
           ) : null}
         </div>
-      )}
+      ) : null}
 
       {error && (
         <div
@@ -459,7 +481,14 @@ export default function AnalysisResults({
           <div className="flex-1">
             <div className="font-medium text-fg">Analysis failed</div>
             <div className="text-xs text-fg-muted mt-0.5">{error}</div>
-            <button onClick={startAnalysis} className="btn btn-secondary mt-2">
+            <button
+              onClick={() => {
+                const docId = document.id?.trim()
+                if (docId) autoStartedRuns.delete(docId)
+                void startAnalysis()
+              }}
+              className="btn btn-secondary mt-2"
+            >
               Try again
             </button>
           </div>

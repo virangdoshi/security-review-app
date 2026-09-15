@@ -91,6 +91,18 @@ class Settings(BaseSettings):
     pinecone_environment: str = Field(default="", alias="PINECONE_ENVIRONMENT")
     default_llm_provider: str = Field(default="openai", alias="DEFAULT_LLM_PROVIDER")
 
+    # OpenAI-compatible local LLM (Ollama, LM Studio, etc.)
+    local_llm_base_url: str = Field(
+        default="http://127.0.0.1:11434/v1", alias="LOCAL_LLM_BASE_URL"
+    )
+    local_llm_model: str = Field(default="", alias="LOCAL_LLM_MODEL")
+    local_llm_api_key: str = Field(default="ollama", alias="LOCAL_LLM_API_KEY")
+    # Hybrid security review asks for large JSON; 14B+ local models often need
+    # well over 5 minutes. Keep listing/test probes on shorter callers.
+    local_llm_timeout_seconds: float = Field(
+        default=900.0, alias="LOCAL_LLM_TIMEOUT_SECONDS"
+    )
+
     @field_validator("max_file_size", mode="before")
     @classmethod
     def _parse_size(cls, v):
