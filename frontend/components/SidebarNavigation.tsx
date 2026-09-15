@@ -6,7 +6,6 @@ import {
   ShieldCheckIcon,
   DocumentTextIcon,
   ChartBarIcon,
-  ArrowUpTrayIcon,
   MagnifyingGlassIcon,
   LinkIcon,
   Cog6ToothIcon,
@@ -50,7 +49,6 @@ const navSections: NavSection[] = [
     items: [
       { id: 'analysis', label: 'New review', href: '/documents', icon: ShieldCheckIcon },
       { id: 'documents-list', label: 'Documents', href: '/documents/indexed', icon: DocumentTextIcon },
-      { id: 'upload', label: 'Upload', href: '/upload', icon: ArrowUpTrayIcon },
       { id: 'reviews', label: 'History', href: '/reviews', icon: EyeIcon },
     ],
   },
@@ -58,7 +56,7 @@ const navSections: NavSection[] = [
     id: 'knowledge',
     label: 'Knowledge',
     items: [
-      { id: 'search', label: 'Search', href: '/search', icon: MagnifyingGlassIcon },
+      { id: 'search', label: 'Search', href: '/documents?mode=search', icon: MagnifyingGlassIcon },
       { id: 'integrations', label: 'Integrations', href: '/integrations', icon: LinkIcon, dotClass: 'sev-dot-ok' },
     ],
   },

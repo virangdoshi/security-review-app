@@ -140,6 +140,8 @@ publish/cosign, full suite rehab.
 
 ## Operator actions required before the first production deploy
 
+Follow the step-by-step Compose-on-VM runbook: [PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md).
+
 1. **Provision a secret store** and populate `SECRET_KEY`, `FERNET_KEY`,
    `DATABASE_URL`, and integration credentials there. Do not store them
    on disk in prod hosts.

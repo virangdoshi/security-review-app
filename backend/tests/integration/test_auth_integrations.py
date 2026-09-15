@@ -222,6 +222,70 @@ class TestNotionUrlFetch:
         assert data["auto_analysis"]["started"] is True
         assert data["auto_analysis"]["analysis_id"] == "analysis-notion-url"
 
+    def test_fetch_app_notion_com_url_uses_api_not_http(
+        self, test_client, auth_headers, test_db, registered_user
+    ):
+        """Share links on app.notion.com must use Notion API (raw HTTP fails on CSP headers)."""
+        from app.credentials_service import UserIntegrationCredentialsService
+
+        UserIntegrationCredentialsService.store_credentials(
+            test_db,
+            registered_user.id,
+            "notion",
+            "notion",
+            {"api_key": "secret_test"},
+        )
+        UserIntegrationCredentialsService.update_connection_status(
+            test_db, registered_user.id, "notion", "connected"
+        )
+
+        mock_doc = MagicMock()
+        mock_doc.id = "3c2832f4-58e1-813d-99bb-f191d0d09096"
+        mock_doc.title = "Sample PRDs"
+        mock_doc.content = "Design doc body"
+        mock_doc.source_url = (
+            "https://app.notion.com/p/Sample-PRDs-3c2832f458e1813d99bbf191d0d09096"
+        )
+
+        mock_notion = MagicMock()
+        mock_notion.authenticate = AsyncMock(return_value=True)
+        mock_notion.get_document = AsyncMock(return_value=mock_doc)
+        mock_notion.close = AsyncMock()
+
+        with patch(
+            "app.routers.knowledge_integrations.NotionIntegration",
+            return_value=mock_notion,
+        ), patch(
+            "app.routers.knowledge_integrations.AutoAnalysisService.start_auto_analysis",
+            new_callable=AsyncMock,
+            return_value={
+                "started": True,
+                "analysis_id": "analysis-app-notion",
+                "status": "started",
+                "message": "ok",
+            },
+        ), patch(
+            "app.services.vector_service.VectorService",
+        ) as MockVS, patch(
+            "aiohttp.ClientSession"
+        ) as MockSession:
+            vs = MockVS.return_value
+            vs.enabled = True
+            vs.index = MagicMock()
+            vs.process_and_ingest_document = AsyncMock(return_value={"success": True})
+            res = test_client.post(
+                "/api/integrations/fetch-document-by-url",
+                headers=auth_headers,
+                json={
+                    "url": "https://app.notion.com/p/Sample-PRDs-and-Design-Docs-3c2832f458e1813d99bbf191d0d09096"
+                },
+            )
+        assert res.status_code == 200, res.text
+        assert res.json()["document"]["title"] == "Sample PRDs"
+        mock_notion.get_document.assert_awaited()
+        # Must not fall through to raw HTTP fetch
+        MockSession.assert_not_called()
+
 
 class TestNotionSaveApi:
     def test_save_to_notion_creates_page(

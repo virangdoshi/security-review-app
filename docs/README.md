@@ -30,6 +30,7 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | [THREAT_MODELING_GUIDE.md](THREAT_MODELING_GUIDE.md) | Threat modeling frameworks |
 | [ONE_SHOT_OPTIMIZATION_GUIDE.md](ONE_SHOT_OPTIMIZATION_GUIDE.md) | One-shot analysis mode |
 | [GEMINI_CONFIGURATION_GUIDE.md](GEMINI_CONFIGURATION_GUIDE.md) | Gemini provider setup |
+| [LOCAL_LLM_GUIDE.md](LOCAL_LLM_GUIDE.md) | Local / Ollama OpenAI-compatible provider |
 | [GEMINI_SECURITY_REVIEW_OVERVIEW.md](GEMINI_SECURITY_REVIEW_OVERVIEW.md) | Hybrid / Gemini runtime path |
 
 ## Integrations and knowledge
@@ -59,6 +60,7 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 |-------|--------|
 | [VERBOSE_LLM_LOGGING.md](VERBOSE_LLM_LOGGING.md) | LLM trace logging |
 | [RAW_OUTPUT_CAPTURE.md](RAW_OUTPUT_CAPTURE.md) | Raw LLM output capture |
+| [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
 | [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) | Production readiness (Phases 1–4 complete for v1) |
 | [ops/HARDENING_PASS_SUMMARY.md](ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes and architecture deltas |
 | [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md) | Create first admin / manage users |
