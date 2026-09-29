@@ -61,7 +61,7 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | [VERBOSE_LLM_LOGGING.md](VERBOSE_LLM_LOGGING.md) | LLM trace logging |
 | [RAW_OUTPUT_CAPTURE.md](RAW_OUTPUT_CAPTURE.md) | Raw LLM output capture |
 | [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
-| [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) | Production readiness (Phases 1–4 complete for v1) |
+| [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) | Production readiness (Phases 1–5 complete for v1) |
 | [ops/HARDENING_PASS_SUMMARY.md](ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes and architecture deltas |
 | [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md) | Create first admin / manage users |
 | [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md) | Postgres backup and restore |
@@ -74,7 +74,8 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 - Browser: sign in at `/login`; JWT in HttpOnly cookie; UI calls same-origin `/api/*` via `frontend/lib/apiClient.ts`.
 - API clients: `POST /api/auth/login/token` → `Authorization: Bearer …`.
 - Routes are dual-mounted at `/api/...` and `/api/v1/...`.
-- Schema: `alembic upgrade head` (not ad-hoc `init_db` in production).
+- Schema: `alembic upgrade head` (prod entrypoint runs this and fails closed on error; not ad-hoc `init_db`).
+- Document ownership: `documents.user_id` (legacy null owners are superuser-only until backfilled).
 
 ## Sample documents
 
@@ -82,4 +83,4 @@ Example PRDs and TDDs for demos and evals live under [sample-prds-and-design/](s
 
 ## Ops scripts
 
-Useful maintenance scripts are under [backend/scripts/](../backend/scripts/) (e.g. `compare_reviews.py`, `clear_and_reindex.py`, `enable_verbose_llm_logging.py`, `raw_output_manager.py`).
+Useful maintenance scripts are under [backend/scripts/](../backend/scripts/) (e.g. `create_admin.py`, `backfill_document_owners.py`, `smoke.sh`, `compare_reviews.py`, `clear_and_reindex.py`).

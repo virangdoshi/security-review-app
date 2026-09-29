@@ -29,17 +29,23 @@ def get_active_document_services_count():
 class DocumentService:
     """Document service with Pinecone vector database as primary storage"""
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, user_id: str = ""):
         self.db = db
+        self.user_id = (user_id or "").strip()
         self._created_at = datetime.utcnow()
         self._instance_id = id(self)
         
-        # Initialize vector service
+        # Initialize vector service (soft-degrade: SQL catalog ops still work)
         self.vector_service = VectorService()
         if not self.vector_service.enabled:
-            error_msg = "Pinecone vector service is required but not enabled"
-            logger.error(error_msg)
-            raise RuntimeError(error_msg)
+            logger.warning(
+                "Pinecone vector service is not enabled; vector-backed document "
+                "operations will fail until configured",
+                {
+                    "instance_id": self._instance_id,
+                    "user_id": self.user_id or None,
+                },
+            )
         
         # Track this instance
         _active_services.add(self)
@@ -48,7 +54,8 @@ class DocumentService:
             'instance_id': self._instance_id,
             'vector_service_enabled': self.vector_service.enabled,
             'active_services_count': len(_active_services),
-            'db_session_id': id(db) if db else None
+            'db_session_id': id(db) if db else None,
+            'user_id': self.user_id or None,
         })
 
     def __del__(self):
@@ -114,15 +121,23 @@ class DocumentService:
         file_size_bytes: int,
         content: Optional[str] = None,
         file_path: Optional[str] = None,
-        source_url: Optional[str] = None
+        source_url: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Document:
         """Create a new document record using Pinecone vector database"""
+        owner_id = (user_id or self.user_id or "").strip()
+        if not owner_id:
+            raise ValueError("user_id is required to create a document")
+        if not self.vector_service.enabled:
+            raise RuntimeError("Pinecone vector service is required to create documents")
+
         logger.info("Creating document record", {
             'document_id': id,
             'filename': filename,
             'document_type': document_type,
             'file_size_bytes': file_size_bytes,
-            'has_content': content is not None
+            'has_content': content is not None,
+            'user_id': owner_id,
         })
         
         try:
@@ -148,7 +163,8 @@ class DocumentService:
                 'created_at': datetime.utcnow().isoformat(),
                 'tags': ['document', document_type],
                 'document_type': document_type,
-                'security_relevant': False
+                'security_relevant': False,
+                'user_id': owner_id,
             }
             
             # Ingest document into Pinecone with image processing
@@ -177,14 +193,24 @@ class DocumentService:
             })
             
             # Store minimal SQL metadata (file_path for delete cleanup only; no content - Pinecone is source of truth)
-            await self._store_document_metadata(id, filename, document_type, file_size_bytes, file_path, source_url, content=None)
+            await self._store_document_metadata(
+                id,
+                filename,
+                document_type,
+                file_size_bytes,
+                file_path,
+                source_url,
+                content=None,
+                user_id=owner_id,
+            )
             
             logger.info(f"Document created successfully", {
                 'document_id': id,
                 'filename': filename,
                 'document_type': document_type,
                 'file_size_bytes': file_size_bytes,
-                'storage_type': 'pinecone'
+                'storage_type': 'pinecone',
+                'user_id': owner_id,
             })
             
             return Document(
@@ -214,6 +240,7 @@ class DocumentService:
         document_type_label: str,
         content_for_size: str,
         pinecone_namespace: str,
+        user_id: Optional[str] = None,
     ) -> None:
         """
         Ensure a row exists in `documents` so GET /api/documents/indexed can list KB-sourced pages.
@@ -235,6 +262,7 @@ class DocumentService:
             size_b = len((content_for_size or "").encode("utf-8"))
             url = (source_url or "")[:2048]
             ns = (pinecone_namespace or "").strip()[:1024]
+            owner_id = (user_id or self.user_id or "").strip() or None
 
             existing = self.db.query(DocumentTable).filter(DocumentTable.id == sid).first()
             if existing:
@@ -245,6 +273,8 @@ class DocumentService:
                 existing.file_path = ns
                 existing.uploaded_at = datetime.utcnow()
                 existing.status = "indexed"
+                if owner_id and not existing.user_id:
+                    existing.user_id = owner_id
             else:
                 self.db.add(
                     DocumentTable(
@@ -257,6 +287,7 @@ class DocumentService:
                         size_bytes=size_b,
                         status="indexed",
                         source_url=url,
+                        user_id=owner_id,
                     )
                 )
             self.db.commit()
@@ -290,11 +321,22 @@ class DocumentService:
             pass
         return base
 
-    async def _store_document_metadata(self, id: str, filename: str, document_type: str, file_size_bytes: int, file_path: Optional[str], source_url: Optional[str], content: Optional[str] = None) -> None:
+    async def _store_document_metadata(
+        self,
+        id: str,
+        filename: str,
+        document_type: str,
+        file_size_bytes: int,
+        file_path: Optional[str],
+        source_url: Optional[str],
+        content: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> None:
         """Store minimal document metadata in SQL (file_path for delete cleanup only). Content is not stored; Pinecone is the index."""
         try:
             from app.database import DocumentTable
 
+            owner_id = (user_id or self.user_id or "").strip() or None
             existing = self.db.query(DocumentTable).filter(DocumentTable.id == id).first()
             if existing:
                 existing.filename = filename
@@ -304,6 +346,8 @@ class DocumentService:
                 existing.source_url = source_url
                 existing.uploaded_at = datetime.utcnow()
                 existing.status = "uploaded"
+                if owner_id:
+                    existing.user_id = owner_id
                 # Do not set existing.content - keep Pinecone as sole content store
             else:
                 db_document = DocumentTable(
@@ -316,6 +360,7 @@ class DocumentService:
                     file_path=file_path,
                     source_url=source_url,
                     content=None,
+                    user_id=owner_id,
                 )
                 self.db.add(db_document)
             self.db.commit()
@@ -501,7 +546,8 @@ class DocumentService:
                 namespace="documents",
                 skip=skip,
                 limit=limit,
-                document_type_filter=document_type
+                document_type_filter=document_type,
+                user_id_filter=self.user_id or None,
             )
             documents = []
             for result in results:
@@ -548,6 +594,9 @@ class DocumentService:
             from sqlalchemy import desc, func, or_
 
             qry = self.db.query(DocumentTable)
+            # Tenant isolation: non-empty user_id scopes the catalog.
+            if self.user_id and self.user_id != "default":
+                qry = qry.filter(DocumentTable.user_id == self.user_id)
             if document_type and str(document_type).strip():
                 qry = qry.filter(
                     func.lower(DocumentTable.document_type)
@@ -694,6 +743,17 @@ class DocumentService:
     async def delete_document(self, document_id: str) -> bool:
         """Delete a document from Pinecone (by id and by chunk metadata) and remove SQL row + file."""
         try:
+            from app.document_access import assert_document_access
+
+            if self.user_id and self.user_id != "default":
+                assert_document_access(
+                    self.db,
+                    document_id,
+                    user_id=self.user_id,
+                    is_superuser=False,
+                    require_catalog_row=True,
+                )
+
             namespaces = list(self._pinecone_namespaces_for_lookup(document_id))
             for namespace in namespaces:
                 await self.vector_service.delete_documents([document_id], namespace=namespace)
@@ -706,6 +766,10 @@ class DocumentService:
             return True
             
         except Exception as e:
+            from fastapi import HTTPException
+
+            if isinstance(e, HTTPException):
+                raise
             logger.error(f"Failed to delete document {document_id}: {e}")
             return False
     

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import List, Optional
 
 from app.database import get_db
+from app.document_access import assert_document_access
 from app.logging_config import get_logger
 from app.models import Document, DocumentType, DocumentResponse, IndexedDocumentsListResponse, User
 from app.rate_limit import limiter
@@ -16,6 +17,17 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+def _uid(user: User) -> str:
+    return str(user.id)
+
+
+def _scope_user_id(user: User) -> str:
+    """Empty scope for superusers so catalog/list is not tenant-filtered."""
+    if getattr(user, "is_superuser", False):
+        return ""
+    return str(user.id)
 
 @router.post("/upload")
 @limiter.limit("30/minute")
@@ -35,16 +47,32 @@ async def upload_document(
         if not file.filename:
             raise HTTPException(status_code=400, detail="No file provided")
         
-        # Determine document type if not provided
-        if not document_type:
-            if file.filename.lower().endswith('.pdf'):
-                document_type = DocumentType.PDF
-            elif file.filename.lower().endswith(('.md', '.markdown')):
-                document_type = DocumentType.MARKDOWN
-            elif file.filename.lower().endswith(('.txt', '.text')):
-                document_type = DocumentType.TEXT
-            else:
-                raise HTTPException(status_code=400, detail="Unsupported file type")
+        # Determine document type from extension (do not trust client-supplied type alone)
+        name_lower = file.filename.lower()
+        if name_lower.endswith('.pdf'):
+            inferred_type = DocumentType.PDF
+        elif name_lower.endswith(('.md', '.markdown')):
+            inferred_type = DocumentType.MARKDOWN
+        elif name_lower.endswith(('.txt', '.text')):
+            inferred_type = DocumentType.TEXT
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported file type")
+
+        if document_type:
+            normalized = str(document_type).lower().strip()
+            inferred_val = str(inferred_type.value if hasattr(inferred_type, "value") else inferred_type)
+            aliases = {
+                "pdf": {"pdf"},
+                "markdown": {"markdown", "md"},
+                "text": {"text", "txt"},
+            }
+            allowed = aliases.get(inferred_val, {inferred_val})
+            if normalized not in allowed and normalized != inferred_val:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"document_type {document_type!r} does not match file extension",
+                )
+        document_type = inferred_type
         
         from app.config import get_settings
         from app.upload_validation import read_upload_bounded
@@ -70,7 +98,7 @@ async def upload_document(
             except UnicodeDecodeError:
                 text_content = content.decode("utf-8", errors="replace")
 
-        doc_service = DocumentService(db)
+        doc_service = DocumentService(db, user_id=_uid(current_user))
         document = await doc_service.create_document(
             id=file_id,
             filename=file.filename,
@@ -78,7 +106,8 @@ async def upload_document(
             file_size_bytes=len(content),
             content=text_content,
             file_path=file_path,
-            source_url=source_url
+            source_url=source_url,
+            user_id=_uid(current_user),
         )
         
         # Automatically index the uploaded document with vectorization
@@ -116,6 +145,8 @@ async def upload_document(
         
         return document_dict
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Upload failed with error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
@@ -131,7 +162,7 @@ async def list_documents_api(
 ):
     """List all documents from Pinecone (no SQL)."""
     try:
-        doc_service = DocumentService(db)
+        doc_service = DocumentService(db, user_id=_scope_user_id(current_user))
         documents = await doc_service.list_documents(skip=skip, limit=limit, document_type=document_type)
         return [
             DocumentResponse(
@@ -166,7 +197,7 @@ async def list_all_indexed_documents(
     try:
         limit = min(max(limit, 1), 500)
         skip = max(skip, 0)
-        doc_service = DocumentService(db)
+        doc_service = DocumentService(db, user_id=_scope_user_id(current_user))
         documents, total = await doc_service.list_all_indexed_documents(
             skip=skip, limit=limit, document_type=document_type, q=q
         )
@@ -258,6 +289,8 @@ async def search_documents(
         
         return {"documents": unique_documents, "total": len(unique_documents)}
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Search failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
@@ -273,8 +306,10 @@ async def list_documents_root(
 ):
     """List uploaded documents (Pinecone-backed; same source as GET /documents)."""
     try:
-        doc_service = DocumentService(db)
+        doc_service = DocumentService(db, user_id=_scope_user_id(current_user))
         return await doc_service.list_documents(skip=skip, limit=limit, document_type=document_type)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to list documents: {str(e)}")
 
@@ -289,7 +324,13 @@ async def get_document(
     Get document details
     """
     try:
-        doc_service = DocumentService(db)
+        assert_document_access(
+            db,
+            document_id,
+            user_id=_uid(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
+        doc_service = DocumentService(db, user_id=_uid(current_user))
         document = await doc_service.get_document(document_id)
         
         if not document:
@@ -297,6 +338,8 @@ async def get_document(
             
         return document
         
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get document: {str(e)}")
 
@@ -311,7 +354,13 @@ async def get_document_content(
     Get document content
     """
     try:
-        doc_service = DocumentService(db)
+        assert_document_access(
+            db,
+            document_id,
+            user_id=_uid(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
+        doc_service = DocumentService(db, user_id=_uid(current_user))
         content = await doc_service.get_document_content(document_id)
         
         if not content:
@@ -319,6 +368,8 @@ async def get_document_content(
             
         return {"content": content}
         
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to get document content: {str(e)}")
 
@@ -333,7 +384,16 @@ async def delete_document(
     Delete a document
     """
     try:
-        doc_service = DocumentService(db)
+        assert_document_access(
+            db,
+            document_id,
+            user_id=_uid(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
+        doc_service = DocumentService(db, user_id=_uid(current_user))
+        # Superusers bypass service-level owner check by clearing user_id scope after assert
+        if getattr(current_user, "is_superuser", False):
+            doc_service.user_id = ""
         success = await doc_service.delete_document(document_id)
         
         if not success:
@@ -341,6 +401,8 @@ async def delete_document(
             
         return {"message": "Document deleted successfully"}
         
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to delete document: {str(e)}")
 
@@ -355,7 +417,13 @@ async def process_document(
     Process document content (extract text, etc.)
     """
     try:
-        doc_service = DocumentService(db)
+        assert_document_access(
+            db,
+            document_id,
+            user_id=_uid(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
+        doc_service = DocumentService(db, user_id=_uid(current_user))
         success = await doc_service.process_document(document_id)
         
         if not success:
@@ -363,6 +431,8 @@ async def process_document(
             
         return {"message": "Document processed successfully"}
         
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to process document: {str(e)}")
 
@@ -377,8 +447,14 @@ async def generate_document_summary(
     Generate a comprehensive summary of document content using LLM
     """
     try:
+        assert_document_access(
+            db,
+            document_id,
+            user_id=_uid(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
         # Get document content
-        doc_service = DocumentService(db)
+        doc_service = DocumentService(db, user_id=_uid(current_user))
         content = await doc_service.get_document_content(document_id)
         
         if not content:
@@ -404,6 +480,8 @@ async def generate_document_summary(
             
         return {"summary": summary}
         
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate document summary: {str(e)}")
 
@@ -419,7 +497,13 @@ async def update_document_source_url(
     Update the source URL (KB link) for a document
     """
     try:
-        doc_service = DocumentService(db)
+        assert_document_access(
+            db,
+            document_id,
+            user_id=_uid(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
+        doc_service = DocumentService(db, user_id=_uid(current_user))
         
         # Check if document exists
         document = await doc_service.get_document(document_id)
@@ -443,7 +527,8 @@ async def update_document_source_url(
                     'created_at': current_doc.get('created_at', datetime.utcnow().isoformat()),
                     'tags': current_doc.get('tags', []),
                     'document_type': current_doc.get('metadata', {}).get('document_type', 'unknown'),
-                    'security_relevant': current_doc.get('metadata', {}).get('security_relevant', False)
+                    'security_relevant': current_doc.get('metadata', {}).get('security_relevant', False),
+                    'user_id': _uid(current_user),
                 }
                 
                 # Delete old document and ingest updated one
@@ -456,9 +541,13 @@ async def update_document_source_url(
             else:
                 raise HTTPException(status_code=404, detail="Document not found")
                 
+        except HTTPException:
+            raise
         except Exception as update_error:
             logger.error(f"Failed to update document in Pinecone: {update_error}")
             raise HTTPException(status_code=500, detail=f"Failed to update source URL: {str(update_error)}")
             
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to update source URL: {str(e)}")

@@ -590,8 +590,11 @@ async def update_integration_spaces(
             )
 
         # Reindex in-process so search/KB pick up the new scope without waiting for restart
-        asyncio.create_task(
-            IndexingService.perform_startup_indexing()
+        from app.services.task_queue import enqueue
+
+        enqueue(
+            lambda: IndexingService.perform_startup_indexing(),
+            name=f"reindex:{slug}",
         )
         return {
             "success": True,
@@ -821,12 +824,22 @@ async def _ingest_fetched_document_and_start_analysis(
             size_bytes=len((content or "").encode("utf-8")),
             status="uploaded",
             source_url=url,
+            user_id=str(user_id) if user_id else None,
         )
         db.add(new_document)
         db.commit()
     except Exception as db_error:
         logger.warning(f"Failed to store minimal SQL metadata for URL document {doc_id}: {db_error}")
         db.rollback()
+        document["auto_analysis"] = {
+            "started": False,
+            "error": str(db_error),
+            "message": (
+                "Document indexed in Pinecone but catalog save failed; "
+                "analysis not started (tenancy requires SQL ownership)."
+            ),
+        }
+        return {"document": document, "auto_analysis": document["auto_analysis"]}
 
     try:
         auto_analysis = await AutoAnalysisService.start_auto_analysis(
@@ -1247,12 +1260,25 @@ async def fetch_document_by_url(
                             size_bytes=len(text_content.encode("utf-8")),
                             status="uploaded",
                             source_url=url,
+                            user_id=str(current_user.id),
                         )
                         db.add(new_document)
                         db.commit()
                     except Exception as db_error:
                         logger.warning(f"Failed to store minimal SQL metadata for URL document {document_id}: {db_error}")
                         db.rollback()
+                        document["auto_analysis"] = {
+                            "started": False,
+                            "error": str(db_error),
+                            "message": (
+                                "Document indexed in Pinecone but catalog save failed; "
+                                "analysis not started (tenancy requires SQL ownership)."
+                            ),
+                        }
+                        return {
+                            "document": document,
+                            "auto_analysis": document["auto_analysis"],
+                        }
 
                     # Start auto-analysis (document content is now in Pinecone)
                     try:

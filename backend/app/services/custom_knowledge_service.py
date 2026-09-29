@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from app.database import CustomKnowledgeSourceTable, get_db
+from app.database import CustomKnowledgeSourceTable, get_db, session_scope
 from app.logging_config import get_logger
 from app.services.vector_service import VectorService
 
@@ -32,8 +32,7 @@ class CustomKnowledgeService:
     ) -> Dict[str, Any]:
         """Add a new custom knowledge source"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 # Create knowledge source record
                 knowledge_source = CustomKnowledgeSourceTable(
                     id=str(uuid.uuid4()),
@@ -70,8 +69,6 @@ class CustomKnowledgeService:
                     "vector_count": len(vector_ids) if vector_ids else 0
                 }
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to add knowledge source: {e}")
@@ -85,8 +82,7 @@ class CustomKnowledgeService:
     ) -> List[Dict[str, Any]]:
         """Get knowledge sources for a user, optionally filtered"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 query = db.query(CustomKnowledgeSourceTable).filter(
                     CustomKnowledgeSourceTable.user_id == user_id,
                     CustomKnowledgeSourceTable.is_active == True
@@ -118,8 +114,6 @@ class CustomKnowledgeService:
                 
                 return result
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get knowledge sources: {e}")
@@ -128,8 +122,7 @@ class CustomKnowledgeService:
     async def get_knowledge_source(self, user_id: str, source_id: str) -> Optional[Dict[str, Any]]:
         """Get a specific knowledge source"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 source = db.query(CustomKnowledgeSourceTable).filter(
                     CustomKnowledgeSourceTable.id == source_id,
                     CustomKnowledgeSourceTable.user_id == user_id,
@@ -154,8 +147,6 @@ class CustomKnowledgeService:
                     "vector_ids": source.vector_ids
                 }
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get knowledge source: {e}")
@@ -169,8 +160,7 @@ class CustomKnowledgeService:
     ) -> bool:
         """Update a knowledge source"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 source = db.query(CustomKnowledgeSourceTable).filter(
                     CustomKnowledgeSourceTable.id == source_id,
                     CustomKnowledgeSourceTable.user_id == user_id,
@@ -203,8 +193,6 @@ class CustomKnowledgeService:
                 logger.info(f"Knowledge source updated: {source_id}")
                 return True
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to update knowledge source: {e}")
@@ -213,8 +201,7 @@ class CustomKnowledgeService:
     async def delete_knowledge_source(self, user_id: str, source_id: str) -> bool:
         """Delete (deactivate) a knowledge source"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 source = db.query(CustomKnowledgeSourceTable).filter(
                     CustomKnowledgeSourceTable.id == source_id,
                     CustomKnowledgeSourceTable.user_id == user_id
@@ -234,8 +221,6 @@ class CustomKnowledgeService:
                 logger.info(f"Knowledge source deleted: {source_id}")
                 return True
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to delete knowledge source: {e}")

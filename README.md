@@ -339,11 +339,11 @@ The Next.js rewrite proxies **`/api/*`** to the backend. Prefer browsing via **`
 
 **Full runbook:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md) (Compose on a VM: env, build, verify, admin, TLS, day-2).
 
-- **Backend**: Run **`uvicorn app.main:app`** (not `backend/main.py`). The **`backend/Dockerfile`** uses **`docker-entrypoint.sh`**: single worker by default, or set **`UVICORN_WORKERS`** > 1 to run **gunicorn** with Uvicorn workers. Image runs as a non-root user; uploads use a volume in **`docker-compose.prod.yml`**.
+- **Backend**: Run **`uvicorn app.main:app`** (not `backend/main.py`). The **`backend/Dockerfile`** uses **`docker-entrypoint.sh`**: runs **`alembic upgrade head`** (fails closed in production-like envs), then single worker by default, or **`UVICORN_WORKERS`** > 1 for **gunicorn** + Uvicorn workers. Image runs as a non-root user; uploads use a volume in **`docker-compose.prod.yml`**.
 - **Frontend**: The **`frontend/Dockerfile`** builds **Next.js `standalone`** and runs **`node server.js`** (not `next dev`). Set **`INTERNAL_API_URL`** in Compose so server-side rewrites reach the API by Docker DNS (e.g. `http://backend:8000`); set **`NEXT_PUBLIC_API_URL`** / **`PUBLIC_WEB_URL`** to the browser-facing origin.
 - **Compose**: **`docker-compose.yml`** uses **`frontend/Dockerfile.dev`** for hot reload with bind mounts. Use **`docker-compose.prod.yml`** with **`frontend/Dockerfile`** for a **production-style** stack without source mounts:  
   `docker compose -f docker-compose.prod.yml --env-file .env up -d --build`
-- **Configuration**: Set **`ENVIRONMENT=production`** (or **`staging`**), **`DEBUG=false`**, a **`SECRET_KEY`** of at least 32 characters, **`FERNET_KEY`**, **`ALLOWED_HOSTS`**, **`ALLOWED_ORIGINS`**, and **`ALLOW_SELF_REGISTRATION=false`**. Optional **`ENABLE_HSTS=true`** when the API is served over HTTPS. See **`.env.example`** and [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md).
+- **Configuration**: Set **`SECRET_KEY`** (≥32 chars), a valid **`FERNET_KEY`**, **`POSTGRES_PASSWORD`**, **`PUBLIC_WEB_URL`**, **`ALLOWED_ORIGINS`**, **`ALLOWED_HOSTS`**, and **`ALLOW_SELF_REGISTRATION=false`**. Prod Compose forces **`ENVIRONMENT=production`** / **`DEBUG=false`** / Postgres (sqlite rejected). Optional **`ENABLE_HSTS=true`** when the API is served over HTTPS. See **`.env.example`** and [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md).
 - **Health / metrics**: **`GET /health/live`**, **`GET /health/ready`** (DB required; Redis/vector reported), Prometheus text at **`GET /metrics`**. Rate limiting via **SlowAPI** (`app/rate_limit.py`).
 - **Ops**: Backup/restore [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md), SLOs [docs/ops/SLO.md](docs/ops/SLO.md), hardening notes [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md).
 
@@ -482,7 +482,7 @@ Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, ra
 | [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md) | System design |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues |
 | [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
-| [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md) | Prod-ready checklist (Phases 1–4) |
+| [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md) | Prod-ready checklist (Phases 1–5) |
 | [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes |
 | [docs/ops/ADMIN_BOOTSTRAP.md](docs/ops/ADMIN_BOOTSTRAP.md) | First admin user |
 | [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md) | Postgres backup/restore |

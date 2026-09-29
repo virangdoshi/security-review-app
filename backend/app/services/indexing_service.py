@@ -9,7 +9,7 @@ import os
 from typing import Any, Dict, List
 
 from app.credentials_service import IntegrationCredentialsService, UserIntegrationCredentialsService
-from app.database import get_db
+from app.database import session_scope
 from app.services.vector_service import VectorService
 from app.services.knowledge_integrations import IntegrationsManager
 from sqlalchemy.orm import Session
@@ -335,11 +335,7 @@ class IndexingService:
     @staticmethod
     async def perform_startup_indexing() -> Dict[str, Any]:
         """Perform startup indexing - integrations + any SQL uploads missing from Pinecone."""
-        # Get database session
-        db_gen = get_db()
-        db = next(db_gen)
-        
-        try:
+        with session_scope() as db:
             stats = await IndexingService.perform_indexing_operation(
                 db=db,
                 operation_name="automatic document indexing"
@@ -347,24 +343,15 @@ class IndexingService:
             upload_stats = await IndexingService._reindex_sql_uploads_missing_from_pinecone(db)
             stats["upload_reindex"] = upload_stats
             return stats
-        finally:
-            db.close()
     
     @staticmethod
     async def perform_periodic_sync() -> Dict[str, Any]:
         """Perform periodic sync - wrapper around shared logic."""
-        # Get database session
-        db_gen = get_db()
-        db = next(db_gen)
-        
-        try:
+        with session_scope() as db:
             return await IndexingService.perform_indexing_operation(
                 db=db,
                 operation_name="periodic knowledgebase sync"
             )
-        finally:
-            db.close()
-    
     @staticmethod
     def get_indexing_summary(stats: Dict[str, Any]) -> str:
         """Generate a human-readable summary of indexing results."""

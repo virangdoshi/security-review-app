@@ -44,6 +44,8 @@ jobs:
             tests/unit/test_security.py \
             tests/unit/test_auth_fix_verification.py \
             tests/unit/test_auth_rate_limit.py \
+            tests/unit/test_production_hardening.py \
+            tests/unit/test_document_access.py \
             -q --tb=short
 
   frontend:

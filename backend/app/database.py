@@ -263,7 +263,15 @@ if not DATABASE_URL:
 _connect_args = {}
 if DATABASE_URL and "127.0.0.1" in DATABASE_URL and "postgresql" in DATABASE_URL:
     _connect_args = {"sslmode": "disable"}
-engine = create_engine(DATABASE_URL, connect_args=_connect_args)
+# pool_pre_ping recovers from dropped idle connections (DB restart / proxy).
+# pool_recycle bounds max connection age for long-lived Postgres sessions.
+_engine_kwargs = {
+    "connect_args": _connect_args,
+    "pool_pre_ping": True,
+}
+if DATABASE_URL and not str(DATABASE_URL).startswith("sqlite"):
+    _engine_kwargs["pool_recycle"] = 1800
+engine = create_engine(DATABASE_URL, **_engine_kwargs)
 
 # Register event listeners for connection pool
 if hasattr(engine.pool, 'add_listener'):
@@ -289,6 +297,8 @@ class DocumentTable(Base):
     size_bytes = Column(Integer)
     status = Column(String(64), default="uploaded")
     source_url = Column(String(2048))  # KB link (Confluence, Notion, etc.)
+    # Owner of the document (JWT sub / users.id). Nullable for legacy rows.
+    user_id = Column(String(36), nullable=True, index=True)
 
 class AnalysisTable(Base):
     __tablename__ = "analyses"
@@ -678,8 +688,21 @@ async def init_db():
         )
         conn.commit()
 
+    _ensure_columns("documents", ["user_id"])
+
 def get_db():
     """Enhanced database dependency with automatic leak prevention and monitoring"""
+    with managed_session(SessionLocal) as db:
+        yield db
+
+
+@contextmanager
+def session_scope():
+    """Short-lived session for service code outside FastAPI DI.
+
+    Prefer this over ``next(get_db())``, which abandons the managed_session
+    generator and can leak pool checkouts until GC.
+    """
     with managed_session(SessionLocal) as db:
         yield db
 

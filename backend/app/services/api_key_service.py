@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from app.database import UserApiKeysTable, credential_manager, get_db
+from app.database import UserApiKeysTable, credential_manager, session_scope
 from app.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -24,8 +24,7 @@ class ApiKeyService:
     ) -> Dict[str, Any]:
         """Add a new API key for a user"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 # Check if key name already exists for this user
                 existing = db.query(UserApiKeysTable).filter(
                     UserApiKeysTable.user_id == user_id,
@@ -52,10 +51,13 @@ class ApiKeyService:
                         created_at=datetime.utcnow()
                     )
                     db.add(key_record)
-                    db.commit()
-                    db.refresh(key_record)
                     key_id = key_record.id
                     action = "created"
+
+                db.commit()
+                if action == "created":
+                    db.refresh(key_record)
+                    key_id = key_record.id
                 
                 logger.info(f"API key {action} for user {user_id}, provider {provider}")
                 return {
@@ -66,8 +68,6 @@ class ApiKeyService:
                     "key_name": key_name
                 }
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to add API key: {e}")
@@ -77,8 +77,7 @@ class ApiKeyService:
     async def get_api_keys(user_id: str, provider: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get all API keys for a user, optionally filtered by provider"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 query = db.query(UserApiKeysTable).filter(
                     UserApiKeysTable.user_id == user_id,
                     UserApiKeysTable.is_active == True
@@ -102,8 +101,6 @@ class ApiKeyService:
                 
                 return result
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get API keys: {e}")
@@ -113,8 +110,7 @@ class ApiKeyService:
     async def get_api_key(user_id: str, provider: str, key_id: str) -> Optional[str]:
         """Get a specific API key (decrypted)"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 key_record = db.query(UserApiKeysTable).filter(
                     UserApiKeysTable.id == key_id,
                     UserApiKeysTable.user_id == user_id,
@@ -136,8 +132,6 @@ class ApiKeyService:
                 
                 return api_key
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get API key: {e}")
@@ -147,8 +141,7 @@ class ApiKeyService:
     async def get_latest_api_key(user_id: str, provider: str) -> Optional[str]:
         """Get the most recently used API key for a provider"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 key_record = db.query(UserApiKeysTable).filter(
                     UserApiKeysTable.user_id == user_id,
                     UserApiKeysTable.provider == provider,
@@ -170,8 +163,6 @@ class ApiKeyService:
                 
                 return api_key
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get latest API key: {e}")
@@ -181,8 +172,7 @@ class ApiKeyService:
     async def delete_api_key(user_id: str, key_id: str) -> bool:
         """Delete (deactivate) an API key"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 key_record = db.query(UserApiKeysTable).filter(
                     UserApiKeysTable.id == key_id,
                     UserApiKeysTable.user_id == user_id
@@ -197,8 +187,6 @@ class ApiKeyService:
                 logger.info(f"API key deactivated for user {user_id}")
                 return True
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to delete API key: {e}")
@@ -208,8 +196,7 @@ class ApiKeyService:
     async def update_api_key_name(user_id: str, key_id: str, new_name: str) -> bool:
         """Update the display name of an API key"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 key_record = db.query(UserApiKeysTable).filter(
                     UserApiKeysTable.id == key_id,
                     UserApiKeysTable.user_id == user_id,
@@ -225,8 +212,6 @@ class ApiKeyService:
                 logger.info(f"API key name updated for user {user_id}")
                 return True
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to update API key name: {e}")

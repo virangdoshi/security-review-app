@@ -2,12 +2,34 @@
 set -e
 PORT="${PORT:-8000}"
 WORKERS="${UVICORN_WORKERS:-1}"
+ENV_NAME="$(echo "${ENVIRONMENT:-development}" | tr '[:upper:]' '[:lower:]')"
 
 # Apply schema migrations before serving traffic (prod / compose).
-if [ "${SKIP_ALEMBIC:-false}" != "true" ] && [ "${SKIP_ALEMBIC:-false}" != "1" ]; then
+# SKIP_ALEMBIC is a local/dev escape hatch only — refused in production-like envs.
+if [ "${SKIP_ALEMBIC:-false}" = "true" ] || [ "${SKIP_ALEMBIC:-false}" = "1" ]; then
+  case "$ENV_NAME" in
+    production|prod|staging)
+      echo "ERROR: SKIP_ALEMBIC is not allowed when ENVIRONMENT=${ENV_NAME}."
+      exit 1
+      ;;
+    *)
+      echo "WARNING: SKIP_ALEMBIC set; skipping alembic upgrade head (${ENV_NAME})."
+      ;;
+  esac
+else
   if command -v alembic >/dev/null 2>&1; then
     echo "Running alembic upgrade head..."
-    alembic upgrade head || echo "WARNING: alembic upgrade failed (continuing; init_db may bridge schema)"
+    if ! alembic upgrade head; then
+      case "$ENV_NAME" in
+        production|prod|staging)
+          echo "ERROR: alembic upgrade head failed in ${ENV_NAME}; refusing to start."
+          exit 1
+          ;;
+        *)
+          echo "WARNING: alembic upgrade failed (continuing in ${ENV_NAME}; init_db may bridge schema)"
+          ;;
+      esac
+    fi
   fi
 fi
 

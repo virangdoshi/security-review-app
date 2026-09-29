@@ -930,7 +930,12 @@ class VectorService:
                         "chunk_index": chunk_index,
                         "total_chunks": doc.get("total_chunks", 1),
                         "is_chunk": "chunk_index" in doc,
-                        "original_doc_id": doc_id
+                        "original_doc_id": doc_id,
+                        **(
+                            {"user_id": str(doc["user_id"])}
+                            if doc.get("user_id")
+                            else {}
+                        ),
                     }
                 })
             
@@ -1709,12 +1714,16 @@ class VectorService:
         namespace: str = "documents",
         skip: int = 0,
         limit: int = 50,
-        document_type_filter: Optional[str] = None
+        document_type_filter: Optional[str] = None,
+        user_id_filter: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         List documents in a namespace with pagination. Deduplicates by original_doc_id
         (one record per document when chunked). Returns list of dicts with id, title,
         document_type, created_at, url, and metadata for compatibility with search_similar.
+
+        When ``user_id_filter`` is set, only vectors whose metadata ``user_id`` matches
+        are returned (legacy vectors without ``user_id`` are excluded).
         """
         if not self.enabled or not self.index:
             return []
@@ -1743,6 +1752,7 @@ class VectorService:
                         "created_at": meta.get("created_at", ""),
                         "url": meta.get("url", ""),
                         "content": meta.get("content", ""),
+                        "user_id": meta.get("user_id") or "",
                         "metadata": meta,
                     })
             except Exception as e:
@@ -1774,6 +1784,13 @@ class VectorService:
         # Apply document_type filter
         if document_type_filter:
             unique_list = [u for u in unique_list if (u.get("document_type") or "").lower() == (document_type_filter or "").lower()]
+        # Tenant filter: require matching user_id metadata
+        if user_id_filter:
+            uid = str(user_id_filter)
+            unique_list = [
+                u for u in unique_list
+                if str(u.get("user_id") or (u.get("metadata") or {}).get("user_id") or "") == uid
+            ]
         # Page
         page = unique_list[skip : skip + limit]
         # Return shape compatible with search_similar (title, url, created_at, metadata.document_type)
@@ -1783,7 +1800,10 @@ class VectorService:
                 "title": self._generate_better_title(p.get("title", ""), p.get("content", "") or "", p.get("url", "")),
                 "url": p.get("url", ""),
                 "created_at": p.get("created_at", ""),
-                "metadata": {"document_type": p.get("document_type", "unknown")},
+                "metadata": {
+                    "document_type": p.get("document_type", "unknown"),
+                    "user_id": p.get("user_id") or "",
+                },
             }
             for p in page
         ]
@@ -2107,8 +2127,11 @@ class VectorService:
                     "created_at": document.get("created_at", datetime.utcnow().isoformat()),
                     "chunk_index": i,
                     "total_chunks": len(chunks),
-                    "image_analysis": image_analysis  # Include image analysis in metadata
+                    "image_analysis": image_analysis,  # Include image analysis in metadata
+                    "document_type": document.get("document_type", "document"),
                 }
+                if document.get("user_id"):
+                    chunk_doc["user_id"] = str(document["user_id"])
                 chunk_documents.append(chunk_doc)
             
             # Probe embedding once so we can return a clear error if embedding API is unavailable
