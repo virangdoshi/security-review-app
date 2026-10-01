@@ -111,8 +111,7 @@ Minimum for a smoke test: `SECRET_KEY`, `FERNET_KEY`, Postgres, one LLM key. Ful
 
 - [USAGE_GUIDE.md](USAGE_GUIDE.md) — features
 - [KNOWLEDGE_BASE_SETUP.md](KNOWLEDGE_BASE_SETUP.md) — integrations
-- [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) — prod checklist
-- [ops/HARDENING_PASS_SUMMARY.md](ops/HARDENING_PASS_SUMMARY.md) — breaking auth/API changes
+- [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md) — production deploy
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · [FAQ.md](FAQ.md) · [README.md](README.md)
 
 ## Need help?
@@ -124,4 +123,4 @@ Minimum for a smoke test: `SECRET_KEY`, `FERNET_KEY`, Postgres, one LLM key. Ful
 | Upload rejected | Check size/extension; `MAX_FILE_SIZE` in env |
 | Analysis needs vectors | Configure Pinecone; SQL get/list still works without it |
 
-Production: [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md), [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md), [ops/SLO.md](ops/SLO.md).
+Production: [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md), [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md), [ops/README.md](ops/README.md).

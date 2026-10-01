@@ -50,4 +50,4 @@ that password before any shared use.**
 - Scripts: `POST /api/auth/login/token` → `Authorization: Bearer …`
 
 Rotate secrets per [SECRETS_ROTATION.md](SECRETS_ROTATION.md) before any shared
-deployment. Checklist: [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md).
+deployment.
