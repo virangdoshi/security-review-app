@@ -17,7 +17,7 @@ An AI-assisted **security architecture and design review** platform. It ingests 
 
 For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.md](docs/QUICK_START.md), [ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [API_REFERENCE.md](docs/API_REFERENCE.md)).
 
-**Production deploy:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md). **Before making this repo public:** rotate any historically leaked secrets ([docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md)) and follow [docs/ops/GOING_PUBLIC.md](docs/ops/GOING_PUBLIC.md).
+**Production deploy:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md). Secrets hygiene: [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md). Ops index: [docs/ops/README.md](docs/ops/README.md).
 
 ---
 
@@ -347,7 +347,7 @@ The Next.js rewrite proxies **`/api/*`** to the backend. Prefer browsing via **`
   `docker compose -f docker-compose.prod.yml --env-file .env up -d --build`
 - **Configuration**: Set **`SECRET_KEY`** (≥32 chars), a valid **`FERNET_KEY`**, **`POSTGRES_PASSWORD`**, **`PUBLIC_WEB_URL`**, **`ALLOWED_ORIGINS`**, **`ALLOWED_HOSTS`**, and **`ALLOW_SELF_REGISTRATION=false`**. Prod Compose forces **`ENVIRONMENT=production`** / **`DEBUG=false`** / Postgres (sqlite rejected). Optional **`ENABLE_HSTS=true`** when the API is served over HTTPS. See **`.env.example`** and [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md).
 - **Health / metrics**: **`GET /health/live`**, **`GET /health/ready`** (DB required; Redis/vector reported), Prometheus text at **`GET /metrics`**. Rate limiting via **SlowAPI** (`app/rate_limit.py`).
-- **Ops**: Backup/restore [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md), SLOs [docs/ops/SLO.md](docs/ops/SLO.md), hardening notes [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md).
+- **Ops**: Backup/restore [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md), secrets [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md), index [docs/ops/README.md](docs/ops/README.md).
 
 ---
 
@@ -484,13 +484,11 @@ Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, ra
 | [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md) | System design |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Common issues |
 | [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
-| [docs/ops/PRODUCTION_READINESS_PLAN.md](docs/ops/PRODUCTION_READINESS_PLAN.md) | Prod-ready checklist (Phases 1–5) |
-| [docs/ops/HARDENING_PASS_SUMMARY.md](docs/ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes |
 | [docs/ops/ADMIN_BOOTSTRAP.md](docs/ops/ADMIN_BOOTSTRAP.md) | First admin user |
 | [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md) | Postgres backup/restore |
-| [docs/ops/SLO.md](docs/ops/SLO.md) | Availability / latency targets |
 | [docs/ops/DEPENDENCY_SECURITY.md](docs/ops/DEPENDENCY_SECURITY.md) | Dependency audits |
 | [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md) | Secrets rotation |
+| [docs/ops/README.md](docs/ops/README.md) | Ops index |
 
 Additional guides live under [docs/](docs/) (index: [docs/README.md](docs/README.md)).
 

@@ -60,13 +60,10 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 |-------|--------|
 | [VERBOSE_LLM_LOGGING.md](VERBOSE_LLM_LOGGING.md) | LLM trace logging |
 | [RAW_OUTPUT_CAPTURE.md](RAW_OUTPUT_CAPTURE.md) | Raw LLM output capture |
+| [ops/README.md](ops/README.md) | Ops index |
 | [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
-| [ops/GOING_PUBLIC.md](ops/GOING_PUBLIC.md) | Checklist before making the repo public |
-| [ops/PRODUCTION_READINESS_PLAN.md](ops/PRODUCTION_READINESS_PLAN.md) | Production readiness (Phases 1–5 complete for v1) |
-| [ops/HARDENING_PASS_SUMMARY.md](ops/HARDENING_PASS_SUMMARY.md) | Hardening breaking changes and architecture deltas |
 | [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md) | Create first admin / manage users |
 | [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md) | Postgres backup and restore |
-| [ops/SLO.md](ops/SLO.md) | Availability, latency, on-call |
 | [ops/DEPENDENCY_SECURITY.md](ops/DEPENDENCY_SECURITY.md) | Dependency audits |
 | [ops/SECRETS_ROTATION.md](ops/SECRETS_ROTATION.md) | Secrets rotation |
 

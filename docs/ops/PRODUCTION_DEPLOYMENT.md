@@ -12,8 +12,7 @@ Related runbooks:
 - [ADMIN_BOOTSTRAP.md](ADMIN_BOOTSTRAP.md) — first admin user
 - [BACKUP_RESTORE.md](BACKUP_RESTORE.md) — Postgres dump / restore
 - [SECRETS_ROTATION.md](SECRETS_ROTATION.md) — rotate `SECRET_KEY` / `FERNET_KEY`
-- [SLO.md](SLO.md) — health targets and on-call notes
-- [PRODUCTION_READINESS_PLAN.md](PRODUCTION_READINESS_PLAN.md) — hardening checklist
+- [README.md](README.md) — ops index
 
 ---
 
@@ -285,9 +284,9 @@ Store dumps off-host. Verify a restore on staging before cut-over.
 Rotate JWT / Fernet keys per [SECRETS_ROTATION.md](SECRETS_ROTATION.md).
 Changing `SECRET_KEY` invalidates existing JWTs; Fernet rotation uses `FERNET_KEY_PREVIOUS`.
 
-### Health / SLOs
+### Health / monitoring
 
-See [SLO.md](SLO.md). Probe `/health/live` and `/health/ready` from your monitor.
+Probe `/health/live` and `/health/ready` from your monitor. Ready returns **503** when Postgres is unhealthy.
 
 ---
 
