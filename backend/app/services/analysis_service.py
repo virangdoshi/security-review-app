@@ -336,18 +336,34 @@ class AnalysisService:
                 'analysis_type': analysis_type
             })
         
-        # Update analysis start time in database
+        # Update analysis start time in database (CAS — do not regress terminal rows)
         try:
-            analysis_record = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
-            if analysis_record:
-                analysis_record.started_at = start_time
-                analysis_record.status = "processing"
-                self.db.commit()
+            rows = (
+                self.db.query(AnalysisTable)
+                .filter(
+                    AnalysisTable.id == analysis_id,
+                    AnalysisTable.status.in_(["pending", "processing"]),
+                )
+                .update(
+                    {
+                        "started_at": start_time,
+                        "status": "processing",
+                    },
+                    synchronize_session=False,
+                )
+            )
+            self.db.commit()
+            if rows:
                 self._logger.debug("Updated analysis start time and status", {
                     'analysis_id': analysis_id,
                     'started_at': start_time.isoformat(),
                     'status': 'processing'
                 })
+            else:
+                self._logger.warning(
+                    "Skipped processing status update; analysis not in-flight",
+                    {"analysis_id": analysis_id},
+                )
         except Exception as e:
             self._logger.warning("Failed to update analysis start time", {
                 'analysis_id': analysis_id,
@@ -893,69 +909,93 @@ class AnalysisService:
                 'stack_trace': traceback.format_exc()
             })
             
-            # Update duration metrics for failed analysis
+            # Update duration metrics for failed analysis (CAS — never clobber completed)
             try:
-                analysis_record = self.db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
-                if analysis_record:
-                    analysis_record.completed_at = completed_at
-                    analysis_record.duration_seconds = total_duration
-                    analysis_record.status = "failed"
-                    self.db.commit()
-                    
+                rows = (
+                    self.db.query(AnalysisTable)
+                    .filter(
+                        AnalysisTable.id == analysis_id,
+                        AnalysisTable.status.in_(["pending", "processing"]),
+                    )
+                    .update(
+                        {
+                            "completed_at": completed_at,
+                            "duration_seconds": total_duration,
+                            "status": "failed",
+                        },
+                        synchronize_session=False,
+                    )
+                )
+                self.db.commit()
+                if rows:
                     self._logger.info("Updated failed analysis metrics", {
                         'analysis_id': analysis_id,
                         'total_duration_seconds': total_duration,
                         'completed_at': completed_at.isoformat()
                     })
+                else:
+                    self._logger.info(
+                        "Skipped failed metrics update; analysis already terminal",
+                        {"analysis_id": analysis_id},
+                    )
             except Exception as db_err:
                 self._logger.warning("Failed to update failed analysis metrics", {
                     'analysis_id': analysis_id,
                     'error': str(db_err)
                 })
             
-            # Create user-friendly error response
-            error_response = {
-                "executive_summary": f"Analysis failed due to: {user_friendly_error}",
-                "key_findings": [],
-                "risk_overview": {
-                    "critical_count": 0,
-                    "high_count": 0,
-                    "medium_count": 0,
-                    "low_count": 0,
-                    "overall_risk_level": "high"
+            # Create user-friendly error response and persist as AnalysisResponse
+            # (passing a plain dict previously raised AttributeError in _save_analysis).
+            error_finding = Finding(
+                id="analysis-error",
+                title="Analysis Error",
+                description=f"Analysis failed: {user_friendly_error}",
+                severity="high",
+                priority="P1",
+                source_type="internal_mandatory",
+                recommendation=self._get_error_recommendation(user_friendly_error),
+            )
+            error_response = AnalysisResponse(
+                analysis_id=analysis_id,
+                document_id=document_id,
+                document_title=f"Document {document_id}",
+                timestamp=datetime.utcnow(),
+                status="failed",
+                components=[],
+                threats=[],
+                findings=[error_finding],
+                detailed_risks=[],
+                gap_analysis=GapAnalysis(
+                    missing_information=[],
+                    unclear_requirements=[],
+                    security_gaps=[f"Analysis error: {user_friendly_error}"],
+                ),
+                summary={
+                    "executive_summary": f"Analysis failed due to: {user_friendly_error}",
+                    "key_findings": [],
+                    "risk_overview": {
+                        "critical_count": 0,
+                        "high_count": 0,
+                        "medium_count": 0,
+                        "low_count": 0,
+                        "overall_risk_level": "high",
+                    },
+                    "compliance_status": {
+                        "compliant_areas": [],
+                        "non_compliant_areas": ["Analysis process"],
+                        "overall_status": "non_compliant",
+                    },
                 },
-                "compliance_status": {
-                    "compliant_areas": [],
-                    "non_compliant_areas": ["Analysis process"],
-                    "overall_status": "non_compliant"
-                },
-                "components": [],
-                "threats": [],
-                "findings": [{
-                    "id": "analysis-error",
-                    "title": "Analysis Error",
-                    "description": f"Analysis failed: {user_friendly_error}",
-                    "severity": "high",
-                    "category": "system",
-                    "recommendation": self._get_error_recommendation(user_friendly_error),
-                    "confidence": 0.0,
-                    "source": "system"
-                }],
-                "detailed_risks": [],
-                "gap_analysis": {
-                    "missing_information": [],
-                    "unclear_requirements": [],
-                    "security_gaps": [f"Analysis error: {user_friendly_error}"]
-                },
-                "confidence_score": 0.0,
-                "analysis_metadata": {
+                confidence_score=0.0,
+                analysis_metadata={
                     "analysis_version": "2.1.0",
                     "frameworks_used": [],
                     "analysis_duration": total_duration,
                     "reviewer_confidence": "Low",
-                    "error_details": user_friendly_error
-                }
-            }
+                    "error_details": user_friendly_error,
+                },
+                raw_llm_output="",
+            )
             
             # Save error response
             try:
@@ -2372,7 +2412,31 @@ class AnalysisService:
                 
                 existing.document_id = analysis.document_id
                 existing.timestamp = analysis.timestamp
-                existing.status = analysis.status or existing.status or "pending"
+                # Never regress a terminal or processing status back to pending.
+                # Never destroy a completed analysis with a later failed/pending write.
+                new_status = (analysis.status or existing.status or "pending")
+                old_status = (existing.status or "").lower()
+                new_status_l = (new_status or "").lower()
+                if old_status == "completed" and new_status_l != "completed":
+                    self._logger.warning(
+                        "Refusing to overwrite completed analysis",
+                        {
+                            "analysis_id": analysis.analysis_id,
+                            "incoming_status": new_status_l,
+                        },
+                    )
+                    return
+                if old_status in {"completed", "failed"} and new_status_l in {
+                    "pending",
+                    "processing",
+                }:
+                    new_status = existing.status
+                elif old_status == "processing" and new_status_l == "pending":
+                    new_status = existing.status
+                elif old_status == "failed" and new_status_l == "failed":
+                    # Allow re-save of failure details
+                    pass
+                existing.status = new_status
                 existing.components = components_dict
                 existing.threats = threats_dict
                 existing.findings = findings_dict
@@ -2632,6 +2696,34 @@ class AnalysisService:
             else:
                 processed_components.append(c)
 
+        processed_detailed_risks = []
+        for dr in detailed_risks:
+            if isinstance(dr, dict):
+                try:
+                    processed_detailed_risks.append(DetailedRisk(**dr))
+                except Exception as risk_error:
+                    self._logger.warning(
+                        f"Corrupted detailed_risk data for analysis {analysis_id}: {risk_error}"
+                    )
+                    continue
+            else:
+                processed_detailed_risks.append(dr)
+
+        if isinstance(gap_analysis, dict):
+            try:
+                processed_gap = GapAnalysis(**gap_analysis)
+            except Exception as gap_error:
+                self._logger.warning(
+                    f"Corrupted gap_analysis data for analysis {analysis_id}: {gap_error}"
+                )
+                processed_gap = GapAnalysis(
+                    missing_information=[],
+                    unclear_requirements=[],
+                    security_gaps=[],
+                )
+        else:
+            processed_gap = gap_analysis
+
         return AnalysisResponse(
             analysis_id=db_analysis.id,
             document_id=db_analysis.document_id,
@@ -2641,8 +2733,8 @@ class AnalysisService:
             components=processed_components,
             threats=processed_threats,
             findings=processed_findings,
-            detailed_risks=[DetailedRisk(**dr) for dr in detailed_risks],
-            gap_analysis=GapAnalysis(**gap_analysis),
+            detailed_risks=processed_detailed_risks,
+            gap_analysis=processed_gap,
             summary=summary,
             confidence_score=db_analysis.confidence_score,
             analysis_metadata=analysis_metadata,

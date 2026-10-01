@@ -15,7 +15,9 @@ logger = get_request_aware_logger(__name__)
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    # Match AnalysisTable DateTime columns (naive UTC). Aware datetimes can
+    # fail on SQLite/SA writes and break status-poll subtraction.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 async def run_analysis_background(
@@ -65,9 +67,40 @@ async def run_analysis_background(
                 db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
             )
             if analysis_record:
-                analysis_record.status = "processing"
-                analysis_record.started_at = _utc_now()
+                current = (analysis_record.status or "").lower()
+                if current in {"completed", "failed"}:
+                    bg_logger.warning(
+                        "Refusing to set processing on terminal analysis",
+                        extra={"analysis_id": analysis_id, "current_status": current},
+                    )
+                    return
+                rows = (
+                    db.query(AnalysisTable)
+                    .filter(
+                        AnalysisTable.id == analysis_id,
+                        AnalysisTable.status.in_(["pending", "processing"]),
+                    )
+                    .update(
+                        {
+                            "status": "processing",
+                            "started_at": _utc_now(),
+                        },
+                        synchronize_session=False,
+                    )
+                )
                 db.commit()
+                if not rows:
+                    rec = (
+                        db.query(AnalysisTable)
+                        .filter(AnalysisTable.id == analysis_id)
+                        .first()
+                    )
+                    st = (rec.status or "").lower() if rec else "missing"
+                    bg_logger.warning(
+                        "Lost race setting processing; aborting worker",
+                        extra={"analysis_id": analysis_id, "current_status": st},
+                    )
+                    return
                 bg_logger.info(
                     "Analysis status updated to processing",
                     extra={"analysis_id": analysis_id, "record_found": True},
@@ -77,6 +110,7 @@ async def run_analysis_background(
                     "Analysis record not found for status update",
                     extra={"analysis_id": analysis_id},
                 )
+                return
         except Exception as status_err:  # noqa: BLE001 — best-effort status update
             bg_logger.error(
                 "Failed to update analysis status",
@@ -124,61 +158,87 @@ async def run_analysis_background(
                 db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
             )
             if analysis_record:
-                old_status = analysis_record.status
-                analysis_record.status = "failed"
-                analysis_record.completed_at = _utc_now()
-                analysis_record.confidence_score = 0.0
-                analysis_record.summary = {
-                    "executive_summary": f"Analysis failed due to: {str(e)[:500]}",
-                    "key_findings": [],
-                    "risk_overview": {
-                        "critical_count": 0,
-                        "high_count": 0,
-                        "medium_count": 0,
-                        "low_count": 0,
-                        "overall_risk_level": "unknown",
-                    },
-                    "compliance_status": {
-                        "compliant_areas": [],
-                        "non_compliant_areas": [],
-                        "overall_status": "unknown",
-                    },
-                }
-                meta = (
-                    analysis_record.analysis_metadata
-                    if isinstance(analysis_record.analysis_metadata, dict)
-                    else {}
-                )
-                meta["error_details"] = str(e)[:500] + (
-                    "..." if len(str(e)) > 500 else ""
-                )
-                meta["error_type"] = type(e).__name__
-                meta["failed_at"] = _utc_now().isoformat()
-                analysis_record.analysis_metadata = meta
-
-                error_finding = Finding(
-                    id=str(uuid.uuid4()),
-                    title="Analysis Failed",
-                    description=str(e)[:500] + "..." if len(str(e)) > 500 else str(e),
-                    severity="medium",
-                    priority="P2",
-                    source_type="internal_mandatory",
-                    recommendation="Please check the logs for more details and try again.",
-                )
-                analysis_record.findings = [error_finding.model_dump()]
-                db.commit()
-
-                bg_logger.info(
-                    "Analysis status updated to failed",
-                    extra={
-                        "analysis_id": analysis_id,
-                        "old_status": old_status,
-                        "new_status": "failed",
-                        "error_recorded": str(e)[:200] + "..."
-                        if len(str(e)) > 200
-                        else str(e),
-                    },
-                )
+                current = (analysis_record.status or "").lower()
+                if current in {"completed", "failed"}:
+                    bg_logger.info(
+                        "Skipping failure status write; analysis already terminal",
+                        extra={
+                            "analysis_id": analysis_id,
+                            "current_status": current,
+                        },
+                    )
+                else:
+                    # Compare-and-swap: only fail if still in-flight
+                    rows = (
+                        db.query(AnalysisTable)
+                        .filter(
+                            AnalysisTable.id == analysis_id,
+                            AnalysisTable.status.in_(["pending", "processing"]),
+                        )
+                        .update(
+                            {
+                                "status": "failed",
+                                "completed_at": _utc_now(),
+                                "confidence_score": 0.0,
+                                "summary": {
+                                    "executive_summary": f"Analysis failed due to: {str(e)[:500]}",
+                                    "key_findings": [],
+                                    "risk_overview": {
+                                        "critical_count": 0,
+                                        "high_count": 0,
+                                        "medium_count": 0,
+                                        "low_count": 0,
+                                        "overall_risk_level": "unknown",
+                                    },
+                                    "compliance_status": {
+                                        "compliant_areas": [],
+                                        "non_compliant_areas": [],
+                                        "overall_status": "unknown",
+                                    },
+                                },
+                                "analysis_metadata": {
+                                    **(
+                                        analysis_record.analysis_metadata
+                                        if isinstance(
+                                            analysis_record.analysis_metadata, dict
+                                        )
+                                        else {}
+                                    ),
+                                    "error_details": str(e)[:500]
+                                    + ("..." if len(str(e)) > 500 else ""),
+                                    "error_type": type(e).__name__,
+                                    "failed_at": _utc_now().isoformat(),
+                                },
+                                "findings": [
+                                    Finding(
+                                        id=str(uuid.uuid4()),
+                                        title="Analysis Failed",
+                                        description=str(e)[:500]
+                                        + ("..." if len(str(e)) > 500 else ""),
+                                        severity="medium",
+                                        priority="P2",
+                                        source_type="internal_mandatory",
+                                        recommendation=(
+                                            "Please check the logs for more details and try again."
+                                        ),
+                                    ).model_dump()
+                                ],
+                            },
+                            synchronize_session=False,
+                        )
+                    )
+                    db.commit()
+                    if rows:
+                        bg_logger.info(
+                            "Analysis status updated to failed",
+                            extra={
+                                "analysis_id": analysis_id,
+                                "old_status": current,
+                                "new_status": "failed",
+                                "error_recorded": str(e)[:200]
+                                + ("..." if len(str(e)) > 200 else ""),
+                            },
+                        )
             else:
                 bg_logger.warning(
                     "Analysis record not found for status update",

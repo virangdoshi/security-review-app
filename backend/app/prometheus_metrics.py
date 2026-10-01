@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
 import time
 from collections.abc import Callable
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.config import get_settings
 
 router = APIRouter()
 
@@ -39,8 +42,28 @@ class PrometheusMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def _authorize_metrics(request: Request) -> None:
+    """In production-like envs, require Authorization: Bearer <METRICS_TOKEN>."""
+    settings = get_settings()
+    if not settings.is_production_like:
+        return
+    token = (settings.metrics_token or "").strip()
+    if not token:
+        raise HTTPException(
+            status_code=404,
+            detail="Metrics endpoint disabled (set METRICS_TOKEN to enable scrapes)",
+        )
+    auth = request.headers.get("authorization") or ""
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Missing metrics bearer token")
+    provided = auth[7:].strip()
+    if not hmac.compare_digest(provided, token):
+        raise HTTPException(status_code=401, detail="Invalid metrics bearer token")
+
+
 @router.get("/metrics")
-async def prometheus_metrics() -> Response:
+async def prometheus_metrics(request: Request) -> Response:
+    _authorize_metrics(request)
     lines = [
         "# HELP http_requests_total Total HTTP requests",
         "# TYPE http_requests_total counter",

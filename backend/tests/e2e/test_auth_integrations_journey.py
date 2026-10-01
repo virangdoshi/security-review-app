@@ -170,7 +170,7 @@ class TestE2ENotionParityJourney:
     """
 
     def test_notion_connect_search_fetch_analyze_save_disconnect(
-        self, test_client, registered_user
+        self, test_client, registered_user, test_db
     ):
         from app.models import Document, DocumentType
 
@@ -369,6 +369,32 @@ class TestE2ENotionParityJourney:
             mock_notion.get_document.assert_awaited()
             mock_auto.assert_awaited()
             vs.process_and_ingest_document.assert_awaited()
+
+            # Ensure SQL catalog ownership so analyze tenancy checks pass
+            from app.database import DocumentTable
+
+            existing = (
+                test_db.query(DocumentTable)
+                .filter(DocumentTable.id == live_doc.id)
+                .first()
+            )
+            if existing is None:
+                test_db.add(
+                    DocumentTable(
+                        id=live_doc.id,
+                        filename=live_doc.title[:255],
+                        document_type="notion",
+                        uploaded_at=datetime.utcnow(),
+                        size_bytes=len(live_doc.content or ""),
+                        status="uploaded",
+                        source_url=live_doc.source_url,
+                        user_id=str(registered_user.id),
+                    )
+                )
+                test_db.commit()
+            elif not existing.user_id:
+                existing.user_id = str(registered_user.id)
+                test_db.commit()
 
             # 8) Start analysis on the Notion doc (same as AnalysisResults)
             start = test_client.post(

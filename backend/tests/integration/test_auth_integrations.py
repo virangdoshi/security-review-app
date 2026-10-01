@@ -384,6 +384,8 @@ class TestSettingsPerUser:
             inst.openai_client = object()
             inst.anthropic_client = None
             inst.gemini_client = None
+            inst.default_model = "gpt-4o"
+            inst.default_provider = "openai"
 
             get1 = test_client.get("/api/settings/providers", headers=auth_headers)
             assert get1.status_code == 200

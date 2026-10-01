@@ -7,7 +7,7 @@ import hashlib
 from datetime import datetime
 from typing import Any, Dict, List
 
-from app.database import DocumentIndexTable, IntegrationStateTable, get_db
+from app.database import DocumentIndexTable, IntegrationStateTable, get_db, session_scope
 from app.logging_config import get_logger
 from sqlalchemy.orm import Session
 
@@ -32,8 +32,7 @@ class DocumentIndexService:
     ) -> bool:
         """Track a document that has been indexed"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 content_hash = DocumentIndexService.generate_content_hash(content)
                 
                 # Check if document already exists
@@ -74,8 +73,6 @@ class DocumentIndexService:
                 logger.info(f"Tracked document index: {integration_name}/{source_document_id}")
                 return True
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to track document index: {e}")
@@ -105,8 +102,7 @@ class DocumentIndexService:
     async def get_indexed_documents(integration_name: str) -> List[Dict[str, Any]]:
         """Get all indexed documents for an integration"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 documents = db.query(DocumentIndexTable).filter(
                     DocumentIndexTable.integration_name == integration_name,
                     DocumentIndexTable.is_active == True
@@ -125,8 +121,6 @@ class DocumentIndexService:
                     for doc in documents
                 ]
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get indexed documents for {integration_name}: {e}")
@@ -140,8 +134,7 @@ class DocumentIndexService:
     ) -> bool:
         """Check if a document is already indexed and if content has changed"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 doc = db.query(DocumentIndexTable).filter(
                     DocumentIndexTable.integration_name == integration_name,
                     DocumentIndexTable.source_document_id == source_document_id,
@@ -155,8 +148,6 @@ class DocumentIndexService:
                 current_hash = DocumentIndexService.generate_content_hash(content)
                 return doc.content_hash == current_hash
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to check if document is indexed: {e}")
@@ -166,8 +157,7 @@ class DocumentIndexService:
     async def remove_document_index(integration_name: str, source_document_id: str) -> bool:
         """Remove a document from the index"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 doc = db.query(DocumentIndexTable).filter(
                     DocumentIndexTable.integration_name == integration_name,
                     DocumentIndexTable.source_document_id == source_document_id
@@ -185,8 +175,6 @@ class DocumentIndexService:
                 
                 return False
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to remove document index: {e}")
@@ -196,8 +184,7 @@ class DocumentIndexService:
     async def get_integration_stats(integration_name: str) -> Dict[str, Any]:
         """Get statistics for an integration"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 # Get integration state
                 state = db.query(IntegrationStateTable).filter(
                     IntegrationStateTable.integration_name == integration_name
@@ -224,8 +211,6 @@ class DocumentIndexService:
                     "last_connected": state.last_connected if state else None
                 }
                 
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Failed to get integration stats for {integration_name}: {e}")

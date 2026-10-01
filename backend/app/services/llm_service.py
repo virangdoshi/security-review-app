@@ -398,9 +398,9 @@ class LLMService:
         """Get OpenAI API key from database"""
         try:
             from app.credentials_service import IntegrationCredentialsService
-            from app.database import get_db
-            
-            db = next(get_db())
+            from app.database import SessionLocal
+
+            db = SessionLocal()
             try:
                 return IntegrationCredentialsService.get_openai_key(db)
             finally:
@@ -413,9 +413,9 @@ class LLMService:
         """Get Gemini API key from database"""
         try:
             from app.credentials_service import IntegrationCredentialsService
-            from app.database import get_db
-            
-            db = next(get_db())
+            from app.database import SessionLocal
+
+            db = SessionLocal()
             try:
                 # Try to get Gemini key - using the same method as OpenAI for now
                 # In a real implementation, you'd add a specific method for Gemini

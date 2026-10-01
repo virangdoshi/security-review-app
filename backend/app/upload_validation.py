@@ -41,8 +41,12 @@ async def read_upload_bounded(file: UploadFile) -> bytes:
     ext = os.path.splitext(filename)[1].lower()
     if ext in BLOCKED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"File type not allowed: {ext}")
-    if ext and ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}")
+    if not ext or ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported or missing file extension. Allowed: "
+            + ", ".join(sorted(ALLOWED_EXTENSIONS)),
+        )
 
     max_size = settings.max_file_size
     chunks: list[bytes] = []

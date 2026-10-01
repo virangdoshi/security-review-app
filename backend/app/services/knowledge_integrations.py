@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import asyncio
 import aiohttp
-from app.database import IntegrationStateTable, get_db
+from app.database import IntegrationStateTable, get_db, session_scope
 from app.logging_config import get_logger, log_performance
 from app.services.document_classifier import (DocumentClassifier,
                                               DocumentMetadata, DocumentType)
@@ -978,8 +978,7 @@ class IntegrationsManager:
     async def _save_integration_state(self, name: str, integration: IntegrationsIntegration):
         """Save integration state to database"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 class_to_slug = {
                     "ConfluenceIntegration": "confluence",
                     "NotionIntegration": "notion",
@@ -1017,16 +1016,13 @@ class IntegrationsManager:
                 
                 db.commit()
                 logger.info(f"Saved integration state for {name}")
-            finally:
-                db.close()
         except Exception as e:
             logger.error(f"Failed to save integration state for {name}: {e}")
     
     async def _load_active_integrations_from_db(self):
         """Load active integrations from database and reconnect them"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 # Get all active integration states
                 states = db.query(IntegrationStateTable).filter(
                     IntegrationStateTable.is_active == True
@@ -1047,8 +1043,6 @@ class IntegrationsManager:
                         logger.error(f"Failed to load integration {state.integration_name}: {e}")
                 
                 logger.info(f"Loaded {len(self.integrations)} integrations from database")
-            finally:
-                db.close()
         except Exception as e:
             logger.error(f"Failed to load integrations from database: {e}")
     
@@ -1172,25 +1166,19 @@ class IntegrationsManager:
                 integration_type = "notion"
             
             if integration_type == "confluence":
-                db = next(get_db())
-                try:
+                with session_scope() as db:
                     from app.credentials_service import get_credentials_for_scoped_or_legacy_state
 
                     credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
                     if credentials:
                         return ConfluenceIntegration(credentials.get("base_url", ""))
-                finally:
-                    db.close()
             elif integration_type == "notion":
-                db = next(get_db())
-                try:
+                with session_scope() as db:
                     from app.credentials_service import get_credentials_for_scoped_or_legacy_state
 
                     credentials = get_credentials_for_scoped_or_legacy_state(db, state.integration_name)
                     if credentials:
                         return NotionIntegration()
-                finally:
-                    db.close()
             elif integration_type in ["upload", "url"]:
                 # Skip legacy/unsupported integration types gracefully
                 logger.info(f"Skipping unsupported integration type: {integration_type} for {state.integration_name}")
@@ -1206,8 +1194,7 @@ class IntegrationsManager:
     async def _authenticate_integration(self, name: str, integration: IntegrationsIntegration) -> bool:
         """Authenticate integration using stored credentials"""
         try:
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 from app.credentials_service import (
                     UserIntegrationCredentialsService,
                     get_credentials_for_scoped_or_legacy_state,
@@ -1240,8 +1227,6 @@ class IntegrationsManager:
                         cred.last_tested = datetime.utcnow()
                         db.commit()
                 return success
-            finally:
-                db.close()
         except Exception as e:
             logger.error(f"Failed to authenticate integration {name}: {e}")
             return False
@@ -1292,8 +1277,7 @@ class IntegrationsManager:
             from app.database import get_db
             from app.integration_scope import parse_scoped_integration_name
 
-            db = next(get_db())
-            try:
+            with session_scope() as db:
                 to_load: List[Tuple[str, str, Dict[str, Any]]] = []
 
                 for uid in UserIntegrationCredentialsService.list_distinct_user_ids_with_integrations(db):
@@ -1340,8 +1324,6 @@ class IntegrationsManager:
                             logger.warning(f"Failed to authenticate integration: {name}")
                     except Exception as e:
                         logger.error(f"Error loading integration {name}: {e}")
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"Error loading integrations from database: {e}")
