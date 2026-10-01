@@ -142,6 +142,7 @@ wheels/
 .installed.cfg
 *.egg
 .venv/
+.venv-*/
 venv/
 env/
 ENV/

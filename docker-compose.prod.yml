@@ -3,8 +3,10 @@
 #
 # Set at minimum: POSTGRES_PASSWORD, SECRET_KEY (>=32 chars), FERNET_KEY,
 # ALLOWED_ORIGINS, and PUBLIC_WEB_URL (browser URL for the UI).
+# See docs/ops/PRODUCTION_DEPLOYMENT.md.
 
-services:  backend:
+services:
+  backend:
     build: ./backend
     restart: unless-stopped
     ports:
@@ -22,6 +24,9 @@ services:  backend:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
       APPLY_LEGACY_SCHEMA_ALTERS: "false"
       SKIP_STARTUP_INDEXING: ${SKIP_STARTUP_INDEXING:-false}
+      ENABLE_REFRESH_TOKENS: ${ENABLE_REFRESH_TOKENS:-false}
+      ENABLE_HSTS: ${ENABLE_HSTS:-false}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -29,13 +34,21 @@ services:  backend:
       PINECONE_ENVIRONMENT: ${PINECONE_ENVIRONMENT:-}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       MAX_FILE_SIZE: ${MAX_FILE_SIZE:-10485760}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
+      GUNICORN_GRACEFUL_TIMEOUT: ${GUNICORN_GRACEFUL_TIMEOUT:-30}
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
     volumes:
       - uploads_data:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   frontend:
     build:
@@ -49,7 +62,8 @@ services:  backend:
     environment:
       NEXT_PUBLIC_API_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
   db:
     image: postgres:15-alpine
@@ -60,12 +74,22 @@ services:  backend:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d security_review"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
 volumes:
   postgres_data:

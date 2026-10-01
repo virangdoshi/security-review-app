@@ -8,7 +8,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
-from app.database import get_db
+from app.database import session_scope
 from app.services.vector_service import VectorService
 from sqlalchemy.orm import Session
 
@@ -104,18 +104,12 @@ class SchedulerService:
             }
             
             # Get database session for metadata updates
-            db_gen = get_db()
-            db = next(db_gen)
-            
-            try:
+            with session_scope() as db:
                 # Update knowledgebase metadata
                 await self._update_knowledgebase_metadata(db, sync_stats)
                 
                 # Update last sync timestamp
                 await self._update_last_sync_timestamp(db)
-                
-            finally:
-                db.close()
                 
         except RuntimeError as e:
             # Pinecone required but not available - critical failure
@@ -213,10 +207,7 @@ class SchedulerService:
     async def get_sync_status(self) -> Dict[str, Any]:
         """Get the current sync status."""
         try:
-            db_gen = get_db()
-            db = next(db_gen)
-            
-            try:
+            with session_scope() as db:
                 import json
 
                 from app.database import SystemSettingsTable
@@ -267,9 +258,6 @@ class SchedulerService:
                         'last_sync_metadata': kb_metadata
                     }
                 }
-                
-            finally:
-                db.close()
                 
         except Exception as e:
             logger.error(f"❌ Failed to get sync status: {e}")

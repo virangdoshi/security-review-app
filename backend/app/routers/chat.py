@@ -8,7 +8,7 @@ from app.routers.auth import get_current_user
 from app.rate_limit import limiter
 from app.services.llm_service import LLMService
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, validator
+from pydantic import BaseModel, field_validator
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -18,21 +18,23 @@ class ChatRequest(BaseModel):
     analysis_context: Optional[dict] = None
     chat_history: Optional[List[dict]] = None
     
-    @validator('message')
-    def validate_message(cls, v):
-        if not v or not v.strip():
-            raise ValueError('Message cannot be empty')
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, v: str) -> str:
+        if v is None or not str(v).strip():
+            raise ValueError("Message cannot be empty")
         if len(v) > 10000:  # 10k character limit
-            raise ValueError('Message too long (max 10000 characters)')
+            raise ValueError("Message too long (max 10000 characters)")
         # Basic sanitization - remove potential script tags
-        if '<script' in v.lower() or 'javascript:' in v.lower():
-            raise ValueError('Message contains potentially unsafe content')
+        if "<script" in v.lower() or "javascript:" in v.lower():
+            raise ValueError("Message contains potentially unsafe content")
         return v.strip()
     
-    @validator('chat_history')
+    @field_validator("chat_history")
+    @classmethod
     def validate_chat_history(cls, v):
         if v is not None and len(v) > 50:  # Limit history size
-            raise ValueError('Chat history too large (max 50 messages)')
+            raise ValueError("Chat history too large (max 50 messages)")
         return v
 
 class ChatResponse(BaseModel):
@@ -136,8 +138,21 @@ async def get_chat_messages(
         if offset < 0:
             raise HTTPException(status_code=400, detail="offset must be non-negative")
         
-        # Query messages with pagination
-        from app.database import ChatMessageTable
+        from app.database import ChatMessageTable, ChatSessionTable
+
+        session = (
+            db.query(ChatSessionTable)
+            .filter(ChatSessionTable.id == session_id)
+            .first()
+        )
+        if session is None:
+            raise HTTPException(status_code=404, detail="Chat session not found")
+        owner_id = str(getattr(session, "user_id", "") or "")
+        if owner_id != str(current_user.id) and not getattr(
+            current_user, "is_superuser", False
+        ):
+            raise HTTPException(status_code=404, detail="Chat session not found")
+
         messages = db.query(ChatMessageTable).filter(
             ChatMessageTable.session_id == session_id
         ).order_by(

@@ -2,8 +2,8 @@ import asyncio
 import traceback
 import uuid
 import os
-from datetime import datetime, timedelta
-from typing import List
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
 
 from app.database import SessionLocal, UserSettingsTable, get_db
 from app.logging_config import get_request_aware_logger
@@ -20,23 +20,100 @@ from sqlalchemy import text
 router = APIRouter()
 logger = get_request_aware_logger(__name__)
 
+_IN_FLIGHT_STATUSES = ("pending", "processing")
+
 
 def _user_id(current_user: User) -> str:
     return str(current_user.id)
 
 
+def _naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normalize aware/naive datetimes so subtraction never TypeErrors."""
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def _assert_analysis_access(record, current_user: User) -> None:
-    """Raise 404 if missing or not owned (superusers may access any)."""
+    """Raise 404 if missing or not owned (superusers may access any).
+
+    Legacy rows with a null ``user_id`` are only visible to superusers so
+    authenticated tenants cannot read unscoped analyses by id.
+    """
     if record is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
+    if getattr(current_user, "is_superuser", False):
+        return
     owner = getattr(record, "user_id", None)
-    if owner and owner != str(current_user.id) and not getattr(current_user, "is_superuser", False):
+    if not owner or owner != str(current_user.id):
         raise HTTPException(status_code=404, detail="Analysis not found")
+
+
+def _mark_analysis_failed_if_in_flight(
+    db,
+    analysis_id: str,
+    *,
+    summary: dict,
+    findings: list,
+    metadata_updates: dict,
+    duration_seconds: Optional[float] = None,
+    confidence_score: float = 0.0,
+) -> bool:
+    """Atomically fail an analysis only if it is still pending/processing.
+
+    Returns True when a row was updated. Prevents timeout/stuck monitors from
+    overwriting a concurrent ``completed`` (or already ``failed``) commit.
+    """
+    from app.database import AnalysisTable
+
+    analysis_record = (
+        db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+    )
+    if analysis_record is None:
+        return False
+    if (analysis_record.status or "").lower() not in _IN_FLIGHT_STATUSES:
+        return False
+
+    now = datetime.utcnow()
+    meta = (
+        analysis_record.analysis_metadata
+        if isinstance(analysis_record.analysis_metadata, dict)
+        else {}
+    )
+    meta.update(metadata_updates)
+    meta.setdefault("failed_at", now.isoformat())
+
+    rows = (
+        db.query(AnalysisTable)
+        .filter(
+            AnalysisTable.id == analysis_id,
+            AnalysisTable.status.in_(list(_IN_FLIGHT_STATUSES)),
+        )
+        .update(
+            {
+                "status": "failed",
+                "completed_at": now,
+                "confidence_score": confidence_score,
+                "summary": summary,
+                "analysis_metadata": meta,
+                "findings": findings,
+                **(
+                    {"duration_seconds": duration_seconds}
+                    if duration_seconds is not None
+                    else {}
+                ),
+            },
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    return rows > 0
+
 
 async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
     """Monitor analysis and mark as failed if it times out"""
-    import asyncio
-    
     bg_logger = get_request_aware_logger(__name__ + ".timeout_monitor")
     
     bg_logger.info("Starting analysis timeout monitoring", {
@@ -47,20 +124,29 @@ async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
     # Wait for the timeout period
     await asyncio.sleep(timeout_seconds)
     
-    # Check if analysis is still pending/processing
+    # Conditionally fail only if still in-flight (compare-and-swap)
     db = SessionLocal()
     try:
         from app.database import AnalysisTable
-        analysis_record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
-        
-        if analysis_record and analysis_record.status in ["pending", "processing"]:
-            # Mark as failed due to timeout
-            old_status = analysis_record.status
-            analysis_record.status = "failed"
-            analysis_record.completed_at = datetime.utcnow()
-            analysis_record.confidence_score = 0.0
-            analysis_record.summary = {
-                "executive_summary": f"Analysis failed due to timeout after {timeout_seconds} seconds.",
+
+        analysis_record = (
+            db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        )
+        current_status = analysis_record.status if analysis_record else "not_found"
+        if not analysis_record or (current_status or "").lower() not in _IN_FLIGHT_STATUSES:
+            bg_logger.info("Analysis completed before timeout, no action needed", {
+                "analysis_id": analysis_id,
+                "current_status": current_status,
+            })
+            return
+
+        updated = _mark_analysis_failed_if_in_flight(
+            db,
+            analysis_id,
+            summary={
+                "executive_summary": (
+                    f"Analysis failed due to timeout after {timeout_seconds} seconds."
+                ),
                 "key_findings": [],
                 "risk_overview": {
                     "critical_count": 0,
@@ -74,31 +160,30 @@ async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
                     "non_compliant_areas": [],
                     "overall_status": "unknown",
                 },
-            }
-            timeout_meta = analysis_record.analysis_metadata if isinstance(analysis_record.analysis_metadata, dict) else {}
-            timeout_meta["error_details"] = f"Analysis timed out after {timeout_seconds} seconds"
-            timeout_meta["error_type"] = "timeout_error"
-            timeout_meta["failed_at"] = datetime.utcnow().isoformat()
-            analysis_record.analysis_metadata = timeout_meta
-            analysis_record.findings = [{
+            },
+            findings=[{
                 "error": f"Analysis timed out after {timeout_seconds} seconds",
                 "type": "timeout_error",
-                "timestamp": datetime.utcnow().isoformat()
-            }]
-            analysis_record.duration_seconds = timeout_seconds
-            db.commit()
-            
+                "timestamp": datetime.utcnow().isoformat(),
+            }],
+            metadata_updates={
+                "error_details": f"Analysis timed out after {timeout_seconds} seconds",
+                "error_type": "timeout_error",
+            },
+            duration_seconds=float(timeout_seconds),
+        )
+        if updated:
             bg_logger.warning("Analysis marked as failed due to timeout", {
                 "analysis_id": analysis_id,
-                "old_status": old_status,
+                "old_status": current_status,
                 "new_status": "failed",
                 "timeout_seconds": timeout_seconds,
-                "failed_at": datetime.utcnow().isoformat()
+                "failed_at": datetime.utcnow().isoformat(),
             })
         else:
             bg_logger.info("Analysis completed before timeout, no action needed", {
                 "analysis_id": analysis_id,
-                "current_status": analysis_record.status if analysis_record else "not_found"
+                "current_status": current_status,
             })
             
     except Exception as e:
@@ -117,19 +202,35 @@ async def _monitor_analysis_timeout(analysis_id: str, timeout_seconds: int):
 
 
 async def _fail_in_flight_analyses_after_restart():
-    """Mark any pending/processing analyses failed after process restart.
+    """Mark pending/processing analyses failed after a local process restart.
 
     BackgroundTasks / asyncio tasks do not survive uvicorn --reload. Leaving
     them as processing makes the UI hang while Ollama goes idle.
+
+    In production-like environments this global wipe is skipped: multi-worker
+    / rolling restarts would otherwise fail live analyses on other workers.
+    Stuck analyses there are handled by ``_mark_stuck_analyses_as_failed``.
     """
     bg_logger = get_request_aware_logger(__name__ + ".restart_cleanup")
+    try:
+        from app.config import is_production_like
+
+        if is_production_like():
+            bg_logger.info(
+                "Skipping in-flight analysis wipe in production-like environment "
+                "(multi-worker safe); stuck cleanup remains available"
+            )
+            return
+    except Exception:
+        bg_logger.exception("Could not resolve environment for restart cleanup")
+
     db = SessionLocal()
     try:
         from app.database import AnalysisTable
 
         in_flight = (
             db.query(AnalysisTable)
-            .filter(AnalysisTable.status.in_(["pending", "processing"]))
+            .filter(AnalysisTable.status.in_(list(_IN_FLIGHT_STATUSES)))
             .all()
         )
         if not in_flight:
@@ -137,35 +238,50 @@ async def _fail_in_flight_analyses_after_restart():
             return
 
         now = datetime.utcnow()
+        cleared = 0
         for analysis in in_flight:
-            analysis.status = "failed"
-            analysis.completed_at = now
-            analysis.findings = [
-                {
-                    "title": "Analysis Failed",
-                    "description": (
+            if _mark_analysis_failed_if_in_flight(
+                db,
+                analysis.id,
+                summary={
+                    "executive_summary": (
                         "Analysis was interrupted when the API process restarted "
                         "(e.g. uvicorn --reload). Re-run the review."
                     ),
-                    "severity": "medium",
-                    "priority": "P2",
-                    "type": "process_restart",
-                    "timestamp": now.isoformat(),
-                }
-            ]
-            meta = (
-                analysis.analysis_metadata
-                if isinstance(analysis.analysis_metadata, dict)
-                else {}
-            )
-            meta["error_type"] = "process_restart"
-            meta["failed_at"] = now.isoformat()
-            analysis.analysis_metadata = meta
+                    "key_findings": [],
+                    "risk_overview": {
+                        "critical_count": 0,
+                        "high_count": 0,
+                        "medium_count": 0,
+                        "low_count": 0,
+                        "overall_risk_level": "unknown",
+                    },
+                    "compliance_status": {
+                        "compliant_areas": [],
+                        "non_compliant_areas": [],
+                        "overall_status": "unknown",
+                    },
+                },
+                findings=[
+                    {
+                        "title": "Analysis Failed",
+                        "description": (
+                            "Analysis was interrupted when the API process restarted "
+                            "(e.g. uvicorn --reload). Re-run the review."
+                        ),
+                        "severity": "medium",
+                        "priority": "P2",
+                        "type": "process_restart",
+                        "timestamp": now.isoformat(),
+                    }
+                ],
+                metadata_updates={"error_type": "process_restart"},
+            ):
+                cleared += 1
 
-        db.commit()
         bg_logger.warning(
             "Marked in-flight analyses failed after process restart",
-            {"count": len(in_flight), "ids": [a.id for a in in_flight[:20]]},
+            {"count": cleared, "ids": [a.id for a in in_flight[:20]]},
         )
     except Exception as e:
         bg_logger.error(
@@ -192,7 +308,7 @@ async def _mark_stuck_analyses_as_failed():
         cutoff_time = datetime.utcnow() - timedelta(minutes=20)
         
         stuck_analyses = db.query(AnalysisTable).filter(
-            AnalysisTable.status.in_(["pending", "processing"]),
+            AnalysisTable.status.in_(list(_IN_FLIGHT_STATUSES)),
             AnalysisTable.timestamp < cutoff_time
         ).all()
         
@@ -201,29 +317,52 @@ async def _mark_stuck_analyses_as_failed():
             "stuck_count": len(stuck_analyses)
         })
         
+        cleared = 0
         for analysis in stuck_analyses:
             old_status = analysis.status
-            analysis.status = "failed"
-            analysis.completed_at = datetime.utcnow()
-            analysis.findings = [{
-                "error": "Analysis was stuck and marked as failed by cleanup process",
-                "type": "stuck_analysis_error", 
-                "timestamp": datetime.utcnow().isoformat(),
-                "original_status": old_status,
-                "stuck_duration_minutes": (datetime.utcnow() - analysis.timestamp).total_seconds() / 60
-            }]
-            analysis.duration_seconds = (datetime.utcnow() - analysis.timestamp).total_seconds()
-            
-            bg_logger.warning("Marked stuck analysis as failed", {
-                "analysis_id": analysis.id,
-                "old_status": old_status,
-                "new_status": "failed",
-                "stuck_duration_minutes": (datetime.utcnow() - analysis.timestamp).total_seconds() / 60
-            })
+            started = _naive_utc(analysis.timestamp) or datetime.utcnow()
+            stuck_minutes = (datetime.utcnow() - started).total_seconds() / 60
+            if _mark_analysis_failed_if_in_flight(
+                db,
+                analysis.id,
+                summary={
+                    "executive_summary": (
+                        "Analysis was stuck and marked as failed by cleanup process"
+                    ),
+                    "key_findings": [],
+                    "risk_overview": {
+                        "critical_count": 0,
+                        "high_count": 0,
+                        "medium_count": 0,
+                        "low_count": 0,
+                        "overall_risk_level": "unknown",
+                    },
+                    "compliance_status": {
+                        "compliant_areas": [],
+                        "non_compliant_areas": [],
+                        "overall_status": "unknown",
+                    },
+                },
+                findings=[{
+                    "error": "Analysis was stuck and marked as failed by cleanup process",
+                    "type": "stuck_analysis_error",
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "original_status": old_status,
+                    "stuck_duration_minutes": stuck_minutes,
+                }],
+                metadata_updates={"error_type": "stuck_analysis_error"},
+                duration_seconds=(datetime.utcnow() - started).total_seconds(),
+            ):
+                cleared += 1
+                bg_logger.warning("Marked stuck analysis as failed", {
+                    "analysis_id": analysis.id,
+                    "old_status": old_status,
+                    "new_status": "failed",
+                    "stuck_duration_minutes": stuck_minutes,
+                })
         
-        if stuck_analyses:
-            db.commit()
-            bg_logger.info(f"Successfully marked {len(stuck_analyses)} stuck analyses as failed")
+        if cleared:
+            bg_logger.info(f"Successfully marked {cleared} stuck analyses as failed")
         else:
             bg_logger.info("No stuck analyses found")
             
@@ -309,12 +448,21 @@ async def analyze_document(
             "original_analysis_type": analysis_request.analysis_type
         })
         
-        # Verify document exists with detailed logging
+        # Verify document exists and caller owns it
         logger.debug("Verifying document exists", {
             "document_id": analysis_request.document_id
         })
+
+        from app.document_access import assert_document_access
+
+        assert_document_access(
+            db,
+            analysis_request.document_id,
+            user_id=_user_id(current_user),
+            is_superuser=bool(getattr(current_user, "is_superuser", False)),
+        )
         
-        doc_service = DocumentService(db)
+        doc_service = DocumentService(db, user_id=_user_id(current_user))
         document = await doc_service.get_document(analysis_request.document_id)
         
         if not document:
@@ -632,18 +780,13 @@ async def get_analysis_status(
         if not record:
             logger.warning("Analysis not found for status check", {"analysis_id": analysis_id})
             raise HTTPException(status_code=404, detail="Analysis not found")
-        if (
-            record.user_id
-            and record.user_id != _user_id(current_user)
-            and not getattr(current_user, "is_superuser", False)
-        ):
-            raise HTTPException(status_code=404, detail="Analysis not found")
+        _assert_analysis_access(record, current_user)
 
         db_status = (record.status or "unknown").lower()
         confidence_score = float(record.confidence_score or 0.0)
         now = datetime.utcnow()
-        started_at = record.started_at or record.timestamp
-        completed_at = record.completed_at
+        started_at = _naive_utc(record.started_at or record.timestamp)
+        completed_at = _naive_utc(record.completed_at)
         if started_at:
             end_time = completed_at or now
             elapsed_seconds = max((end_time - started_at).total_seconds(), 0.0)
@@ -836,6 +979,7 @@ async def list_analyses(
 @router.get("/analyses/{analysis_id}/from-pinecone")
 async def get_analysis_from_pinecone(
     analysis_id: str,
+    db=Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -843,6 +987,12 @@ async def get_analysis_from_pinecone(
     For analyses saved after this feature, includes summary, components, threats, findings, gap_analysis, etc.
     """
     try:
+        from app.database import AnalysisTable
+
+        # Enforce SQL ownership before returning vector payload (prevents IDOR by id).
+        record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        _assert_analysis_access(record, current_user)
+
         vector_service = VectorService()
         if not vector_service.enabled or not vector_service.index:
             raise HTTPException(status_code=503, detail="Pinecone not available")
@@ -862,6 +1012,7 @@ async def get_analysis_from_pinecone(
 async def get_analysis_findings_from_pinecone(
     analysis_id: str,
     limit: int = Query(500, le=1000),
+    db=Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -869,6 +1020,11 @@ async def get_analysis_findings_from_pinecone(
     Each item is the stored metadata: analysis_id, document_id, finding_id, title, description, severity, priority, recommendation, component, source_type.
     """
     try:
+        from app.database import AnalysisTable
+
+        record = db.query(AnalysisTable).filter(AnalysisTable.id == analysis_id).first()
+        _assert_analysis_access(record, current_user)
+
         vector_service = VectorService()
         if not vector_service.enabled or not vector_service.index:
             raise HTTPException(status_code=503, detail="Pinecone not available")

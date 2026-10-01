@@ -68,6 +68,20 @@ async def _run_startup_indexing_background() -> None:
         logger.exception("❌ Background startup indexing failed: %s", e)
 
 
+async def _stuck_analysis_cleanup_loop() -> None:
+    """Periodically fail analyses stuck in pending/processing (multi-worker safe)."""
+    from app.routers.analysis import _mark_stuck_analyses_as_failed
+
+    while True:
+        try:
+            await asyncio.sleep(300)
+            await _mark_stuck_analyses_as_failed()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Periodic stuck-analysis cleanup failed")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager"""
@@ -133,11 +147,19 @@ async def lifespan(app: FastAPI):
         # uvicorn --reload kills in-flight background analyses; clear zombies so UI
         # does not sit at "processing" forever after a restart.
         try:
-            from app.routers.analysis import _fail_in_flight_analyses_after_restart
+            from app.routers.analysis import (
+                _fail_in_flight_analyses_after_restart,
+                _mark_stuck_analyses_as_failed,
+            )
 
             await _fail_in_flight_analyses_after_restart()
+            # Always clear analyses stuck beyond the cutoff (safe under multi-worker).
+            await _mark_stuck_analyses_as_failed()
         except Exception:
             logger.exception("In-flight analysis cleanup on startup failed (continuing)")
+
+        app.state.stuck_cleanup_task = asyncio.create_task(_stuck_analysis_cleanup_loop())
+        logger.info("🔄 Periodic stuck-analysis cleanup scheduled (every 5 minutes)")
 
         logger.info("🌐 Application ready to serve requests")
         
@@ -148,6 +170,14 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    stuck_task = getattr(app.state, "stuck_cleanup_task", None)
+    if stuck_task is not None and not stuck_task.done():
+        stuck_task.cancel()
+        try:
+            await stuck_task
+        except asyncio.CancelledError:
+            pass
+
     task = getattr(app.state, "startup_indexing_task", None)
     if task is not None and not task.done():
         task.cancel()
@@ -156,6 +186,19 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
         logger.info("Cancelled background startup indexing task")
+
+    # Drain fire-and-forget analysis/indexing tasks so they don't outlive the process silently
+    try:
+        from app.services import task_queue
+
+        pending = list(getattr(task_queue, "_BACKGROUND_TASKS", set()))
+        for bg in pending:
+            bg.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            logger.info("Cancelled %s background task_queue jobs", len(pending))
+    except Exception:
+        logger.exception("Error draining background tasks on shutdown")
 
     logger.info("🔄 Application shutdown - Cleaning up resources...")
     try:
@@ -169,6 +212,14 @@ async def lifespan(app: FastAPI):
         logger.info("✅ Integration cleanup completed")
     except Exception as e:
         logger.error(f"❌ Error during cleanup: {e}")
+
+    try:
+        from app.database import engine
+
+        engine.dispose()
+        logger.info("✅ Database engine disposed")
+    except Exception:
+        logger.exception("Error disposing database engine")
     
     logger.info("✅ Application shutdown completed")
 
@@ -433,14 +484,11 @@ async def health_check():
 
         db_status = get_db_status()
         checks["database"] = db_status
-        if isinstance(db_status, dict) and db_status.get("status") not in (
-            None,
-            "healthy",
-            "ok",
-            "connected",
-        ):
-            # tolerate shapes that only report connection info
-            pass
+        status = (
+            db_status.get("status") if isinstance(db_status, dict) else None
+        )
+        if status not in ("healthy", "ok", "connected"):
+            ready = False
     except Exception as e:
         ready = False
         checks["database"] = {"status": "unhealthy", "error": str(e)}

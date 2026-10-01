@@ -1,8 +1,8 @@
 # Production Readiness Plan
 
 Owner: engineering
-Status: Phase 1–4 complete for prod-ready v1 (2026-08-20). See HARDENING_PASS_SUMMARY.md, BACKUP_RESTORE.md, SLO.md.
-Last updated: 2026-08-20
+Status: Phase 1–5 complete for prod-ready v1. See HARDENING_PASS_SUMMARY.md, BACKUP_RESTORE.md, SLO.md, PRODUCTION_DEPLOYMENT.md.
+Last updated: 2026-09-29
 
 This plan captures what it takes to take the current beta codebase to a state
 that is safe and operable to run in production. Items are grouped by phase;
@@ -84,7 +84,8 @@ and HARDENING_PASS_SUMMARY.md.
 ### 2.7 Docker/infra — DONE
 
 - Prod compose without bind mounts; `FERNET_KEY` / `APPLY_LEGACY_SCHEMA_ALTERS=false`
-  wired. Non-root backend Dockerfile + Alembic entrypoint.
+  wired. Non-root backend Dockerfile + Alembic entrypoint that **fails hard** on
+  migration errors in production-like environments.
 
 ---
 
@@ -138,31 +139,53 @@ publish/cosign, full suite rehab.
 
 ---
 
+## Phase 5 — Post-v1 reliability hardening (2026-09) — DONE (scoped)
+
+Shipped after the original Phase 1–4 cut to close production correctness gaps:
+
+| Area | Change |
+|------|--------|
+| Analysis concurrency | Status updates use compare-and-swap; completed rows are not overwritten; background tasks keep strong refs |
+| Stuck analyses | Multi-worker-safe: no bulk-fail on every worker start; fail rows older than 20 minutes at startup + every 5 minutes |
+| Document tenancy | `documents.user_id` (Alembic `20260929_documents_user_id`); null-owner rows limited to superusers until backfilled |
+| Auth session | Refresh-token rotate is atomic; production rejects sqlite + invalid Fernet |
+| Session hygiene | Prefer `session_scope` over leaked `next(get_db())` patterns on critical paths |
+| Uploads | Extension / empty-extension validation tightened |
+| Ops | Prod compose + entrypoint + [PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md) aligned with the above |
+
+Remaining (non-blocking): broader unit-suite rehab (stale Gemini / diagnostic demos); optional operator document-ownership backfill on upgraded DBs.
+
+---
+
 ## Operator actions required before the first production deploy
 
 Follow the step-by-step Compose-on-VM runbook: [PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md).
 
-1. **Provision a secret store** and populate `SECRET_KEY`, `FERNET_KEY`,
-   `DATABASE_URL`, and integration credentials there. Do not store them
-   on disk in prod hosts.
-2. **Create the first admin user** with `python backend/scripts/create_admin.py`
-   (reads password from stdin; never from argv). Change bootstrap `admin`
-   if used in local/dev.
-3. **Disable self-registration** in prod (`ALLOW_SELF_REGISTRATION=false`).
+1. **Provision secrets** (`SECRET_KEY` ≥32 chars, valid `FERNET_KEY`,
+   `POSTGRES_PASSWORD`, LLM/Pinecone as needed). Prefer a secret store; if using
+   a host `.env`, mode `600`.
+2. **Create the first admin** per [ADMIN_BOOTSTRAP.md](./ADMIN_BOOTSTRAP.md)
+   (password from stdin / `ADMIN_PASSWORD`; never argv).
+3. **Disable self-registration** (`ALLOW_SELF_REGISTRATION=false`).
 4. **Verify one Postgres restore** per [BACKUP_RESTORE.md](./BACKUP_RESTORE.md).
-5. **Run `alembic upgrade head`** (includes `audit_logs`).
+5. Confirm **`alembic current`** is at head (includes `audit_logs` and
+   `documents.user_id`).
+6. If migrating existing data, **backfill** null `documents.user_id` (see
+   PRODUCTION_DEPLOYMENT.md).
 
 ---
 
 ## Acceptance gate — "prod-ready v1"
 
-- [x] Phase 1 and Phase 2 items shipped (this pass).
+- [x] Phase 1–4 items shipped.
+- [x] Phase 5 reliability / tenancy hardening shipped.
 - [x] Core CI green path defined (auth/tenancy/security + rate-limit/v1).
-- [x] Alembic migrations run on Postgres.
+- [x] Alembic migrations run on Postgres; prod entrypoint fails closed on error.
 - [x] Backup/restore procedure documented; local dump/restore verified
       (operator still re-verifies on staging before cut-over).
 - [x] Rate-limit + auth integration tests in CI
       (`tests/unit/test_auth_rate_limit.py`).
-- [x] SLO document: [SLO.md](./SLO.md).
+- [x] SLO + deployment runbooks current: [SLO.md](./SLO.md),
+      [PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md).
 - [x] Internal security hardening review signed off in
       [HARDENING_PASS_SUMMARY.md](./HARDENING_PASS_SUMMARY.md) (external review optional).

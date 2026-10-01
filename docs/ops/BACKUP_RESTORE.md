@@ -32,9 +32,11 @@ docker compose exec -T db pg_restore -U postgres -d security_review --clean --if
 
 After restore:
 
-1. `cd backend && alembic upgrade head`
+1. `docker compose -f docker-compose.prod.yml --env-file .env exec backend alembic upgrade head`
+   (or `cd backend && alembic upgrade head` against the restored DB)
 2. Confirm `/health/ready` returns healthy
 3. Log in as admin and open one historical analysis
+4. If pre-dating `documents.user_id`, backfill ownership per [PRODUCTION_DEPLOYMENT.md](PRODUCTION_DEPLOYMENT.md)
 
 ## Acceptance
 

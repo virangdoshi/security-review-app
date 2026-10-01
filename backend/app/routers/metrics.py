@@ -29,6 +29,18 @@ def _is_critical_finding(finding: Dict[str, Any]) -> bool:
 def _is_high_finding(finding: Dict[str, Any]) -> bool:
     return (finding.get("severity") == "high") or (finding.get("priority") == "P1")
 
+def _user_id(current_user: User) -> str:
+    return str(getattr(current_user, "id", "") or "")
+
+
+def _analyses_for_user(db, current_user: User):
+    """Tenant-scoped analysis query; superusers see all rows."""
+    q = db.query(AnalysisTable)
+    if getattr(current_user, "is_superuser", False):
+        return q
+    return q.filter(AnalysisTable.user_id == _user_id(current_user))
+
+
 @router.get("/metrics")
 async def get_security_metrics(
     time_range: str = Query("90d", description="Time range: 30d, 90d, 1y"),
@@ -36,7 +48,7 @@ async def get_security_metrics(
     current_user: User = Depends(get_current_user),
 
 ):
-    """Get security metrics and trends"""
+    """Get security metrics and trends (scoped to the current user)."""
     try:
         # Calculate date range
         if time_range == "30d":
@@ -49,7 +61,7 @@ async def get_security_metrics(
             start_date = datetime.now() - timedelta(days=90)
         
         rows: List[AnalysisTable] = (
-            db.query(AnalysisTable)
+            _analyses_for_user(db, current_user)
             .filter(AnalysisTable.timestamp >= start_date)
             .order_by(AnalysisTable.timestamp.asc())
             .all()
@@ -163,12 +175,12 @@ async def get_security_metrics(
         ]
 
         analyses_this_month = (
-            db.query(AnalysisTable)
+            _analyses_for_user(db, current_user)
             .filter(AnalysisTable.timestamp >= month_start)
             .count()
         )
 
-        total_analyses = db.query(AnalysisTable).count()
+        total_analyses = _analyses_for_user(db, current_user).count()
 
         return {
             "total_analyses": total_analyses,
@@ -201,7 +213,9 @@ async def get_security_trends(
     """Get specific security trends"""
     try:
         # For now, return the same shape as /metrics by selecting the relevant portion.
-        metrics = await get_security_metrics(time_range=time_range, db=db)
+        metrics = await get_security_metrics(
+            time_range=time_range, db=db, current_user=current_user
+        )
         trends = metrics.get("trends", {})
 
         if metric_type == "analyses":

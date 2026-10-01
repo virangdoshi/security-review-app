@@ -1,7 +1,7 @@
 # Service level objectives (prod-ready v1)
 
 Owner: engineering  
-Last updated: 2026-08-20
+Last updated: 2026-09-29
 
 ## Availability
 
@@ -30,14 +30,18 @@ Last updated: 2026-08-20
 | Dependency | Failure mode | User impact |
 |------------|--------------|-------------|
 | Postgres | Ready probe fails | Full outage |
-| Redis | Degraded in `/health/ready` | Rate-limit / refresh tokens degraded; core API continues |
+| Redis | Degraded in `/health/ready` | Rate-limit / refresh tokens degraded; core API continues unless `ENABLE_REFRESH_TOKENS=true` (then startup fails closed) |
 | Pinecone / LLM | Feature errors | Analysis/chat fail; other routes OK |
+
+## Background work
+
+- Analyses stuck in `pending`/`processing` beyond **20 minutes** are failed by periodic cleanup (every 5 minutes). Treat prolonged elevated “failed (timeout)” counts as a signal to check workers, LLM latency, and `GUNICORN_TIMEOUT`.
 
 ## On-call
 
 - Primary: engineering on-call rotation (pager for burn alerts + ready probe down &gt; 5 min).
 - Escalation: secondary engineer; then product owner for customer comms.
-- Runbooks: [BACKUP_RESTORE.md](./BACKUP_RESTORE.md), [HARDENING_PASS_SUMMARY.md](./HARDENING_PASS_SUMMARY.md).
+- Runbooks: [PRODUCTION_DEPLOYMENT.md](./PRODUCTION_DEPLOYMENT.md), [BACKUP_RESTORE.md](./BACKUP_RESTORE.md), [HARDENING_PASS_SUMMARY.md](./HARDENING_PASS_SUMMARY.md).
 
 ## Review cadence
 
