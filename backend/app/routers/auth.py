@@ -462,10 +462,14 @@ async def refresh_session(
         )
 
     access_token = _issue_token_for_user(user_row)
-    _set_access_cookie(response, request, access_token)
     new_refresh = rotate_refresh_token(raw or "", user_row.id)
-    if new_refresh:
-        _set_refresh_cookie(response, request, new_refresh)
+    if not new_refresh:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not rotate refresh token. Please sign in again.",
+        )
+    _set_access_cookie(response, request, access_token)
+    _set_refresh_cookie(response, request, new_refresh)
     record_audit(
         db,
         action="auth.refresh",

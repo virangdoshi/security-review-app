@@ -12,6 +12,9 @@ if "DATABASE_URL" not in os.environ:
     os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 if "SECRET_KEY" not in os.environ:
     os.environ["SECRET_KEY"] = "test_secret_key_32_characters_long_for_pytest"
+if "FERNET_KEY" not in os.environ:
+    # Valid Fernet key for credential_manager / integration tests
+    os.environ["FERNET_KEY"] = "alJZ5w8iWUWWP5aCYUzyZOGuMjucD1-SNKkKcXweGIA="
 os.environ["TESTING"] = "true"
 os.environ["DISABLE_RATE_LIMIT"] = "true"
 # Avoid real Pinecone/Notion/Confluence indexing during TestClient lifespan

@@ -70,6 +70,56 @@ def revoke_refresh_token(token: str) -> None:
 
 
 def rotate_refresh_token(old_token: str, user_id: str) -> Optional[str]:
-    """Revoke old token and mint a new one (rotation on refresh)."""
-    revoke_refresh_token(old_token)
-    return mint_refresh_token(user_id)
+    """Atomically consume the old refresh token and mint a replacement.
+
+    Uses GETDEL (or a GET+DELETE pipeline) so concurrent refreshes cannot both
+    succeed with the same old token. If minting the new token fails after the
+    old one was consumed, the old key is restored so the session is not orphaned.
+    """
+    from app.config import get_settings
+
+    if not old_token or not user_id:
+        return None
+
+    s = get_settings()
+    client = _redis()
+    if client is None:
+        return None
+
+    key = f"{_REFRESH_PREFIX}{old_token}"
+    ttl = max(60, int(s.refresh_token_expire_days) * 86400)
+
+    try:
+        stored_uid = None
+        getdel = getattr(client, "getdel", None)
+        if callable(getdel):
+            stored_uid = getdel(key)
+        else:
+            pipe = client.pipeline(True)
+            pipe.get(key)
+            pipe.delete(key)
+            stored_uid, _deleted = pipe.execute()
+
+        if not stored_uid or stored_uid != user_id:
+            return None
+
+        new_token = secrets.token_urlsafe(48)
+        try:
+            client.setex(f"{_REFRESH_PREFIX}{new_token}", ttl, user_id)
+            return new_token
+        except Exception as mint_exc:
+            # Restore the consumed token so the client can retry.
+            try:
+                client.setex(key, ttl, user_id)
+            except Exception as restore_exc:
+                logger.error(
+                    "refresh rotate mint failed and restore failed: mint=%s restore=%s",
+                    mint_exc,
+                    restore_exc,
+                )
+            else:
+                logger.warning("refresh mint failed after consume; restored old token: %s", mint_exc)
+            return None
+    except Exception as exc:
+        logger.warning("refresh rotate failed: %s", exc)
+        return None

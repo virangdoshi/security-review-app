@@ -1,7 +1,6 @@
 """
 Shared auto-analysis service to eliminate code duplication
 """
-import asyncio
 import uuid
 from datetime import datetime
 from typing import Any, Dict
@@ -10,9 +9,55 @@ from app.logging_config import get_request_aware_logger
 from app.models import AnalysisResponse
 from app.services.analysis_runner import run_analysis_background
 from app.services.analysis_service import AnalysisService
+from app.services.task_queue import enqueue
 from sqlalchemy.orm import Session
 
 logger = get_request_aware_logger(__name__)
+
+
+async def _wait_for_document_then_analyze(
+    analysis_id: str,
+    document_id: str,
+    analysis_type: str,
+    user_id: str,
+    max_wait: int = 10,
+) -> None:
+    """Background readiness wait — does not hold the upload request DB session."""
+    import asyncio
+
+    try:
+        from app.services.vector_service import VectorService
+
+        vs = VectorService()
+        waited = 0
+        while waited < max_wait:
+            if vs.enabled:
+                doc = await vs.get_document_by_id(
+                    document_id, namespace="documents", max_retries=1, retry_delay=0.05
+                )
+                if doc and (doc.get("content") or "").strip():
+                    logger.info(
+                        "Document %s available in Pinecone after %ss",
+                        document_id,
+                        waited,
+                    )
+                    break
+            await asyncio.sleep(1)
+            waited += 1
+        if waited >= max_wait:
+            logger.warning(
+                "Document %s not confirmed in Pinecone after %ss; starting analysis anyway",
+                document_id,
+                max_wait,
+            )
+    except Exception as verify_error:
+        logger.warning(
+            "Document readiness check failed for %s: %s", document_id, verify_error
+        )
+
+    await run_analysis_background(
+        analysis_id, document_id, analysis_type, {}, user_id
+    )
 
 
 class AutoAnalysisService:
@@ -90,53 +135,16 @@ class AutoAnalysisService:
             await analysis_service._save_analysis(placeholder)
 
             try:
-                from app.services.document_service import DocumentService
-
-                doc_service = DocumentService(db_session)
-                max_wait = 10
-                wait_interval = 1
-                waited = 0
-
-                logger.info(
-                    f"Verifying document {document_id} is available in Pinecone before starting analysis"
-                )
-
-                while waited < max_wait:
-                    content = await doc_service.get_document_content(document_id)
-                    if content and content.strip():
-                        logger.info(
-                            f"Document {document_id} is available in Pinecone after {waited}s"
-                        )
-                        break
-                    logger.debug(
-                        f"Document {document_id} not yet available in Pinecone, waiting {wait_interval}s..."
-                    )
-                    await asyncio.sleep(wait_interval)
-                    waited += wait_interval
-
-                if waited >= max_wait:
-                    logger.warning(
-                        f"Document {document_id} not available in Pinecone after {max_wait}s, proceeding anyway"
-                    )
-
-            except Exception as verify_error:
-                logger.warning(
-                    f"Failed to verify document availability for {document_id}: {verify_error}"
-                )
-
-            try:
                 normalized_analysis_type = (
                     "security" if analysis_type == "security_review" else analysis_type
                 )
 
-                asyncio.create_task(
-                    run_analysis_background(
-                        analysis_id,
-                        document_id,
-                        normalized_analysis_type,
-                        {},
-                        user_id,
-                    )
+                # Bind via defaults so closures stay correct.
+                enqueue(
+                    lambda aid=analysis_id, did=document_id, atype=normalized_analysis_type, uid=user_id: _wait_for_document_then_analyze(
+                        aid, did, atype, uid
+                    ),
+                    name=f"analysis:{analysis_id}",
                 )
 
                 # Mirror /analyze watchdog so auto-started reviews don't hang forever
@@ -164,8 +172,11 @@ class AutoAnalysisService:
                             900,
                             int(get_settings().local_llm_timeout_seconds or 900) + 120,
                         )
-                    asyncio.create_task(
-                        _monitor_analysis_timeout(analysis_id, analysis_timeout)
+                    enqueue(
+                        lambda aid=analysis_id, timeout=analysis_timeout: _monitor_analysis_timeout(
+                            aid, timeout
+                        ),
+                        name=f"analysis-timeout:{analysis_id}",
                     )
                 except Exception as mon_err:
                     logger.warning(

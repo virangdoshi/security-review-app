@@ -55,6 +55,9 @@ class Settings(BaseSettings):
         default=False, alias="TRUSTED_HOST_ALLOW_ALL"
     )
     enable_hsts: bool = Field(default=False, alias="ENABLE_HSTS")
+    # Bearer token required for GET /metrics in production-like environments.
+    # Leave empty in local/dev (endpoint stays open). Set a long random value in prod.
+    metrics_token: str = Field(default="", alias="METRICS_TOKEN")
     skip_startup_indexing: bool = Field(
         default=False, alias="SKIP_STARTUP_INDEXING"
     )
@@ -202,7 +205,34 @@ def validate_production_settings() -> None:
         raise RuntimeError(
             "FERNET_KEY must be set when ENVIRONMENT is production-like."
         )
+    try:
+        from cryptography.fernet import Fernet
+
+        key = s.fernet_key.encode() if isinstance(s.fernet_key, str) else s.fernet_key
+        Fernet(key)
+    except Exception as exc:
+        raise RuntimeError(
+            "FERNET_KEY must be a valid url-safe base64-encoded 32-byte key."
+        ) from exc
+    db_url = (s.database_url or "").lower()
+    if db_url.startswith("sqlite"):
+        raise RuntimeError(
+            "DATABASE_URL must not use sqlite in production-like environments."
+        )
     if "*" in s.cors_origins and s.is_production_like:
         raise RuntimeError(
             "ALLOWED_ORIGINS must not include '*' with credentials in production-like env."
         )
+    if s.enable_refresh_tokens:
+        try:
+            import redis
+
+            client = redis.from_url(
+                s.redis_url, socket_connect_timeout=2, decode_responses=True
+            )
+            client.ping()
+        except Exception as exc:
+            raise RuntimeError(
+                "ENABLE_REFRESH_TOKENS is set but Redis is unreachable "
+                f"({s.redis_url}). Fix Redis or disable refresh tokens."
+            ) from exc
