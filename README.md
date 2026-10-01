@@ -17,6 +17,8 @@ An AI-assisted **security architecture and design review** platform. It ingests 
 
 For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.md](docs/QUICK_START.md), [ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [API_REFERENCE.md](docs/API_REFERENCE.md)).
 
+**Production deploy:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md). **Before making this repo public:** rotate any historically leaked secrets ([docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md)) and follow [docs/ops/GOING_PUBLIC.md](docs/ops/GOING_PUBLIC.md).
+
 ---
 
 ## Architecture

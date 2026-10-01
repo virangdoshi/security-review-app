@@ -8,7 +8,7 @@ gunicorn==23.0.0
 pydantic==2.9.2
 pydantic-settings==2.6.1
 alembic==1.14.0
-anyio==4.8.0
+anyio==4.14.2
 python-dotenv==1.2.2
 
 # Database (local/managed PostgreSQL is the supported production default;
@@ -58,7 +58,7 @@ schedule==1.2.0
 setuptools==83.0.0
 wheel==0.46.2
 build==1.2.1
-pip==26.1.2
+pip==26.2.0
 
 # Testing (matches pytest addopts in pyproject.toml)
 pytest>=9.0.3

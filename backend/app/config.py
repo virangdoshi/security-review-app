@@ -55,6 +55,9 @@ class Settings(BaseSettings):
         default=False, alias="TRUSTED_HOST_ALLOW_ALL"
     )
     enable_hsts: bool = Field(default=False, alias="ENABLE_HSTS")
+    # Bearer token required for GET /metrics in production-like environments.
+    # Leave empty in local/dev (endpoint stays open). Set a long random value in prod.
+    metrics_token: str = Field(default="", alias="METRICS_TOKEN")
     skip_startup_indexing: bool = Field(
         default=False, alias="SKIP_STARTUP_INDEXING"
     )

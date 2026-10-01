@@ -383,3 +383,36 @@ async def test_metrics_scoped_to_current_user(test_db):
     assert result["total_analyses"] == 1
     assert result["high_findings"] == 1
     assert result["critical_findings"] == 0
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_prometheus_metrics_requires_token_in_production(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from app.config import get_settings
+    from app.prometheus_metrics import prometheus_metrics
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SECRET_KEY", "x" * 32)
+    monkeypatch.setenv("FERNET_KEY", "alJZ5w8iWUWWP5aCYUzyZOGuMjucD1-SNKkKcXweGIA=")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/db")
+    monkeypatch.delenv("METRICS_TOKEN", raising=False)
+    get_settings.cache_clear()
+
+    req = MagicMock()
+    req.headers = {}
+    with pytest.raises(HTTPException) as exc:
+        await prometheus_metrics(req)
+    assert exc.value.status_code == 404
+
+    monkeypatch.setenv("METRICS_TOKEN", "scrape-secret")
+    get_settings.cache_clear()
+    req.headers = {"authorization": "Bearer scrape-secret"}
+    response = await prometheus_metrics(req)
+    assert response.status_code == 200
+    assert b"http_requests_total" in response.body
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("ENVIRONMENT", "test")

@@ -183,8 +183,14 @@ Then open the UI:
 - Login: `/login`
 - Prefer the **frontend origin** so `/api/*` stays same-origin (HttpOnly cookie auth)
 
-Prometheus scrape (optional, **internal network only** — `/metrics` is unauthenticated):
-`GET http://127.0.0.1:8000/metrics`
+Prometheus scrape (optional): set `METRICS_TOKEN` in production. Without it,
+`GET /metrics` returns **404** in production-like environments. Scrape with:
+
+```bash
+curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:8000/metrics
+```
+
+Prefer binding scrapes to localhost / private network in addition to the token.
 
 Quick smoke (live + ready):
 

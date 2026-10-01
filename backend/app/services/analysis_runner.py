@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import traceback
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import text
 
@@ -17,7 +17,7 @@ logger = get_request_aware_logger(__name__)
 def _utc_now() -> datetime:
     # Match AnalysisTable DateTime columns (naive UTC). Aware datetimes can
     # fail on SQLite/SA writes and break status-poll subtraction.
-    return datetime.utcnow()
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 async def run_analysis_background(
