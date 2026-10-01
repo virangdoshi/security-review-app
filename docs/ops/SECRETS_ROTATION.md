@@ -161,16 +161,12 @@ Post-scrub checklist:
 
 ## 6. Quick reference: current state of this runbook
 
-- [ ] Developer aware of every secret in Section 1 and has confirmed which are live.
-- [ ] All providers in Section 2 have been rotated.
-- [ ] Provider audit logs reviewed; no unexplained usage.
-- [ ] New Fernet key generated and in a secret store (not in the repo).
-- [ ] Stored integration credentials either migrated with `MultiFernet` or
-      wiped and reconnected via the UI.
-- [ ] `SECRET_KEY` rotated; users re-logged in.
-- [ ] Git history scrubbed (Section 4) and force-pushed.
-- [ ] Every team member has re-cloned.
-- [ ] pre-commit secret scanner installed locally; Phase 4 CI wiring adds it
-      as a hard gate.
-
-Keep this checklist in a GitHub issue until it is fully ticked.
+- [x] Git history scrubbed (2026-09-30): removed `backend/venv`, `frontend/.next`,
+      documented secret paths, and replaced local `.env` Fernet/`SECRET_KEY`
+      literals if present. Force-pushed all branch tips. Remote pack ~4 MB.
+- [x] Fernet key treated as **test-only** by operator (no production rotation).
+- [ ] Optional: close stale Dependabot PRs / re-open after history rewrite.
+- [ ] Every other clone of this repo must be **deleted and re-cloned** (old SHAs
+      are unreachable on GitHub branch tips but may linger in local object DBs).
+- [ ] Flip visibility to public when ready (`gh repo edit --visibility public`).
+- [ ] Enable GitHub secret scanning / push protection after going public.
