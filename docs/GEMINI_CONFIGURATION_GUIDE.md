@@ -31,14 +31,11 @@ export GEMINI_API_KEY="your-google-api-key"
 # 2. (Optional) Set Gemini as default
 export DEFAULT_LLM_PROVIDER="gemini"
 
-# 3. Test the configuration
-cd /home/virang/Documents/Github/new-proj
-python3 test_gemini_structure.py
-
-# 4. Start the backend
+# 3. Start the backend (from the repo root)
 cd backend
-source venv/bin/activate
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+source .venv/bin/activate   # or: python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 ## Usage Examples
@@ -72,11 +69,8 @@ To verify the configuration is working:
 # Check environment variable
 echo $GEMINI_API_KEY
 
-# Test structure (no API key required)
-python3 test_gemini_structure.py
-
-# Test full integration (requires valid API key)
-python3 test_gemini_integration.py
+# Run backend unit tests that cover LLM provider wiring
+cd backend && pytest tests/unit/test_openai_extract_components.py -q
 ```
 
 ## Troubleshooting

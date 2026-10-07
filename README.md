@@ -468,9 +468,9 @@ PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
 | `start-backend.sh` | Local venv backend: Postgres via Compose, Alembic, uvicorn `app.main:app` |
 | `start-debug.sh` | Local debug: Compose DB + backend + Next.js (login at `:3000/login`) |
 | `stop-debug.sh` | Stop local uvicorn / Next debug processes |
-| `start-cloud-sql-proxy.sh` | Cloud SQL proxy for MySQL (legacy optional path) |
+| `start-cloud-sql-proxy.sh` | Optional Cloud SQL Auth Proxy (`CLOUD_SQL_INSTANCE` required) |
 
-Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/). Admin bootstrap: [`backend/scripts/create_admin.py`](backend/scripts/create_admin.py).
+Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/). Admin bootstrap: [`backend/scripts/create_admin.py`](backend/scripts/create_admin.py). Security reports: [`SECURITY.md`](SECURITY.md).
 
 ---
 

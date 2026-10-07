@@ -11,9 +11,7 @@ alembic==1.14.0
 anyio==4.14.2
 python-dotenv==1.2.2
 
-# Database (local/managed PostgreSQL is the supported production default;
-# PyMySQL remains only for the legacy Cloud SQL migration helper in
-# copy_postgres_to_cloud_sql.py).
+# Database (PostgreSQL is the supported default; PyMySQL optional for MySQL URLs).
 sqlalchemy==2.0.23
 psycopg2-binary==2.9.9
 PyMySQL==1.1.1

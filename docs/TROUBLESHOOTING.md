@@ -163,7 +163,7 @@ Unknown database "..." or connection refused
 ```
 
 **Solution**:
-1. If using Cloud SQL, ensure the Auth Proxy is running: `./start-cloud-sql-proxy.sh`
+1. If using Cloud SQL, ensure the Auth Proxy is running with your instance name: `CLOUD_SQL_INSTANCE=PROJECT:REGION:INSTANCE ./start-cloud-sql-proxy.sh`
 2. Verify MySQL is reachable: `mysql -h 127.0.0.1 -P 3306 -u user -p -e "SELECT 1"`
 3. Check database exists: `mysql ... -e "SHOW DATABASES;"`
 4. Verify connection string in `.env` (use `mysql+pymysql://...@127.0.0.1:3306/security_review`)
