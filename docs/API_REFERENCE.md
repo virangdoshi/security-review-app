@@ -536,7 +536,7 @@ print(f"LLM calls saved: {metadata['llm_calls_saved']}")
 
 ## Support
 
-For questions about the one-shot optimization or API usage:
-- Check the implementation: `backend/app/services/optimized_analysis_service.py`
+For questions about analysis or API usage:
+- Check the implementation: `backend/app/services/analysis_service.py`
 - Review the testing guide: `docs/TESTING_GUIDE.md`
-- Consult the optimization guide: `docs/ONE_SHOT_OPTIMIZATION_GUIDE.md`
+- See [SECURITY_ANALYSIS_GUIDE.md](SECURITY_ANALYSIS_GUIDE.md) for how analysis works

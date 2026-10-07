@@ -184,7 +184,7 @@ flowchart LR
 
 LLM calls go through **LLMService** with **moderation/PII** hooks. Providers (OpenAI, Anthropic, Gemini) are selected from server defaults or per-user **Settings** keys. Alternative approaches (`optimized`, `comprehensive`, one-shot) remain available via env; hybrid is the default.
 
-More detail: [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [docs/DATA_FLOW_DIAGRAM.md](docs/DATA_FLOW_DIAGRAM.md), [docs/ONE_SHOT_OPTIMIZATION_GUIDE.md](docs/ONE_SHOT_OPTIMIZATION_GUIDE.md).
+More detail: [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md).
 
 ---
 
@@ -470,7 +470,7 @@ PDF uploads use **`pypdf`** (not the unmaintained `PyPDF2` package).
 | `stop-debug.sh` | Stop local uvicorn / Next debug processes |
 | `start-cloud-sql-proxy.sh` | Optional Cloud SQL Auth Proxy (`CLOUD_SQL_INSTANCE` required) |
 
-Maintenance scripts (`compare_reviews`, `clear_and_reindex`, verbose logging, raw output capture) live under [`backend/scripts/`](backend/scripts/). Admin bootstrap: [`backend/scripts/create_admin.py`](backend/scripts/create_admin.py). Security reports: [`SECURITY.md`](SECURITY.md).
+Maintenance scripts (`clear_and_reindex`, `backfill_document_owners`, `smoke.sh`) live under [`backend/scripts/`](backend/scripts/). Admin bootstrap: [`backend/scripts/create_admin.py`](backend/scripts/create_admin.py). Security reports: [`SECURITY.md`](SECURITY.md).
 
 ---
 

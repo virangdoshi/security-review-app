@@ -17,10 +17,7 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | Guide | Topic |
 |-------|--------|
 | [ARCHITECTURE_OVERVIEW.md](ARCHITECTURE_OVERVIEW.md) | System design |
-| [DATA_FLOW_DIAGRAM.md](DATA_FLOW_DIAGRAM.md) | End-to-end data flow |
-| [DATABASE_RELATIONSHIPS.md](DATABASE_RELATIONSHIPS.md) | Schema overview |
 | [API_REFERENCE.md](API_REFERENCE.md) | REST API reference |
-| [PRD.md](PRD.md) | Product requirements |
 
 ## Analysis and security
 
@@ -28,10 +25,8 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 |-------|--------|
 | [SECURITY_ANALYSIS_GUIDE.md](SECURITY_ANALYSIS_GUIDE.md) | How analysis works |
 | [THREAT_MODELING_GUIDE.md](THREAT_MODELING_GUIDE.md) | Threat modeling frameworks |
-| [ONE_SHOT_OPTIMIZATION_GUIDE.md](ONE_SHOT_OPTIMIZATION_GUIDE.md) | One-shot analysis mode |
 | [GEMINI_CONFIGURATION_GUIDE.md](GEMINI_CONFIGURATION_GUIDE.md) | Gemini provider setup |
 | [LOCAL_LLM_GUIDE.md](LOCAL_LLM_GUIDE.md) | Local / Ollama OpenAI-compatible provider |
-| [GEMINI_SECURITY_REVIEW_OVERVIEW.md](GEMINI_SECURITY_REVIEW_OVERVIEW.md) | Hybrid / Gemini runtime path |
 
 ## Integrations and knowledge
 
@@ -42,37 +37,33 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | [CONFLUENCE_INTEGRATION_GUIDE.md](CONFLUENCE_INTEGRATION_GUIDE.md) | Confluence export |
 | [NOTION_INTEGRATION_GUIDE.md](NOTION_INTEGRATION_GUIDE.md) | Notion connect, URL import, save |
 | [JIRA_INTEGRATION_GUIDE.md](JIRA_INTEGRATION_GUIDE.md) | Jira tickets |
-| [PINECONE_EVENTUAL_CONSISTENCY.md](PINECONE_EVENTUAL_CONSISTENCY.md) | Vector search caveats |
 
 ## Product features
 
 | Guide | Topic |
 |-------|--------|
-| [CHAT_INTERFACE_GUIDE.md](CHAT_INTERFACE_GUIDE.md) | Chat assistant |
 | [EXPORT_GUIDE.md](EXPORT_GUIDE.md) | PDF/DOCX export |
 | [MODERATION_GUIDE.md](MODERATION_GUIDE.md) | Content moderation |
 | [API_KEY_GUIDE.md](API_KEY_GUIDE.md) | LLM API keys |
-| [HELP_FEATURES.md](HELP_FEATURES.md) | In-app help system |
 
-## Operations and debugging
+## Operations
 
 | Guide | Topic |
 |-------|--------|
-| [VERBOSE_LLM_LOGGING.md](VERBOSE_LLM_LOGGING.md) | LLM trace logging |
-| [RAW_OUTPUT_CAPTURE.md](RAW_OUTPUT_CAPTURE.md) | Raw LLM output capture |
 | [ops/README.md](ops/README.md) | Ops index |
 | [ops/PRODUCTION_DEPLOYMENT.md](ops/PRODUCTION_DEPLOYMENT.md) | Production deploy (Compose on a VM) |
 | [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md) | Create first admin / manage users |
 | [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md) | Postgres backup and restore |
 | [ops/DEPENDENCY_SECURITY.md](ops/DEPENDENCY_SECURITY.md) | Dependency audits |
 | [ops/SECRETS_ROTATION.md](ops/SECRETS_ROTATION.md) | Secrets rotation |
+| [SECURITY.md](../SECURITY.md) | Vulnerability reporting |
 
 ## Auth and API notes (current)
 
 - Browser: sign in at `/login`; JWT in HttpOnly cookie; UI calls same-origin `/api/*` via `frontend/lib/apiClient.ts`.
 - API clients: `POST /api/auth/login/token` → `Authorization: Bearer …`.
 - Routes are dual-mounted at `/api/...` and `/api/v1/...`.
-- Schema: `alembic upgrade head` (prod entrypoint runs this and fails closed on error; not ad-hoc `init_db`).
+- Schema: `alembic upgrade head` (prod entrypoint runs this and fails closed on error).
 - Document ownership: `documents.user_id` (legacy null owners are superuser-only until backfilled).
 
 ## Sample documents
@@ -81,4 +72,4 @@ Example PRDs and TDDs for demos and evals live under [sample-prds-and-design/](s
 
 ## Ops scripts
 
-Useful maintenance scripts are under [backend/scripts/](../backend/scripts/) (e.g. `create_admin.py`, `backfill_document_owners.py`, `smoke.sh`, `compare_reviews.py`, `clear_and_reindex.py`).
+Useful maintenance scripts are under [backend/scripts/](../backend/scripts/) (`create_admin.py`, `backfill_document_owners.py`, `smoke.sh`, `clear_and_reindex.py`).
