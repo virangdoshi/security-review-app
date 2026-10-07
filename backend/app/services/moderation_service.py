@@ -56,12 +56,51 @@ class ModerationPolicy:
     enable_escalation: bool
     log_level: str = "info"
 
+
+_active_policy: Optional[ModerationPolicy] = None
+
+
+def default_moderation_policy() -> ModerationPolicy:
+    """Conservative default thresholds shared across LLM instances and the API."""
+    return ModerationPolicy(
+        category_thresholds={
+            ModerationCategory.HARASSMENT_THREATENING: 0.1,
+            ModerationCategory.HATE_THREATENING: 0.1,
+            ModerationCategory.SEXUAL_MINORS: 0.1,
+            ModerationCategory.VIOLENCE_GRAPHIC: 0.1,
+            ModerationCategory.SELF_HARM_INSTRUCTIONS: 0.1,
+            ModerationCategory.HARASSMENT: 0.3,
+            ModerationCategory.HATE: 0.3,
+            ModerationCategory.SELF_HARM_INTENT: 0.3,
+            ModerationCategory.VIOLENCE: 0.4,
+            ModerationCategory.SELF_HARM: 0.5,
+            ModerationCategory.SEXUAL: 0.6,
+        },
+        default_action=ModerationAction.BLOCK,
+        enable_sanitization=True,
+        enable_escalation=True,
+    )
+
+
+def get_active_policy() -> ModerationPolicy:
+    global _active_policy
+    if _active_policy is None:
+        _active_policy = default_moderation_policy()
+    return _active_policy
+
+
+def set_active_policy(policy: ModerationPolicy) -> None:
+    global _active_policy
+    _active_policy = policy
+
+
 class ModerationService:
     """Comprehensive moderation service with OpenAI omni-moderation"""
     
     def __init__(self, openai_client: Any, policy: Optional[ModerationPolicy] = None):
         self.openai_client = openai_client
-        self.policy = policy or self._get_default_policy()
+        if policy is not None:
+            set_active_policy(policy)
         
         # Industry-standard patterns for content filtering
         self._init_filter_patterns()
@@ -71,32 +110,18 @@ class ModerationService:
             'default_action': self.policy.default_action.value,
             'sanitization_enabled': self.policy.enable_sanitization
         })
+
+    @property
+    def policy(self) -> ModerationPolicy:
+        return get_active_policy()
+
+    @policy.setter
+    def policy(self, value: ModerationPolicy) -> None:
+        set_active_policy(value)
     
     def _get_default_policy(self) -> ModerationPolicy:
         """Get default moderation policy with conservative thresholds"""
-        return ModerationPolicy(
-            category_thresholds={
-                # Zero tolerance for most severe categories
-                ModerationCategory.HARASSMENT_THREATENING: 0.1,
-                ModerationCategory.HATE_THREATENING: 0.1,
-                ModerationCategory.SEXUAL_MINORS: 0.1,
-                ModerationCategory.VIOLENCE_GRAPHIC: 0.1,
-                ModerationCategory.SELF_HARM_INSTRUCTIONS: 0.1,
-                
-                # Low tolerance for harmful content
-                ModerationCategory.HARASSMENT: 0.3,
-                ModerationCategory.HATE: 0.3,
-                ModerationCategory.SELF_HARM_INTENT: 0.3,
-                ModerationCategory.VIOLENCE: 0.4,
-                
-                # Moderate tolerance for less severe categories
-                ModerationCategory.SELF_HARM: 0.5,
-                ModerationCategory.SEXUAL: 0.6,
-            },
-            default_action=ModerationAction.BLOCK,
-            enable_sanitization=True,
-            enable_escalation=True
-        )
+        return default_moderation_policy()
     
     def _init_filter_patterns(self):
         """Initialize industry-standard content filtering patterns"""
@@ -605,8 +630,8 @@ class ModerationService:
             logger.error(f"Failed to log moderation event: {e}")
     
     def update_policy(self, new_policy: ModerationPolicy):
-        """Update moderation policy"""
-        self.policy = new_policy
+        """Update process-wide moderation policy (shared by all ModerationService instances)."""
+        set_active_policy(new_policy)
         logger.info("Moderation policy updated", {
             'new_thresholds': len(new_policy.category_thresholds),
             'default_action': new_policy.default_action.value
@@ -614,13 +639,14 @@ class ModerationService:
     
     def get_policy_summary(self) -> Dict[str, Any]:
         """Get current moderation policy summary"""
+        policy = get_active_policy()
         return {
             'category_thresholds': {
                 category.value: threshold 
-                for category, threshold in self.policy.category_thresholds.items()
+                for category, threshold in policy.category_thresholds.items()
             },
-            'default_action': self.policy.default_action.value,
-            'enable_sanitization': self.policy.enable_sanitization,
-            'enable_escalation': self.policy.enable_escalation,
-            'log_level': self.policy.log_level
+            'default_action': policy.default_action.value,
+            'enable_sanitization': policy.enable_sanitization,
+            'enable_escalation': policy.enable_escalation,
+            'log_level': policy.log_level
         }

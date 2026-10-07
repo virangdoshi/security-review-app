@@ -45,11 +45,11 @@ async def save_analysis_to_confluence(
         if not analysis:
             raise HTTPException(status_code=404, detail="Analysis not found")
         
-        # Prefer per-user credentials (Settings → Integrations); legacy global fallback.
+        # Prefer per-user credentials; legacy confluence-main only for superusers.
         confluence_creds = UserIntegrationCredentialsService.get_credentials(
             db, current_user.id, "confluence"
         )
-        if not confluence_creds:
+        if not confluence_creds and getattr(current_user, "is_superuser", False):
             confluence_creds = IntegrationCredentialsService.get_credentials(
                 db, "confluence-main"
             )
@@ -89,8 +89,10 @@ async def get_available_confluence_spaces(
         confluence_creds = UserIntegrationCredentialsService.get_credentials(
             db, current_user.id, "confluence"
         )
-        if not confluence_creds:
-            confluence_creds = IntegrationCredentialsService.get_credentials(db, "confluence-main")
+        if not confluence_creds and getattr(current_user, "is_superuser", False):
+            confluence_creds = IntegrationCredentialsService.get_credentials(
+                db, "confluence-main"
+            )
         if not confluence_creds:
             raise HTTPException(status_code=400, detail="Confluence integration not configured")
         

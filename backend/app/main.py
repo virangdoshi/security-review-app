@@ -128,21 +128,43 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("OpenTelemetry bootstrap failed (continuing)")
 
-        # Index knowledge integrations and Pinecone; re-ingest SQL uploads missing from vectors
+        # Wire moderation API to the same process-wide policy used by LLMService instances.
+        try:
+            from openai import AsyncOpenAI
+
+            from app.routers.moderation import set_moderation_service
+            from app.services.moderation_service import ModerationService
+
+            openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+            client = AsyncOpenAI(api_key=openai_key) if openai_key else None
+            set_moderation_service(ModerationService(openai_client=client))
+            logger.info(
+                "Moderation API wired (openai_client=%s)",
+                "configured" if client else "none",
+            )
+        except Exception:
+            logger.exception("Failed to wire moderation service (continuing)")
+
         from app.config import get_settings as _gs
+        from app.worker_leadership import try_acquire_leader
+
+        is_leader = try_acquire_leader()
+        app.state.is_startup_leader = is_leader
 
         skip_indexing = _gs().skip_startup_indexing
         if skip_indexing:
             logger.warning(
                 "SKIP_STARTUP_INDEXING is set — skipping startup document indexing (Pinecone/integrations)"
             )
-        else:
+        elif is_leader:
             # Run indexing in the background so the server accepts traffic immediately.
-            # Awaiting here blocked /health for minutes (Confluence + embeddings), which broke start scripts and probes.
+            # Only one Gunicorn worker should index (shared volume flock).
             app.state.startup_indexing_task = asyncio.create_task(_run_startup_indexing_background())
             logger.info(
                 "🔄 Startup indexing running in background — API ready (set SKIP_STARTUP_INDEXING=true to skip entirely)"
             )
+        else:
+            logger.info("Skipping startup indexing on non-leader worker")
 
         # uvicorn --reload kills in-flight background analyses; clear zombies so UI
         # does not sit at "processing" forever after a restart.
@@ -153,13 +175,16 @@ async def lifespan(app: FastAPI):
             )
 
             await _fail_in_flight_analyses_after_restart()
-            # Always clear analyses stuck beyond the cutoff (safe under multi-worker).
+            # Idempotent across workers; run once here on every worker at boot.
             await _mark_stuck_analyses_as_failed()
         except Exception:
             logger.exception("In-flight analysis cleanup on startup failed (continuing)")
 
-        app.state.stuck_cleanup_task = asyncio.create_task(_stuck_analysis_cleanup_loop())
-        logger.info("🔄 Periodic stuck-analysis cleanup scheduled (every 5 minutes)")
+        if is_leader:
+            app.state.stuck_cleanup_task = asyncio.create_task(_stuck_analysis_cleanup_loop())
+            logger.info("🔄 Periodic stuck-analysis cleanup scheduled (every 5 minutes)")
+        else:
+            logger.info("Skipping periodic stuck-analysis cleanup on non-leader worker")
 
         logger.info("🌐 Application ready to serve requests")
         

@@ -108,7 +108,9 @@ async def update_moderation_policy(
         service.update_policy(new_policy)
         
         return {"message": "Moderation policy updated successfully"}
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to update moderation policy: {e}")
         raise HTTPException(status_code=500, detail="Failed to update moderation policy")

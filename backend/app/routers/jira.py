@@ -3,7 +3,10 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import aiohttp
-from app.credentials_service import IntegrationCredentialsService
+from app.credentials_service import (
+    IntegrationCredentialsService,
+    UserIntegrationCredentialsService,
+)
 from app.models import User
 from app.routers.auth import get_current_user
 from app.database import get_db
@@ -14,9 +17,14 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _get_jira_credentials(db) -> Optional[Dict[str, Any]]:
-    """Return dedicated Jira credentials only (no Confluence credential reuse)."""
-    return IntegrationCredentialsService.get_credentials(db, "jira-main")
+def _get_jira_credentials(db, user: User) -> Optional[Dict[str, Any]]:
+    """Prefer per-user Jira creds; legacy jira-main only for superusers."""
+    creds = UserIntegrationCredentialsService.get_credentials(db, user.id, "jira")
+    if creds:
+        return creds
+    if getattr(user, "is_superuser", False):
+        return IntegrationCredentialsService.get_credentials(db, "jira-main")
+    return None
 
 class JiraTicketRequest(BaseModel):
     analysis_id: str
@@ -51,8 +59,7 @@ async def create_jira_tickets(
         if not analysis:
             raise HTTPException(status_code=404, detail="Analysis not found")
         
-        # Get Jira credentials (dedicated jira-main only; no Confluence reuse)
-        jira_creds = _get_jira_credentials(db)
+        jira_creds = _get_jira_credentials(db, current_user)
         if not jira_creds:
             raise HTTPException(status_code=400, detail="Jira integration not configured")
         
@@ -108,8 +115,7 @@ async def get_available_jira_projects(
 ):
     """Get available Jira projects for ticket creation"""
     try:
-        # Get Jira credentials (dedicated jira-main only; no Confluence reuse)
-        jira_creds = _get_jira_credentials(db)
+        jira_creds = _get_jira_credentials(db, current_user)
         if not jira_creds:
             raise HTTPException(status_code=400, detail="Jira integration not configured")
         
