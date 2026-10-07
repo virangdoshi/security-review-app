@@ -3,12 +3,12 @@ Moderation API Routes
 Manages content moderation policies and provides moderation status
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from app.database import get_db
 from app.logging_config import get_logger
-from app.routers.auth import get_current_user
+from app.routers.auth import get_current_user, require_superuser
 from app.models import User
 from app.services.moderation_service import (ModerationAction,
                                              ModerationCategory,
@@ -56,8 +56,10 @@ def set_moderation_service(service: ModerationService):
     _moderation_service = service
 
 @router.get("/policy")
-async def get_moderation_policy():
-    """Get current moderation policy"""
+async def get_moderation_policy(
+    current_user: User = Depends(get_current_user),
+):
+    """Get current moderation policy (authenticated)."""
     service = get_moderation_service()
     if not service:
         raise HTTPException(status_code=503, detail="Moderation service not available")
@@ -72,9 +74,9 @@ async def get_moderation_policy():
 @router.post("/policy")
 async def update_moderation_policy(
     policy_update: ModerationPolicyUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_superuser),
 ):
-    """Update moderation policy"""
+    """Update moderation policy (superuser only)."""
     service = get_moderation_service()
     if not service:
         raise HTTPException(status_code=503, detail="Moderation service not available")
@@ -270,36 +272,21 @@ async def test_moderation_service(
         }
 
 @router.get("/health")
-async def moderation_health_check():
-    """Health check for moderation service"""
+async def moderation_health_check(
+    current_user: User = Depends(get_current_user),
+):
+    """Liveness for moderation wiring (authenticated; no external API call)."""
     service = get_moderation_service()
-    
+    ts = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
     if not service:
         return {
             "status": "unhealthy",
             "message": "Moderation service not initialized",
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": ts,
         }
-    
-    try:
-        # Quick test to ensure service is responsive
-        await service.moderate_input(
-            content="Health check test message",
-            context="health_check",
-            user_id="system"
-        )
-        
-        return {
-            "status": "healthy",
-            "message": "Moderation service is operational",
-            "timestamp": datetime.utcnow().isoformat(),
-            "policy": service.get_policy_summary()["default_action"]
-        }
-        
-    except Exception as e:
-        logger.error(f"Moderation health check failed: {e}")
-        return {
-            "status": "unhealthy",
-            "message": f"Moderation service error: {str(e)}",
-            "timestamp": datetime.utcnow().isoformat()
-        }
+    return {
+        "status": "healthy",
+        "message": "Moderation service is initialized",
+        "timestamp": ts,
+        "policy": service.get_policy_summary().get("default_action"),
+    }

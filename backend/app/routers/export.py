@@ -1,11 +1,16 @@
+import json
 import os
+import secrets
+import shutil
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.config import get_settings
+from app.database import get_db
 from app.models import User
 from app.routers.auth import get_current_user
-from app.database import get_db
 from app.services.analysis_service import AnalysisService
 from docx import Document
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
@@ -33,8 +38,45 @@ class ExportResponse(BaseModel):
     file_id: Optional[str] = None
     timestamp: str
 
-# Store for generated files (in production, use proper file storage)
-generated_files = {}
+
+def _exports_root() -> Path:
+    root = Path(get_settings().upload_dir) / "exports"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _user_export_dir(user_id: str) -> Path:
+    # Owner-scoped directory so multi-worker downloads stay tenant-safe on shared volume.
+    path = _exports_root() / user_id
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _meta_path(user_id: str, file_id: str) -> Path:
+    return _user_export_dir(user_id) / f"{file_id}.meta.json"
+
+
+def _resolve_export(user_id: str, file_id: str) -> Dict[str, Any]:
+    if not file_id or "/" in file_id or "\\" in file_id or ".." in file_id:
+        raise HTTPException(status_code=404, detail="File not found or expired")
+    meta_file = _meta_path(user_id, file_id)
+    if not meta_file.is_file():
+        raise HTTPException(status_code=404, detail="File not found or expired")
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="File not found or expired") from exc
+    if str(meta.get("user_id") or "") != str(user_id):
+        raise HTTPException(status_code=404, detail="File not found or expired")
+    file_path = Path(meta.get("file_path") or "")
+    expected_dir = _user_export_dir(user_id).resolve()
+    try:
+        file_path.resolve().relative_to(expected_dir)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="File not found or expired") from exc
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File not found on disk")
+    return meta
 
 @router.post("/export")
 async def export_analysis(
@@ -58,52 +100,57 @@ async def export_analysis(
         
         # Generate file based on format
         if request.format.lower() == 'pdf':
-            file_path = await generate_pdf_export(analysis_dict, request)
+            temp_path = await generate_pdf_export(analysis_dict, request)
+            ext = "pdf"
         elif request.format.lower() == 'docx':
-            file_path = await generate_docx_export(analysis_dict, request)
+            temp_path = await generate_docx_export(analysis_dict, request)
+            ext = "docx"
         else:
             raise HTTPException(status_code=400, detail="Unsupported format. Use 'pdf' or 'docx'")
-        
-        # Store file info
-        file_id = f"export_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{request.analysis_id}"
-        generated_files[file_id] = {
-            'file_path': file_path,
-            'created_at': datetime.now().isoformat(),
-            'format': request.format,
-            'analysis_id': request.analysis_id
+
+        user_id = str(current_user.id)
+        file_id = secrets.token_urlsafe(16)
+        dest = _user_export_dir(user_id) / f"{file_id}.{ext}"
+        shutil.move(temp_path, dest)
+        meta = {
+            "file_path": str(dest),
+            "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+            "format": ext,
+            "analysis_id": request.analysis_id,
+            "user_id": user_id,
         }
-        
+        _meta_path(user_id, file_id).write_text(json.dumps(meta), encoding="utf-8")
+
         # Schedule cleanup after 1 hour
-        background_tasks.add_task(cleanup_file, file_id)
-        
+        background_tasks.add_task(cleanup_file, user_id, file_id)
+
         return ExportResponse(
-            message=f"Analysis exported successfully as {request.format.upper()}",
-            download_url=f"/api/analysis/download/{file_id}",
+            message=f"Analysis exported successfully as {ext.upper()}",
+            download_url=f"/api/export/download/{file_id}",
             file_id=file_id,
-            timestamp=datetime.now().isoformat()
+            timestamp=datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
         )
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Export failed: {str(e)}")
 
 @router.get("/download/{file_id}")
 async def download_exported_file(file_id: str, current_user: User = Depends(get_current_user),):
-    """Download exported analysis file"""
-    if file_id not in generated_files:
-        raise HTTPException(status_code=404, detail="File not found or expired")
-    
-    file_info = generated_files[file_id]
-    
-    if not os.path.exists(file_info['file_path']):
-        raise HTTPException(status_code=404, detail="File not found on disk")
-    
-    # Determine media type
-    media_type = 'application/pdf' if file_info['format'] == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    
+    """Download exported analysis file (owner-scoped)."""
+    file_info = _resolve_export(str(current_user.id), file_id)
+
+    media_type = (
+        "application/pdf"
+        if file_info["format"] == "pdf"
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+
     return FileResponse(
-        file_info['file_path'],
+        file_info["file_path"],
         media_type=media_type,
-        filename=f"security_analysis_{file_info['analysis_id']}.{file_info['format']}"
+        filename=f"security_analysis_{file_info['analysis_id']}.{file_info['format']}",
     )
 
 async def generate_pdf_export(analysis: Dict[str, Any], request: ExportRequest) -> str:
@@ -357,14 +404,15 @@ def generate_recommendations(analysis: Dict[str, Any], audience: str) -> List[st
     
     return recommendations
 
-async def cleanup_file(file_id: str):
-    """Clean up exported file after specified time"""
-    if file_id in generated_files:
-        file_info = generated_files[file_id]
-        try:
-            if os.path.exists(file_info['file_path']):
-                os.unlink(file_info['file_path'])
-        except Exception as e:
-            print(f"Error cleaning up file {file_id}: {e}")
-        finally:
-            del generated_files[file_id]
+async def cleanup_file(user_id: str, file_id: str):
+    """Clean up exported file after specified time."""
+    meta_file = _meta_path(user_id, file_id)
+    try:
+        if meta_file.is_file():
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            file_path = meta.get("file_path")
+            if file_path and os.path.exists(file_path):
+                os.unlink(file_path)
+            meta_file.unlink(missing_ok=True)
+    except Exception as e:
+        print(f"Error cleaning up file {file_id}: {e}")

@@ -469,8 +469,19 @@ class LLMService:
                 context=context,
                 user_id=user_id
             )
+            if result.action == ModerationAction.BLOCK:
+                raise ValueError(
+                    result.reason or "Content blocked by moderation policy"
+                )
             return result.sanitized_content if result.sanitized_content is not None else content
+        except ValueError:
+            raise
         except Exception as e:
+            from app.config import is_production_like
+
+            if is_production_like():
+                logger.error("Input moderation failed closed in production: %s", e)
+                raise ValueError("Content moderation unavailable") from e
             logger.warning(f"Moderation failed, proceeding with original content: {e}")
             return content
     
@@ -487,8 +498,11 @@ class LLMService:
             )
             
             if result.action == ModerationAction.BLOCK:
-                logger.warning(f"LLM output blocked by moderation: {result.reason} - WARNING ONLY MODE")
-                return f"⚠️ Security Warning: The response was flagged for: {result.reason}. Proceeding with caution: {content[:200]}..."
+                logger.warning("LLM output blocked by moderation: %s", result.reason)
+                return (
+                    "Response blocked by content moderation policy. "
+                    f"Reason: {result.reason or 'policy violation'}."
+                )
             elif result.action == ModerationAction.SANITIZE:
                 logger.warning(f"LLM output sanitized: {result.reason}")
                 return result.sanitized_content or content
@@ -499,6 +513,11 @@ class LLMService:
                 return content
                 
         except Exception as e:
+            from app.config import is_production_like
+
+            if is_production_like():
+                logger.error("Output moderation failed closed in production: %s", e)
+                return "Response withheld: content moderation unavailable."
             logger.error(f"Output moderation failed: {e}")
             return content
 

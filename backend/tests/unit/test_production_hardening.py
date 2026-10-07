@@ -317,15 +317,61 @@ def test_production_settings_reject_sqlite(monkeypatch):
     get_settings.cache_clear()
     key = Fernet.generate_key().decode()
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DEBUG", "false")
     monkeypatch.setenv("SECRET_KEY", "x" * 32)
     monkeypatch.setenv("FERNET_KEY", key)
     monkeypatch.setenv("DATABASE_URL", "sqlite:///./prod.db")
     monkeypatch.setenv("ENABLE_REFRESH_TOKENS", "false")
+    monkeypatch.setenv("ENABLE_VIRUS_SCAN", "false")
     get_settings.cache_clear()
     with pytest.raises(RuntimeError, match="sqlite"):
         validate_production_settings()
     get_settings.cache_clear()
     monkeypatch.setenv("ENVIRONMENT", "test")
+
+
+@pytest.mark.unit
+def test_production_settings_reject_debug(monkeypatch):
+    from app.config import get_settings, validate_production_settings
+    from cryptography.fernet import Fernet
+
+    get_settings.cache_clear()
+    key = Fernet.generate_key().decode()
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("SECRET_KEY", "x" * 32)
+    monkeypatch.setenv("FERNET_KEY", key)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/db")
+    monkeypatch.setenv("ENABLE_REFRESH_TOKENS", "false")
+    monkeypatch.setenv("ENABLE_VIRUS_SCAN", "false")
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="DEBUG"):
+        validate_production_settings()
+    get_settings.cache_clear()
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("DEBUG", "false")
+
+
+@pytest.mark.unit
+def test_production_settings_reject_virus_scan_stub(monkeypatch):
+    from app.config import get_settings, validate_production_settings
+    from cryptography.fernet import Fernet
+
+    get_settings.cache_clear()
+    key = Fernet.generate_key().decode()
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("SECRET_KEY", "x" * 32)
+    monkeypatch.setenv("FERNET_KEY", key)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/db")
+    monkeypatch.setenv("ENABLE_REFRESH_TOKENS", "false")
+    monkeypatch.setenv("ENABLE_VIRUS_SCAN", "true")
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="ENABLE_VIRUS_SCAN"):
+        validate_production_settings()
+    get_settings.cache_clear()
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("ENABLE_VIRUS_SCAN", "false")
 
 
 @pytest.mark.unit

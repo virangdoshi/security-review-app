@@ -71,7 +71,8 @@ backend/*.db
 *.rdb
 dump.rdb
 
-# Uploaded documents (runtime; keep directory with .gitkeep only)
+# Uploaded documents / exports (runtime; keep directory with .gitkeep only)
+uploads/
 backend/uploads/*
 !backend/uploads/.gitkeep
 

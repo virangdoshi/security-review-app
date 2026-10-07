@@ -182,7 +182,18 @@ class ModerationService:
             
         except Exception as e:
             logger.error(f"Input moderation failed: {e}")
-            # Fail-safe: allow content but log the error
+            from app.config import is_production_like
+
+            if is_production_like():
+                return ModerationResult(
+                    flagged=True,
+                    categories={},
+                    action=ModerationAction.BLOCK,
+                    reason="Moderation unavailable",
+                    confidence=0.0,
+                    sanitized_content=None,
+                )
+            # Dev fail-open: allow content but log the error
             return ModerationResult(
                 flagged=False,
                 categories={},
@@ -251,7 +262,18 @@ class ModerationService:
             
         except Exception as e:
             logger.error(f"Output moderation failed: {e}")
-            # Fail-safe: allow content but log the error
+            from app.config import is_production_like
+
+            if is_production_like():
+                return ModerationResult(
+                    flagged=True,
+                    categories={},
+                    action=ModerationAction.BLOCK,
+                    reason="Moderation unavailable",
+                    confidence=0.0,
+                    sanitized_content=None,
+                )
+            # Dev fail-open: allow content but log the error
             return ModerationResult(
                 flagged=False,
                 categories={},

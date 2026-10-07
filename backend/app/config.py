@@ -193,8 +193,13 @@ def validate_production_settings() -> None:
     if not s.is_production_like:
         return
     if s.debug:
-        logger.warning(
-            "DEBUG=true while ENVIRONMENT is production-like — disable DEBUG in real deployments."
+        raise RuntimeError(
+            "DEBUG must be false when ENVIRONMENT is production, prod, or staging."
+        )
+    if s.enable_virus_scan:
+        raise RuntimeError(
+            "ENABLE_VIRUS_SCAN=true is not production-ready (stub always passes). "
+            "Leave it false until a real scanner is wired in virus_scan_hook."
         )
     if len(s.secret_key) < 32:
         raise RuntimeError(
