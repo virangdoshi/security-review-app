@@ -333,12 +333,13 @@ class LLMService:
                 "set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL (or Settings)"
             )
         
-        # Initialize moderation service
+        # Always construct moderation so Gemini/Anthropic/local paths still enforce policy.
+        # Without an OpenAI client, OpenAI category checks fail closed in production-like envs.
         self.moderation_service = ModerationService(
-            openai_client=self.openai_client, 
-            policy=moderation_policy
-        ) if self.openai_client else None
-        
+            openai_client=self.openai_client,
+            policy=moderation_policy,
+        )
+
         # Log initialization (replacing __post_init__)
         logger.info("LLMService initialized", {
             'openai_configured': bool(self.openai_client),
@@ -354,7 +355,8 @@ class LLMService:
             'using_user_keys': bool(
                 self.openai_client or self.anthropic_client or self.gemini_client or self.local_client
             ),
-            'moderation_enabled': bool(self.moderation_service)
+            'moderation_enabled': bool(self.moderation_service),
+            'moderation_openai_client': bool(self.openai_client),
         })
 
     def configure_local(
@@ -431,12 +433,11 @@ class LLMService:
         if openai_key:
             self.openai_client = AsyncOpenAI(api_key=openai_key)
             self._openai_key_source = "user_provided" if openai_key else self._openai_key_source
-            # Reinitialize moderation service with new client
             self.moderation_service = ModerationService(
-                openai_client=self.openai_client, 
-                policy=self.moderation_service.policy if self.moderation_service else None
-            ) if self.openai_client else None
-        
+                openai_client=self.openai_client,
+                policy=self.moderation_service.policy if self.moderation_service else None,
+            )
+
         if anthropic_key:
             self.anthropic_client = anthropic.AsyncAnthropic(api_key=anthropic_key)
             self._anthropic_key_source = "user_provided" if anthropic_key else self._anthropic_key_source
@@ -461,8 +462,12 @@ class LLMService:
     async def _apply_moderation_if_enabled(self, content: str, context: str, user_id: Optional[str] = None) -> str:
         """Apply input moderation if moderation service is enabled"""
         if not self.moderation_service:
+            from app.config import is_production_like
+
+            if is_production_like():
+                raise ValueError("Content moderation unavailable")
             return content
-        
+
         try:
             result = await self.moderation_service.moderate_input(
                 content=content,
@@ -488,8 +493,15 @@ class LLMService:
     async def _apply_output_moderation_if_enabled(self, content: str, context: str, user_id: Optional[str] = None) -> str:
         """Apply output moderation if moderation service is enabled"""
         if not self.moderation_service:
+            from app.config import is_production_like
+
+            if is_production_like():
+                return (
+                    "Response blocked by content moderation policy. "
+                    "Reason: moderation unavailable."
+                )
             return content
-        
+
         try:
             result = await self.moderation_service.moderate_output(
                 content=content,

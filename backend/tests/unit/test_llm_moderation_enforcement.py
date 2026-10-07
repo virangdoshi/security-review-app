@@ -54,3 +54,39 @@ async def test_input_moderation_fails_closed_in_production(monkeypatch):
 
     monkeypatch.setenv("ENVIRONMENT", "test")
     get_settings.cache_clear()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_missing_moderation_service_fails_closed_in_production(monkeypatch):
+    from app.services.llm_service import LLMService
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    service = object.__new__(LLMService)
+    service.moderation_service = None
+    with pytest.raises(ValueError, match="moderation unavailable"):
+        await service._apply_moderation_if_enabled("hello", "test", user_id="u1")
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    get_settings.cache_clear()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_openai_moderate_fails_closed_without_client(monkeypatch):
+    from app.config import get_settings
+    from app.services.moderation_service import ModerationService
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    get_settings.cache_clear()
+
+    service = ModerationService(openai_client=None)
+    with pytest.raises(RuntimeError, match="not configured"):
+        await service._openai_moderate("hello")
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    get_settings.cache_clear()

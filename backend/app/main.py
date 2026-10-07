@@ -129,6 +129,8 @@ async def lifespan(app: FastAPI):
             logger.exception("OpenTelemetry bootstrap failed (continuing)")
 
         # Wire moderation API to the same process-wide policy used by LLMService instances.
+        from app.config import get_settings as _gs
+
         try:
             from openai import AsyncOpenAI
 
@@ -143,9 +145,10 @@ async def lifespan(app: FastAPI):
                 "configured" if client else "none",
             )
         except Exception:
-            logger.exception("Failed to wire moderation service (continuing)")
+            logger.exception("Failed to wire moderation service")
+            if _gs().is_production_like:
+                raise
 
-        from app.config import get_settings as _gs
         from app.worker_leadership import try_acquire_leader
 
         is_leader = try_acquire_leader()

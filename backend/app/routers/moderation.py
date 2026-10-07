@@ -84,19 +84,30 @@ async def update_moderation_policy(
     try:
         # Convert string thresholds to enum keys
         category_thresholds = {}
+        unknown = []
         for category_str, threshold in policy_update.category_thresholds.items():
             try:
                 category = ModerationCategory(category_str)
                 category_thresholds[category] = threshold
             except ValueError:
+                unknown.append(category_str)
                 logger.warning(f"Unknown moderation category: {category_str}")
-        
+
+        if not category_thresholds:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "No valid category thresholds provided"
+                    + (f" (unknown: {', '.join(unknown)})" if unknown else "")
+                ),
+            )
+
         # Convert string action to enum
         try:
             default_action = ModerationAction(policy_update.default_action)
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid default action: {policy_update.default_action}")
-        
+
         new_policy = ModerationPolicy(
             category_thresholds=category_thresholds,
             default_action=default_action,

@@ -1,11 +1,15 @@
+import asyncio
 import json
+import logging
 import os
 import secrets
 import shutil
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from app.config import get_settings
 from app.database import get_db
@@ -56,6 +60,35 @@ def _meta_path(user_id: str, file_id: str) -> Path:
     return _user_export_dir(user_id) / f"{file_id}.meta.json"
 
 
+def _delete_export_files(user_id: str, file_id: str) -> None:
+    meta_file = _meta_path(user_id, file_id)
+    try:
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+            file_path = meta.get("file_path")
+            if file_path and os.path.exists(file_path):
+                os.unlink(file_path)
+            meta_file.unlink(missing_ok=True)
+    except Exception as exc:
+        logger.warning("Error cleaning up export %s/%s: %s", user_id, file_id, exc)
+
+
+def _export_expired(meta: Dict[str, Any]) -> bool:
+    raw = meta.get("expires_at")
+    if not raw:
+        return False
+    try:
+        expires = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return True
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) >= expires
+
+
 def _resolve_export(user_id: str, file_id: str) -> Dict[str, Any]:
     if not file_id or "/" in file_id or "\\" in file_id or ".." in file_id:
         raise HTTPException(status_code=404, detail="File not found or expired")
@@ -67,6 +100,9 @@ def _resolve_export(user_id: str, file_id: str) -> Dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=404, detail="File not found or expired") from exc
     if str(meta.get("user_id") or "") != str(user_id):
+        raise HTTPException(status_code=404, detail="File not found or expired")
+    if _export_expired(meta):
+        _delete_export_files(user_id, file_id)
         raise HTTPException(status_code=404, detail="File not found or expired")
     file_path = Path(meta.get("file_path") or "")
     expected_dir = _user_export_dir(user_id).resolve()
@@ -112,23 +148,26 @@ async def export_analysis(
         file_id = secrets.token_urlsafe(16)
         dest = _user_export_dir(user_id) / f"{file_id}.{ext}"
         shutil.move(temp_path, dest)
+        now = datetime.now(timezone.utc)
+        ttl_seconds = 3600
         meta = {
             "file_path": str(dest),
-            "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+            "created_at": now.isoformat(),
+            "expires_at": (now + timedelta(seconds=ttl_seconds)).isoformat(),
             "format": ext,
             "analysis_id": request.analysis_id,
             "user_id": user_id,
         }
         _meta_path(user_id, file_id).write_text(json.dumps(meta), encoding="utf-8")
 
-        # Schedule cleanup after 1 hour
-        background_tasks.add_task(cleanup_file, user_id, file_id)
+        # Schedule cleanup after TTL (must sleep — otherwise download races delete).
+        background_tasks.add_task(cleanup_file, user_id, file_id, ttl_seconds)
 
         return ExportResponse(
             message=f"Analysis exported successfully as {ext.upper()}",
             download_url=f"/api/export/download/{file_id}",
             file_id=file_id,
-            timestamp=datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+            timestamp=now.replace(tzinfo=None).isoformat(),
         )
 
     except HTTPException:
@@ -404,15 +443,7 @@ def generate_recommendations(analysis: Dict[str, Any], audience: str) -> List[st
     
     return recommendations
 
-async def cleanup_file(user_id: str, file_id: str):
-    """Clean up exported file after specified time."""
-    meta_file = _meta_path(user_id, file_id)
-    try:
-        if meta_file.is_file():
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            file_path = meta.get("file_path")
-            if file_path and os.path.exists(file_path):
-                os.unlink(file_path)
-            meta_file.unlink(missing_ok=True)
-    except Exception as e:
-        print(f"Error cleaning up file {file_id}: {e}")
+async def cleanup_file(user_id: str, file_id: str, ttl_seconds: int = 3600):
+    """Clean up exported file after TTL so downloads are not raced."""
+    await asyncio.sleep(max(0, int(ttl_seconds)))
+    _delete_export_files(user_id, file_id)

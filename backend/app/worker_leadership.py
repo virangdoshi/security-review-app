@@ -46,6 +46,17 @@ def try_acquire_leader(lock_name: str = "startup_leader.lock") -> bool:
     except Exception:
         if handle is not None:
             handle.close()
-        logger.exception("Failed to acquire leadership lock %s; running leader tasks", path)
-        # Fail open so single-worker / broken FS still indexes.
+        from app.config import is_production_like
+
+        if is_production_like():
+            # Multi-worker prod must not duplicate indexing when the lock volume is broken.
+            logger.exception(
+                "Failed to acquire leadership lock %s; failing closed (skip leader tasks)",
+                path,
+            )
+            return False
+        logger.exception(
+            "Failed to acquire leadership lock %s; failing open for local/dev",
+            path,
+        )
         return True

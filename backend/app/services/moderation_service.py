@@ -402,40 +402,55 @@ class ModerationService:
         return issues
     
     async def _openai_moderate(self, content: str) -> Dict[str, Any]:
-        """Use OpenAI's moderation API (omni-moderation model)"""
+        """Use OpenAI's moderation API (omni-moderation model).
+
+        In production-like envs, API/client failures raise so callers fail closed.
+        """
+        from app.config import is_production_like
+
+        if self.openai_client is None:
+            if is_production_like():
+                raise RuntimeError("OpenAI moderation client not configured")
+            return {
+                "flagged": False,
+                "categories": {},
+                "category_applied": None,
+                "confidence": 0.0,
+            }
+
         try:
             response = await self.openai_client.moderations.create(
                 input=content,
-                model="omni-moderation-latest"  # Use the latest omni-moderation model
+                model="omni-moderation-latest",
             )
-            
+
             result = response.results[0]
-            
-            # Convert categories to scores (True/False to 1.0/0.0)
+
             categories = {}
             for category, flagged in result.categories.model_dump().items():
-                if flagged:  # Only include flagged categories
+                if flagged:
                     categories[category] = 1.0
-            
-            # Find the most relevant flagged category if any
+
             flagged_category = None
             if categories:
                 flagged_category = max(categories.keys(), key=lambda k: categories[k])
-            
+
             return {
-                'flagged': result.flagged,
-                'categories': categories,
-                'category_applied': flagged_category,  # Use the most relevant category
-                'confidence': 1.0 if result.flagged else 0.0
+                "flagged": result.flagged,
+                "categories": categories,
+                "category_applied": flagged_category,
+                "confidence": 1.0 if result.flagged else 0.0,
             }
-            
+
         except Exception as e:
             logger.error(f"OpenAI moderation failed: {e}")
+            if is_production_like():
+                raise
             return {
-                'flagged': False,
-                'categories': {},
-                'category_applied': None,
-                'confidence': 0.0
+                "flagged": False,
+                "categories": {},
+                "category_applied": None,
+                "confidence": 0.0,
             }
     
     def _combine_moderation_results(
