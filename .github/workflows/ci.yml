@@ -46,6 +46,7 @@ jobs:
             tests/unit/test_auth_rate_limit.py \
             tests/unit/test_production_hardening.py \
             tests/unit/test_document_access.py \
+            tests/unit/test_local_document_fallback.py \
             -q --tb=short
 
   frontend:

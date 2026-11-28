@@ -1,6 +1,31 @@
 # Security Design Review Assistant
 
+[![CI](https://github.com/virangdoshi/security-review-app/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/virangdoshi/security-review-app/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 An AI-assisted **security architecture and design review** platform. It ingests PRDs and design documents, runs **one-shot LLM optimization** (typically one comprehensive model call per analysis instead of several chained calls), and produces structured outputs: components, **STRIDE** (and related) threat modeling, OWASP-oriented findings, summaries, and risk context. The stack includes a **Next.js** web app, a **FastAPI** backend, optional **Pinecone** RAG, and integrations such as **Confluence** and **Jira**.
+
+<p align="center">
+  <a href="docs/assets/security-review-assistant-demo.webm">
+    <img src="docs/assets/demo-review-dashboard.png" alt="Security Design Review Assistant review dashboard showing findings and risk posture" width="900" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="docs/assets/security-review-assistant-demo.webm"><strong>▶ Watch the 17-second demo</strong></a>
+</p>
+
+---
+
+## Demo: from design document to remediation plan
+
+The demo uses a sanitized identity-design PRD and no customer data or live credentials. It follows the real product flow:
+
+1. Submit a Markdown or PDF design document.
+2. Start a security review and inspect the review history.
+3. Review the risk dashboard, architecture context, and prioritized remediation guidance.
+
+The embedded preview above links to the recorded walkthrough. To reproduce it locally, use the [safe local demo](#safe-local-demo) configuration below and the sanitized documents in [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/).
 
 ---
 
@@ -31,7 +56,7 @@ Use a disposable local database and test API keys only. Do not upload customer d
 4. Sign in at [http://localhost:3000/login](http://localhost:3000/login), upload one of the sanitized examples under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/), and run an analysis. Configure a test LLM provider for live analysis; without one, the upload workflow still works but analysis cannot complete.
 5. Walk through the findings, threat model, and export view. Stop the local stack afterwards with `./stop.sh`.
 
-The walkthrough above is the recommended reproducible demo script. Record it only with synthetic configuration and the sanitized sample documents. Keep generated recordings under `artifacts/` (ignored by Git) or publish them as release assets—do not commit them to the source tree.
+The walkthrough above is the recommended reproducible demo script. Record it only with synthetic configuration and the sanitized sample documents. Keep local takes under `artifacts/` (ignored by Git); the reviewed, sanitized walkthrough shown above is the sole curated media asset under `docs/assets/`.
 
 ---
 
