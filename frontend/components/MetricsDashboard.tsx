@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import {
   ChartBarIcon,
   ArrowTrendingUpIcon,
@@ -57,11 +57,7 @@ export default function MetricsDashboard() {
   const [timeRange, setTimeRange] = useState<'30d' | '90d' | '1y'>('90d')
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    loadMetrics()
-  }, [timeRange])
-
-  const loadMetrics = async () => {
+  const loadMetrics = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
@@ -84,7 +80,11 @@ export default function MetricsDashboard() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [timeRange])
+
+  useEffect(() => {
+    loadMetrics()
+  }, [loadMetrics])
 
   if (loading) {
     return (

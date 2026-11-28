@@ -11,7 +11,6 @@ Related runbooks:
 
 - [ADMIN_BOOTSTRAP.md](ADMIN_BOOTSTRAP.md) — first admin user
 - [BACKUP_RESTORE.md](BACKUP_RESTORE.md) — Postgres dump / restore
-- [SECRETS_ROTATION.md](SECRETS_ROTATION.md) — rotate `SECRET_KEY` / `FERNET_KEY`
 - [README.md](README.md) — ops index
 
 ---
@@ -281,7 +280,7 @@ Store dumps off-host. Verify a restore on staging before cut-over.
 
 ### Secrets
 
-Rotate JWT / Fernet keys per [SECRETS_ROTATION.md](SECRETS_ROTATION.md).
+Rotate JWT / Fernet keys in your secret manager and restart the service.
 Changing `SECRET_KEY` invalidates existing JWTs; Fernet rotation uses `FERNET_KEY_PREVIOUS`.
 
 ### Health / monitoring

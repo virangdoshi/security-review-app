@@ -17,7 +17,20 @@ An AI-assisted **security architecture and design review** platform. It ingests 
 
 For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.md](docs/QUICK_START.md), [ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [API_REFERENCE.md](docs/API_REFERENCE.md)).
 
-**Production deploy:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md). Secrets hygiene: [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md). Ops index: [docs/ops/README.md](docs/ops/README.md).
+**Production deploy:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md). Keep credentials in untracked environment files or a secret manager. Ops index: [docs/ops/README.md](docs/ops/README.md).
+
+---
+
+## Safe local demo
+
+Use a disposable local database and test API keys only. Do not upload customer documents or add production integration credentials to a demo environment.
+
+1. Copy `.env.example` to `.env`, set a unique `SECRET_KEY` and `FERNET_KEY`, and leave `ALLOW_SELF_REGISTRATION=false`.
+2. Start the stack with `./start.sh`, then create an admin using `cd backend && python scripts/create_admin.py`.
+3. Sign in at [http://localhost:3000/login](http://localhost:3000/login), upload one of the sanitized examples under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/), and run an analysis.
+4. Walk through the findings, threat model, and export view. Stop the local stack afterwards with `./stop.sh`.
+
+The walkthrough above is the recommended reproducible demo script. Record it only with synthetic configuration and the sanitized sample documents.
 
 ---
 
@@ -327,7 +340,7 @@ Open [http://localhost:3000/login](http://localhost:3000/login). Local/dev may b
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -347,7 +360,7 @@ The Next.js rewrite proxies **`/api/*`** to the backend. Prefer browsing via **`
   `docker compose -f docker-compose.prod.yml --env-file .env up -d --build`
 - **Configuration**: Set **`SECRET_KEY`** (≥32 chars), a valid **`FERNET_KEY`**, **`POSTGRES_PASSWORD`**, **`PUBLIC_WEB_URL`**, **`ALLOWED_ORIGINS`**, **`ALLOWED_HOSTS`**, and **`ALLOW_SELF_REGISTRATION=false`**. Prod Compose forces **`ENVIRONMENT=production`** / **`DEBUG=false`** / Postgres (sqlite rejected). Optional **`ENABLE_HSTS=true`** when the API is served over HTTPS. See **`.env.example`** and [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md).
 - **Health / metrics**: **`GET /health/live`**, **`GET /health/ready`** (DB required; Redis/vector reported), Prometheus text at **`GET /metrics`**. Rate limiting via **SlowAPI** (`app/rate_limit.py`).
-- **Ops**: Backup/restore [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md), secrets [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md), index [docs/ops/README.md](docs/ops/README.md).
+- **Ops**: Backup/restore [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md) and the [ops index](docs/ops/README.md).
 
 ---
 
@@ -437,7 +450,7 @@ PYTHONPATH=. pytest \
   tests/unit/test_auth_rate_limit.py \
   -q
 
-# Broader suite (some legacy cases may still fail outside the core gate)
+# Broader unit suite
 pytest
 ```
 
@@ -487,7 +500,6 @@ Maintenance scripts (`clear_and_reindex`, `backfill_document_owners`, `smoke.sh`
 | [docs/ops/ADMIN_BOOTSTRAP.md](docs/ops/ADMIN_BOOTSTRAP.md) | First admin user |
 | [docs/ops/BACKUP_RESTORE.md](docs/ops/BACKUP_RESTORE.md) | Postgres backup/restore |
 | [docs/ops/DEPENDENCY_SECURITY.md](docs/ops/DEPENDENCY_SECURITY.md) | Dependency audits |
-| [docs/ops/SECRETS_ROTATION.md](docs/ops/SECRETS_ROTATION.md) | Secrets rotation |
 | [docs/ops/README.md](docs/ops/README.md) | Ops index |
 
 Additional guides live under [docs/](docs/) (index: [docs/README.md](docs/README.md)).

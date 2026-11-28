@@ -83,7 +83,7 @@ When **selected databases** are configured (Settings → Configure databases →
 
 ## Secrets rotation
 
-Rotate the Notion internal-integration secret in Notion, then reconnect in Settings. See [ops/SECRETS_ROTATION.md](./ops/SECRETS_ROTATION.md).
+Rotate the Notion internal-integration secret in Notion, store the replacement outside Git, then reconnect in Settings.
 
 ## Related docs
 

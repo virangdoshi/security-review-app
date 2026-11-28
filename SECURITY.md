@@ -30,4 +30,4 @@ Out of scope: denial of service against third-party LLM providers, issues that r
 
 ## Safe local defaults
 
-Never commit `.env`, encryption keys, service-account JSON, or database dumps. See [`.env.example`](.env.example) and [`docs/ops/SECRETS_ROTATION.md`](docs/ops/SECRETS_ROTATION.md).
+Never commit `.env`, encryption keys, service-account JSON, or database dumps. Start from [`.env.example`](.env.example) and store real values outside Git.

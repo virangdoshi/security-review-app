@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import {
   DocumentTextIcon,
   MagnifyingGlassIcon,
@@ -82,11 +82,7 @@ export default function EnhancedRawOutputViewer({ analysis }: EnhancedRawOutputV
   const [showLineNumbers, setShowLineNumbers] = useState(true)
   const [parsedSections, setParsedSections] = useState<ParsedSection[]>([])
 
-  useEffect(() => {
-    parseRawOutput()
-  }, [analysis?.raw_llm_output])
-
-  const parseRawOutput = () => {
+  const parseRawOutput = useCallback(() => {
     const rawOutput = analysis?.raw_llm_output || ''
     if (!rawOutput) {
       setParsedSections([])
@@ -138,7 +134,11 @@ export default function EnhancedRawOutputViewer({ analysis }: EnhancedRawOutputV
     }
 
     setParsedSections(sections)
-  }
+  }, [analysis?.raw_llm_output])
+
+  useEffect(() => {
+    parseRawOutput()
+  }, [parseRawOutput])
 
   const extractTextSections = (text: string): ParsedSection[] => {
     const sections: ParsedSection[] = []

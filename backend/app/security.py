@@ -17,7 +17,8 @@ import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def validate_token(
         if issuer:
             kwargs["issuer"] = issuer
         return jwt.decode(token, secret_key, **kwargs)
-    except JWTError as exc:
+    except PyJWTError as exc:
         logger.debug("JWT validation failed: %s", exc)
         return None
 

@@ -55,7 +55,6 @@ Curated guides for the Security Design Review Assistant. For setup, architecture
 | [ops/ADMIN_BOOTSTRAP.md](ops/ADMIN_BOOTSTRAP.md) | Create first admin / manage users |
 | [ops/BACKUP_RESTORE.md](ops/BACKUP_RESTORE.md) | Postgres backup and restore |
 | [ops/DEPENDENCY_SECURITY.md](ops/DEPENDENCY_SECURITY.md) | Dependency audits |
-| [ops/SECRETS_ROTATION.md](ops/SECRETS_ROTATION.md) | Secrets rotation |
 | [SECURITY.md](../SECURITY.md) | Vulnerability reporting |
 
 ## Auth and API notes (current)

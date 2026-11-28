@@ -7,8 +7,8 @@ session management, and security controls function correctly.
 
 import pytest
 import time
-from jose import jwt
-from jose import ExpiredSignatureError, JWTError
+import jwt
+from jwt import ExpiredSignatureError, PyJWTError as JWTError
 import hashlib
 import secrets
 from unittest.mock import patch, MagicMock, AsyncMock

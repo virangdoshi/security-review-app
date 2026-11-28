@@ -12,7 +12,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -96,7 +97,7 @@ def _decode_token(token: str) -> Optional[dict]:
             audience=JWT_AUDIENCE,
             issuer=JWT_ISSUER,
         )
-    except JWTError:
+    except PyJWTError:
         return None
 
 

@@ -208,7 +208,7 @@ def create_jwt_token(user_id: str = "test_user") -> str:
     """Create a test JWT token"""
     import datetime
 
-    from jose import jwt
+    import jwt
     
     payload = {
         "sub": user_id,

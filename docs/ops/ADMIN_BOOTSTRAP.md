@@ -49,5 +49,5 @@ that password before any shared use.**
 - Browser: sign in at `/login` (HttpOnly cookie via the UI origin)
 - Scripts: `POST /api/auth/login/token` → `Authorization: Bearer …`
 
-Rotate secrets per [SECRETS_ROTATION.md](SECRETS_ROTATION.md) before any shared
+Rotate secrets in your provider consoles before any shared
 deployment.

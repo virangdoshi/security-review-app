@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { apiClient } from '../lib/apiClient'
 
 interface Space {
@@ -31,11 +31,7 @@ const ConfluenceSpaceSelector: React.FC<ConfluenceSpaceSelectorProps> = ({
   const [error, setError] = useState<string>('')
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    fetchSpaces()
-  }, [integrationName])
-
-  const fetchSpaces = async () => {
+  const fetchSpaces = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
@@ -63,7 +59,11 @@ const ConfluenceSpaceSelector: React.FC<ConfluenceSpaceSelectorProps> = ({
     } finally {
       setLoading(false)
     }
-  }
+  }, [integrationName, label])
+
+  useEffect(() => {
+    fetchSpaces()
+  }, [fetchSpaces])
 
   const toggleKey = (key: string) => {
     setSelectedKeys((prev) =>
