@@ -508,10 +508,7 @@ Additional guides live under [docs/](docs/) (index: [docs/README.md](docs/README
 
 ## Contributing
 
-1. Branch from the default branch and keep changes focused.
-2. Add or update tests for behavior changes; run `pytest` in `backend/`.
-3. Match existing formatting (Black/isort) and typing discipline where the project enforces it.
-4. Update user-facing docs when behavior or configuration changes.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development checks, pull-request expectations, and guidance on handling sensitive material. Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ---
 
