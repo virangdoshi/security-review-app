@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     skip_startup_indexing: bool = Field(
         default=False, alias="SKIP_STARTUP_INDEXING"
     )
+    # Explicit, development-only SQL fallback for demos and offline development.
+    # It never substitutes for Pinecone in production-like environments.
+    enable_local_document_fallback: bool = Field(
+        default=False, alias="ENABLE_LOCAL_DOCUMENT_FALLBACK"
+    )
     # When false (default in production-like), skip ad-hoc ALTER TABLE in init_db.
     apply_legacy_schema_alters: bool = Field(
         default=True, alias="APPLY_LEGACY_SCHEMA_ALTERS"
@@ -127,6 +132,7 @@ class Settings(BaseSettings):
         "trusted_host_allow_all",
         "enable_hsts",
         "skip_startup_indexing",
+        "enable_local_document_fallback",
         "log_to_file",
         "apply_legacy_schema_alters",
         "enable_virus_scan",
@@ -200,6 +206,11 @@ def validate_production_settings() -> None:
         raise RuntimeError(
             "ENABLE_VIRUS_SCAN=true is not production-ready (stub always passes). "
             "Leave it false until a real scanner is wired in virus_scan_hook."
+        )
+    if s.enable_local_document_fallback:
+        raise RuntimeError(
+            "ENABLE_LOCAL_DOCUMENT_FALLBACK is development-only and must be false "
+            "when ENVIRONMENT is production, prod, or staging."
         )
     if len(s.secret_key) < 32:
         raise RuntimeError(
