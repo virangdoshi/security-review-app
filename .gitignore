@@ -76,6 +76,9 @@ uploads/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+# Generated local demos and other presentation artifacts.
+artifacts/
+
 # Logs and process IDs
 *.log
 logs/

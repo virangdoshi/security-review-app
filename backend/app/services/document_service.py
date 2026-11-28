@@ -69,6 +69,16 @@ class DocumentService:
         except:
             pass  # Ignore errors during cleanup
 
+    def _local_fallback_enabled(self) -> bool:
+        """Whether this explicitly opted-in development fallback may be used."""
+        from app.config import get_settings
+
+        settings = get_settings()
+        return bool(
+            settings.enable_local_document_fallback
+            and not settings.is_production_like
+        )
+
     def _is_placeholder_title(self, title: str) -> bool:
         normalized = " ".join((title or "").strip().lower().split())
         if not normalized:
@@ -124,12 +134,10 @@ class DocumentService:
         source_url: Optional[str] = None,
         user_id: Optional[str] = None,
     ) -> Document:
-        """Create a new document record using Pinecone vector database"""
+        """Create a document in Pinecone, or in local SQL when explicitly enabled."""
         owner_id = (user_id or self.user_id or "").strip()
         if not owner_id:
             raise ValueError("user_id is required to create a document")
-        if not self.vector_service.enabled:
-            raise RuntimeError("Pinecone vector service is required to create documents")
 
         logger.info("Creating document record", {
             'document_id': id,
@@ -141,16 +149,42 @@ class DocumentService:
         })
         
         try:
-            # Extract content from file if not provided
+            # Extract content from file if not provided.
             if not content and file_path:
                 if document_type.lower() == 'pdf':
                     content = await self._extract_pdf_content(file_path)
-                elif document_type.lower() in ['markdown', 'md']:
-                    content = await self._extract_markdown_content(file_path)
-                elif document_type.lower() in ['text', 'txt']:
+                elif document_type.lower() in ['markdown', 'md', 'text', 'txt']:
                     content = await self._extract_markdown_content(file_path)
                 else:
                     content = f"Unsupported document type: {document_type}"
+
+            if not self.vector_service.enabled:
+                if not self._local_fallback_enabled():
+                    raise RuntimeError("Pinecone vector service is required to create documents")
+                await self._store_document_metadata(
+                    id,
+                    filename,
+                    document_type,
+                    file_size_bytes,
+                    file_path,
+                    source_url,
+                    content=content or "",
+                    user_id=owner_id,
+                )
+                logger.warning(
+                    "Created document using the local development fallback",
+                    extra={"document_id": id, "user_id": owner_id},
+                )
+                return Document(
+                    id=id,
+                    filename=filename,
+                    document_type=_coerce_document_type(document_type),
+                    content=content or "",
+                    uploaded_at=datetime.utcnow(),
+                    size_bytes=file_size_bytes,
+                    status="uploaded",
+                    source_url=source_url,
+                )
             
             # Create document for Pinecone
             document_data = {
@@ -348,7 +382,11 @@ class DocumentService:
                 existing.status = "uploaded"
                 if owner_id:
                     existing.user_id = owner_id
-                # Do not set existing.content - keep Pinecone as sole content store
+                # Pinecone-backed records keep content out of SQL. The explicit
+                # local fallback passes content so offline/demo development can
+                # run without external vector credentials.
+                if content is not None:
+                    existing.content = content
             else:
                 db_document = DocumentTable(
                     id=id,
@@ -359,7 +397,7 @@ class DocumentService:
                     status="uploaded",
                     file_path=file_path,
                     source_url=source_url,
-                    content=None,
+                    content=content,
                     user_id=owner_id,
                 )
                 self.db.add(db_document)
@@ -369,8 +407,28 @@ class DocumentService:
             # Don't raise - this is non-critical
 
     async def get_document(self, document_id: str) -> Optional[Document]:
-        """Get a document by ID - Pinecone only (no SQL fallback)."""
+        """Get a document from Pinecone or the explicit local development fallback."""
         try:
+            if not self.vector_service.enabled and self._local_fallback_enabled():
+                from app.database import DocumentTable
+
+                query = self.db.query(DocumentTable).filter(DocumentTable.id == document_id)
+                if self.user_id and self.user_id != "default":
+                    query = query.filter(DocumentTable.user_id == self.user_id)
+                row = query.first()
+                if not row:
+                    return None
+                return Document(
+                    id=row.id,
+                    filename=row.filename,
+                    document_type=_coerce_document_type(row.document_type),
+                    content=row.content,
+                    file_path=row.file_path,
+                    uploaded_at=row.uploaded_at or datetime.utcnow(),
+                    size_bytes=row.size_bytes or 0,
+                    status=row.status or "uploaded",
+                    source_url=row.source_url,
+                )
             namespaces_to_try = list(self._pinecone_namespaces_for_lookup(document_id))
             document = None
             found_namespace = None
@@ -540,8 +598,31 @@ class DocumentService:
         limit: int = 50,
         document_type: Optional[str] = None
     ) -> List[Document]:
-        """List documents from Pinecone only (no SQL). Uses list_documents_page."""
+        """List Pinecone documents or local fallback documents when explicitly enabled."""
         try:
+            if not self.vector_service.enabled and self._local_fallback_enabled():
+                from app.database import DocumentTable
+
+                query = self.db.query(DocumentTable)
+                if self.user_id and self.user_id != "default":
+                    query = query.filter(DocumentTable.user_id == self.user_id)
+                if document_type:
+                    query = query.filter(DocumentTable.document_type == str(document_type))
+                rows = query.order_by(DocumentTable.uploaded_at.desc()).offset(skip).limit(limit).all()
+                return [
+                    Document(
+                        id=row.id,
+                        filename=row.filename,
+                        document_type=_coerce_document_type(row.document_type),
+                        content=row.content,
+                        file_path=row.file_path,
+                        uploaded_at=row.uploaded_at or datetime.utcnow(),
+                        size_bytes=row.size_bytes or 0,
+                        status=row.status or "uploaded",
+                        source_url=row.source_url,
+                    )
+                    for row in rows
+                ]
             results = await self.vector_service.list_documents_page(
                 namespace="documents",
                 skip=skip,
@@ -662,8 +743,16 @@ class DocumentService:
             return [], 0
 
     async def get_document_content(self, document_id: str) -> Optional[str]:
-        """Get document content from Pinecone only (no SQL)."""
+        """Get content from Pinecone or the explicit local development fallback."""
         try:
+            if not self.vector_service.enabled and self._local_fallback_enabled():
+                from app.database import DocumentTable
+
+                query = self.db.query(DocumentTable).filter(DocumentTable.id == document_id)
+                if self.user_id and self.user_id != "default":
+                    query = query.filter(DocumentTable.user_id == self.user_id)
+                row = query.first()
+                return row.content if row and row.content else None
             if not self.vector_service:
                 return None
             namespaces = list(self._pinecone_namespaces_for_lookup(document_id))
@@ -754,13 +843,14 @@ class DocumentService:
                     require_catalog_row=True,
                 )
 
-            namespaces = list(self._pinecone_namespaces_for_lookup(document_id))
-            for namespace in namespaces:
-                await self.vector_service.delete_documents([document_id], namespace=namespace)
-                await self.vector_service.delete_documents_by_metadata(
-                    namespace=namespace,
-                    filter_dict={"original_doc_id": {"$eq": document_id}},
-                )
+            if self.vector_service.enabled or not self._local_fallback_enabled():
+                namespaces = list(self._pinecone_namespaces_for_lookup(document_id))
+                for namespace in namespaces:
+                    await self.vector_service.delete_documents([document_id], namespace=namespace)
+                    await self.vector_service.delete_documents_by_metadata(
+                        namespace=namespace,
+                        filter_dict={"original_doc_id": {"$eq": document_id}},
+                    )
             # Delete minimal metadata from SQL and physical file
             await self._delete_document_metadata(document_id)
             return True

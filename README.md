@@ -26,11 +26,12 @@ For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.m
 Use a disposable local database and test API keys only. Do not upload customer documents or add production integration credentials to a demo environment.
 
 1. Copy `.env.example` to `.env`, set a unique `SECRET_KEY` and `FERNET_KEY`, and leave `ALLOW_SELF_REGISTRATION=false`.
-2. Start the stack with `./start.sh`, then create an admin using `cd backend && python scripts/create_admin.py`.
-3. Sign in at [http://localhost:3000/login](http://localhost:3000/login), upload one of the sanitized examples under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/), and run an analysis.
-4. Walk through the findings, threat model, and export view. Stop the local stack afterwards with `./stop.sh`.
+2. For an offline UI-only walkthrough, set `SKIP_STARTUP_INDEXING=true` and `ENABLE_LOCAL_DOCUMENT_FALLBACK=true`. This opt-in mode stores uploaded document content in the disposable local SQL database; it is rejected in staging and production.
+3. Start the stack with `./start.sh`, then create an admin using `cd backend && python scripts/create_admin.py`.
+4. Sign in at [http://localhost:3000/login](http://localhost:3000/login), upload one of the sanitized examples under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/), and run an analysis. Configure a test LLM provider for live analysis; without one, the upload workflow still works but analysis cannot complete.
+5. Walk through the findings, threat model, and export view. Stop the local stack afterwards with `./stop.sh`.
 
-The walkthrough above is the recommended reproducible demo script. Record it only with synthetic configuration and the sanitized sample documents.
+The walkthrough above is the recommended reproducible demo script. Record it only with synthetic configuration and the sanitized sample documents. Keep generated recordings under `artifacts/` (ignored by Git) or publish them as release assets—do not commit them to the source tree.
 
 ---
 
@@ -270,6 +271,7 @@ More detail: [docs/ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md).
 | `DEFAULT_LLM_PROVIDER`, `DEFAULT_LLM_MODEL` | Default model selection |
 | `PINECONE_API_KEY`, `PINECONE_ENVIRONMENT` | Vector RAG (optional for some read paths; required for full ingest/analysis) |
 | `SKIP_STARTUP_INDEXING` | `true` skips Pinecone/integration indexing on startup |
+| `ENABLE_LOCAL_DOCUMENT_FALLBACK` | Development-only opt-in SQL document storage when Pinecone is unavailable; rejected in staging/production. |
 | `ALLOWED_ORIGINS`, `ALLOWED_HOSTS` | CORS and TrustedHost |
 | `ENABLE_HSTS` | Send HSTS from the API when you terminate TLS there |
 | `ENABLE_REFRESH_TOKENS` | Optional Redis-backed refresh cookies |
