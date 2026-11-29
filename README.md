@@ -3,7 +3,7 @@
 [![CI](https://github.com/virangdoshi/security-review-app/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/virangdoshi/security-review-app/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An AI-assisted **security architecture and design review** platform. It ingests PRDs and design documents, runs **one-shot LLM optimization** (typically one comprehensive model call per analysis instead of several chained calls), and produces structured outputs: components, **STRIDE** (and related) threat modeling, OWASP-oriented findings, summaries, and risk context. The stack includes a **Next.js** web app, a **FastAPI** backend, optional **Pinecone** RAG, and integrations such as **Confluence** and **Jira**.
+An AI-assisted **security design review** platform for engineering teams. Submit a PRD or technical design document to generate component maps, **STRIDE threat models**, prioritized **OWASP-aligned findings**, evidence, and actionable remediation guidance. Follow a review from document submission through findings and an exportable report. The self-hostable stack combines **Next.js** and **FastAPI**, supports hosted and local LLM providers, and can ground reviews in **Confluence** and **Notion** knowledge sources.
 
 <table>
   <tr>
@@ -53,6 +53,27 @@ To reproduce the product flow locally, use the [safe local demo](#safe-local-dem
 For deeper product and API behavior, see **[docs/](docs/)** (e.g. [QUICK_START.md](docs/QUICK_START.md), [ARCHITECTURE_OVERVIEW.md](docs/ARCHITECTURE_OVERVIEW.md), [API_REFERENCE.md](docs/API_REFERENCE.md)).
 
 **Production deploy:** [docs/ops/PRODUCTION_DEPLOYMENT.md](docs/ops/PRODUCTION_DEPLOYMENT.md). Keep credentials in untracked environment files or a secret manager. Ops index: [docs/ops/README.md](docs/ops/README.md).
+
+## Quick start
+
+Run the app locally with Docker Compose. You’ll need Docker, one LLM API key, and generated values for `SECRET_KEY` and `FERNET_KEY`.
+
+```bash
+git clone https://github.com/virangdoshi/security-review-app.git
+cd security-review-app
+cp .env.example .env
+```
+
+Set `SECRET_KEY`, `FERNET_KEY`, and one provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`) in `.env`. Start the app, then create the first administrator inside the backend container:
+
+```bash
+./start.sh
+docker compose exec backend python scripts/create_admin.py --email admin@example.com --name "Admin"
+```
+
+The script prompts for a password. See [admin bootstrap](docs/ops/ADMIN_BOOTSTRAP.md) for other options.
+
+Open [http://localhost:3000/login](http://localhost:3000/login), upload a design document, and start a review. Stop the stack with `./stop.sh`. For a complete setup guide and troubleshooting, see [docs/QUICK_START.md](docs/QUICK_START.md).
 
 ---
 
