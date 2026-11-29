@@ -5,39 +5,29 @@
 
 An AI-assisted **security design review** platform for engineering teams. Submit a PRD or technical design document to generate component maps, **STRIDE threat models**, prioritized **OWASP-aligned findings**, evidence, and actionable remediation guidance. Follow a review from document submission through findings and an exportable report. The self-hostable stack combines **Next.js** and **FastAPI**, supports hosted and local LLM providers, and can ground reviews in **Confluence** and **Notion** knowledge sources.
 
+## Product walkthroughs
+
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <a href="docs/assets/demo-design-document-to-review.webm"><img src="docs/assets/demo-design-document-to-review.png" alt="Demo: a design document becomes a security review" /></a><br />
-      <strong>1. Design review</strong><br />
-      <sub>Document → security posture</sub>
+      <video src="docs/assets/demo-design-document-to-review.webm" autoplay muted loop playsinline controls></video><br />
+      <strong>Design review</strong><br />
+      <sub>Completed review with posture, components, and findings</sub>
     </td>
     <td width="33.3%" align="center">
-      <a href="docs/assets/demo-finding-to-remediation.webm"><img src="docs/assets/demo-finding-to-remediation.png" alt="Demo: a security finding becomes a remediation plan" /></a><br />
-      <strong>2. Remediation</strong><br />
-      <sub>Finding → engineering plan</sub>
+      <video src="docs/assets/demo-finding-to-remediation.webm" autoplay muted loop playsinline controls></video><br />
+      <strong>Remediation</strong><br />
+      <sub>Critical finding with attack evidence and implementation steps</sub>
     </td>
     <td width="33.3%" align="center">
-      <a href="docs/assets/demo-review-to-report.webm"><img src="docs/assets/demo-review-to-report.png" alt="Demo: an executive-ready security report" /></a><br />
-      <strong>3. Reporting</strong><br />
-      <sub>Review → shareable decision</sub>
+      <video src="docs/assets/demo-review-to-report.webm" autoplay muted loop playsinline controls></video><br />
+      <strong>Report</strong><br />
+      <sub>Completed analysis and report export options</sub>
     </td>
   </tr>
 </table>
 
----
-
-## Workflow walkthroughs
-
-Three short walkthroughs cover the complete security-review lifecycle using safe example content:
-
-1. **[Design review](docs/assets/demo-design-document-to-review.webm):** submit a design document and see the completed security-review workspace.
-2. **[Remediation](docs/assets/demo-finding-to-remediation.webm):** turn a high-risk authorization finding into evidence-backed, testable engineering actions.
-3. **[Reporting](docs/assets/demo-review-to-report.webm):** turn the review into an executive decision brief and export-ready report.
-
-To reproduce the product flow locally, use the [safe local demo](#safe-local-demo) configuration below and the sanitized documents in [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/).
-
----
+The walkthroughs use the sanitized rate-limiting design under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/) and a completed live provider-backed review.
 
 ## What it does
 
@@ -87,7 +77,7 @@ Use a disposable local database and test API keys only. Do not upload customer d
 4. Sign in at [http://localhost:3000/login](http://localhost:3000/login), upload one of the sanitized examples under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/), and run an analysis. Configure a test LLM provider for live analysis; without one, the upload workflow still works but analysis cannot complete.
 5. Walk through the findings, threat model, and export view. Stop the local stack afterwards with `./stop.sh`.
 
-The walkthroughs above are the recommended reproducible demo scripts. Record only with synthetic configuration and the sanitized sample documents. Keep local takes under `artifacts/` (ignored by Git); reviewed, sanitized demo media lives under `docs/assets/`.
+Record only with synthetic configuration and the sanitized sample documents. Keep local takes under `artifacts/` (ignored by Git). Publish a recording only after the same flow completes against a live provider.
 
 ---
 

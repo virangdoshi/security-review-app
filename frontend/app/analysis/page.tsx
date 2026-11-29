@@ -1,7 +1,7 @@
 'use client'
 
 import { Suspense, useEffect, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { ShieldCheckIcon } from '@heroicons/react/24/outline'
 import PageShell from '@/components/PageShell'
 import AnalysisResults from '@/components/AnalysisResults'
@@ -9,7 +9,6 @@ import { apiClient } from '@/lib/apiClient'
 import { Analysis, Document } from '@/types'
 
 function AnalysisPageInner() {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const [currentDocument, setCurrentDocument] = useState<Document | null>(null)
   const [, setCurrentAnalysis] = useState<Analysis | null>(null)
@@ -34,12 +33,6 @@ function AnalysisPageInner() {
 
   const handleAnalysisCompleted = (analysis: Analysis) => {
     setCurrentAnalysis(analysis)
-    const id = analysis.analysis_id?.trim()
-    if (id) {
-      router.push(`/reviews/${id}`)
-      return
-    }
-    router.push('/reviews')
   }
 
   return (

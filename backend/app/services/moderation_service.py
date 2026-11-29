@@ -141,11 +141,27 @@ class ModerationService:
             'token': re.compile(r'\btoken\s*[:=]\s*[A-Za-z0-9+/]{20,}={0,2}\b', re.IGNORECASE),
         }
         
-        # Injection patterns
+        # Match executable injection payloads, not the punctuation and SQL
+        # vocabulary that routinely appear in technical/security documents.
+        # The previous broad patterns flagged every shell metacharacter and
+        # ordinary SQL keyword, preventing legitimate design reviews.
         self.injection_patterns = {
-            'sql_injection': re.compile(r'(\b(SELECT|INSERT|UPDATE|DELETE|DROP|UNION|SCRIPT)\b)', re.IGNORECASE),
-            'xss': re.compile(r'<script[^>]*>.*?</script>', re.IGNORECASE | re.DOTALL),
-            'command_injection': re.compile(r'[;&|`$(){}[\]]', re.IGNORECASE),
+            'sql_injection': re.compile(
+                r"(?:['\"]\s*(?:OR|AND)\s+['\"]?\w+['\"]?\s*=\s*['\"]?\w+"
+                r"|\bUNION\s+(?:ALL\s+)?SELECT\b.{0,160}\bFROM\b)",
+                re.IGNORECASE | re.DOTALL,
+            ),
+            'xss': re.compile(
+                r"<(?:script|iframe|object|svg)\b[^>]*(?:on\w+\s*=|javascript:)|"
+                r"\bon\w+\s*=\s*['\"]?\s*(?:javascript:|alert\s*\()",
+                re.IGNORECASE,
+            ),
+            'command_injection': re.compile(
+                r"(?:;|&&|\|\|)\s*(?:rm\s+-rf|curl\s+\S+\s*\|\s*(?:sh|bash)|"
+                r"wget\s+\S+\s*&&\s*(?:sh|bash)|chmod\s+\+s)\b|"
+                r"\$\(\s*(?:curl|wget|nc|bash|sh)\b[^)]{0,160}\)",
+                re.IGNORECASE,
+            ),
         }
     
     async def moderate_input(
@@ -555,6 +571,13 @@ class ModerationService:
         # Check for injection attempts
         if 'injection_attempt' in result.categories:
             return ModerationAction.BLOCK
+
+        # The default policy applies to flagged results that do not match a
+        # known category. A successful moderation response with no findings is
+        # an approval; applying the default BLOCK action here rejected every
+        # clean request and document.
+        if not result.flagged and not result.categories:
+            return ModerationAction.ALLOW
         
         # Check other categories against thresholds
         for category_str, score in result.categories.items():

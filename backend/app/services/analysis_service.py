@@ -98,7 +98,6 @@ class AnalysisService:
         self._llm_initialized = False
         try:
             self.llm_service = LLMService()
-            self._llm_initialized = True
             logger.debug("LLMService initialized in AnalysisService", {
                 'instance_id': self._instance_id
             })

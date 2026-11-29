@@ -188,3 +188,4 @@ debug_*.py
 /test_*.sh
 *_debug.py
 *_temp.py
+scripts/test_openai_key_local.py
