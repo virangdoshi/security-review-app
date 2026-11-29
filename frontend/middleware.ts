@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 
-// The demo is a static, synthetic showcase. It does not request API data or
-// expose a tenant's review content, so it can be shared without authentication.
-const PUBLIC_PATHS = ['/login', '/demo']
+const PUBLIC_PATHS = ['/login']
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl

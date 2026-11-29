@@ -27,15 +27,15 @@ An AI-assisted **security architecture and design review** platform. It ingests 
 
 ---
 
-## Demos: from design document to decision
+## Workflow walkthroughs
 
-These short, synthetic walkthroughs cover the complete security-review lifecycle—no customer data or live credentials are used:
+Three short walkthroughs cover the complete security-review lifecycle using safe example content:
 
 1. **[Design review](docs/assets/demo-design-document-to-review.webm):** submit a design document and see the completed security-review workspace.
 2. **[Remediation](docs/assets/demo-finding-to-remediation.webm):** turn a high-risk authorization finding into evidence-backed, testable engineering actions.
 3. **[Reporting](docs/assets/demo-review-to-report.webm):** turn the review into an executive decision brief and export-ready report.
 
-Run the same synthetic showcase locally—without an account—at [http://localhost:3000/demo](http://localhost:3000/demo). To reproduce the real product flow, use the [safe local demo](#safe-local-demo) configuration below and the sanitized documents in [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/).
+To reproduce the product flow locally, use the [safe local demo](#safe-local-demo) configuration below and the sanitized documents in [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/).
 
 ---
 
