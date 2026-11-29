@@ -369,7 +369,7 @@ async def test_authenticate_failed_cleanup_does_not_raise():
             self.closed = True
 
     with patch(
-        "app.services.knowledge_integrations.aiohttp.ClientSession",
+        "app.services.notion_integration.aiohttp.ClientSession",
         return_value=_Session(),
     ):
         ok = await n.authenticate({"api_key": "secret_bad"})
