@@ -5,27 +5,37 @@
 
 An AI-assisted **security architecture and design review** platform. It ingests PRDs and design documents, runs **one-shot LLM optimization** (typically one comprehensive model call per analysis instead of several chained calls), and produces structured outputs: components, **STRIDE** (and related) threat modeling, OWASP-oriented findings, summaries, and risk context. The stack includes a **Next.js** web app, a **FastAPI** backend, optional **Pinecone** RAG, and integrations such as **Confluence** and **Jira**.
 
-<p align="center">
-  <a href="docs/assets/security-review-assistant-demo.webm">
-    <img src="docs/assets/demo-review-dashboard.png" alt="Security Design Review Assistant review dashboard showing findings and risk posture" width="900" />
-  </a>
-</p>
-
-<p align="center">
-  <a href="docs/assets/security-review-assistant-demo.webm"><strong>▶ Watch the 17-second demo</strong></a>
-</p>
+<table>
+  <tr>
+    <td width="33.3%" align="center">
+      <a href="docs/assets/demo-design-document-to-review.webm"><img src="docs/assets/demo-design-document-to-review.png" alt="Demo: a design document becomes a security review" /></a><br />
+      <strong>1. Design review</strong><br />
+      <sub>Document → security posture</sub>
+    </td>
+    <td width="33.3%" align="center">
+      <a href="docs/assets/demo-finding-to-remediation.webm"><img src="docs/assets/demo-finding-to-remediation.png" alt="Demo: a security finding becomes a remediation plan" /></a><br />
+      <strong>2. Remediation</strong><br />
+      <sub>Finding → engineering plan</sub>
+    </td>
+    <td width="33.3%" align="center">
+      <a href="docs/assets/demo-review-to-report.webm"><img src="docs/assets/demo-review-to-report.png" alt="Demo: an executive-ready security report" /></a><br />
+      <strong>3. Reporting</strong><br />
+      <sub>Review → shareable decision</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Demo: from design document to remediation plan
+## Demos: from design document to decision
 
-The demo uses a sanitized identity-design PRD and no customer data or live credentials. It follows the real product flow:
+These short, synthetic walkthroughs cover the complete security-review lifecycle—no customer data or live credentials are used:
 
-1. Submit a Markdown or PDF design document.
-2. Start a security review and inspect the review history.
-3. Review the risk dashboard, architecture context, and prioritized remediation guidance.
+1. **[Design review](docs/assets/demo-design-document-to-review.webm):** submit a design document and see the completed security-review workspace.
+2. **[Remediation](docs/assets/demo-finding-to-remediation.webm):** turn a high-risk authorization finding into evidence-backed, testable engineering actions.
+3. **[Reporting](docs/assets/demo-review-to-report.webm):** turn the review into an executive decision brief and export-ready report.
 
-The embedded preview above links to the recorded walkthrough. To reproduce it locally, use the [safe local demo](#safe-local-demo) configuration below and the sanitized documents in [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/).
+Run the same synthetic showcase locally—without an account—at [http://localhost:3000/demo](http://localhost:3000/demo). To reproduce the real product flow, use the [safe local demo](#safe-local-demo) configuration below and the sanitized documents in [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/).
 
 ---
 
@@ -56,7 +66,7 @@ Use a disposable local database and test API keys only. Do not upload customer d
 4. Sign in at [http://localhost:3000/login](http://localhost:3000/login), upload one of the sanitized examples under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/), and run an analysis. Configure a test LLM provider for live analysis; without one, the upload workflow still works but analysis cannot complete.
 5. Walk through the findings, threat model, and export view. Stop the local stack afterwards with `./stop.sh`.
 
-The walkthrough above is the recommended reproducible demo script. Record it only with synthetic configuration and the sanitized sample documents. Keep local takes under `artifacts/` (ignored by Git); the reviewed, sanitized walkthrough shown above is the sole curated media asset under `docs/assets/`.
+The walkthroughs above are the recommended reproducible demo scripts. Record only with synthetic configuration and the sanitized sample documents. Keep local takes under `artifacts/` (ignored by Git); reviewed, sanitized demo media lives under `docs/assets/`.
 
 ---
 

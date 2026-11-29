@@ -13,9 +13,7 @@
     "start": "next start",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
-    "debug": "NODE_OPTIONS='--inspect' npm run dev:debug",
-    "start-debug": "./start-debug.sh",
-    "mock": "./start-mock.sh"
+    "debug": "NODE_OPTIONS='--inspect' npm run dev:debug"
   },
   "dependencies": {
     "@headlessui/react": "^1.7.17",
