@@ -7,25 +7,19 @@ An AI-assisted **security design review** platform for engineering teams. Submit
 
 ## Product walkthroughs
 
-<table>
-  <tr>
-    <td width="33.3%" align="center">
-      <a href="docs/assets/demo-design-document-to-review.webm"><img src="docs/assets/demo-design-document-to-review.png" alt="Completed security review for a rate-limiting design" /></a><br />
-      <strong>Design review</strong><br />
-      <sub>Completed review with posture, components, and findings</sub>
-    </td>
-    <td width="33.3%" align="center">
-      <a href="docs/assets/demo-finding-to-remediation.webm"><img src="docs/assets/demo-finding-to-remediation.png" alt="Critical Redis authentication finding with remediation guidance" /></a><br />
-      <strong>Remediation</strong><br />
-      <sub>Critical finding with attack evidence and implementation steps</sub>
-    </td>
-    <td width="33.3%" align="center">
-      <a href="docs/assets/demo-review-to-report.webm"><img src="docs/assets/demo-review-to-report.png" alt="Completed analysis with report export options" /></a><br />
-      <strong>Report</strong><br />
-      <sub>Completed analysis and report export options</sub>
-    </td>
-  </tr>
-</table>
+GitHub renders animated GIFs directly in README files. Each preview below is a real, silent walkthrough; open the linked recording for the original-resolution video.
+
+### 1. Submit a design document and review the result
+
+[![Walkthrough of a completed design review with posture, components, and findings](docs/assets/demo-design-document-to-review.gif)](docs/assets/demo-design-document-to-review.webm)
+
+### 2. Investigate a finding and plan remediation
+
+[![Walkthrough of a critical Redis authentication finding with evidence and remediation guidance](docs/assets/demo-finding-to-remediation.gif)](docs/assets/demo-finding-to-remediation.webm)
+
+### 3. Export a completed security review
+
+[![Walkthrough of a completed analysis with report export options](docs/assets/demo-review-to-report.gif)](docs/assets/demo-review-to-report.webm)
 
 The walkthroughs use the sanitized rate-limiting design under [`docs/sample-prds-and-design/`](docs/sample-prds-and-design/) and a completed live provider-backed review.
 
