@@ -10,17 +10,17 @@ An AI-assisted **security design review** platform for engineering teams. Submit
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <video src="docs/assets/demo-design-document-to-review.webm" autoplay muted loop playsinline controls></video><br />
+      <a href="docs/assets/demo-design-document-to-review.webm"><img src="docs/assets/demo-design-document-to-review.png" alt="Completed security review for a rate-limiting design" /></a><br />
       <strong>Design review</strong><br />
       <sub>Completed review with posture, components, and findings</sub>
     </td>
     <td width="33.3%" align="center">
-      <video src="docs/assets/demo-finding-to-remediation.webm" autoplay muted loop playsinline controls></video><br />
+      <a href="docs/assets/demo-finding-to-remediation.webm"><img src="docs/assets/demo-finding-to-remediation.png" alt="Critical Redis authentication finding with remediation guidance" /></a><br />
       <strong>Remediation</strong><br />
       <sub>Critical finding with attack evidence and implementation steps</sub>
     </td>
     <td width="33.3%" align="center">
-      <video src="docs/assets/demo-review-to-report.webm" autoplay muted loop playsinline controls></video><br />
+      <a href="docs/assets/demo-review-to-report.webm"><img src="docs/assets/demo-review-to-report.png" alt="Completed analysis with report export options" /></a><br />
       <strong>Report</strong><br />
       <sub>Completed analysis and report export options</sub>
     </td>
